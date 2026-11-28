@@ -69,6 +69,8 @@ export async function readCakePickups(range: FeedRange): Promise<CakeRowIn[]> {
   const rows = await db.cakeOrder.findMany({
     where: {
       status: { notIn: ["CANCELLED", "COLLECTED"] },
+      // Paid in full only (Chloe, 29 Nov 2026): an unpaid cake is not an order yet.
+      paid: true,
       pickupDate: { gte: new Date(`${range.from}T00:00:00.000Z`), lte: new Date(`${range.to}T00:00:00.000Z`) },
     },
     select: {

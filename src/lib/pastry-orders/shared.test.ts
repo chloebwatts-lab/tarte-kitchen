@@ -243,18 +243,21 @@ test("push wording", () => {
   assert.match(cakesTomorrowPush(cards, TODAY)!.body, /Pat Placeholder, 6in raspberries dulce de leche, 1pm, Currumbin/)
   assert.equal(cakesTomorrowPush(cards, "2026-12-10"), null)
   const m = morningPush(cards, TODAY)!
-  assert.equal(m.title, "Pastry orders today: 3 pickups")
-  assert.equal(m.body, "Burleigh: 3 items. Currumbin: 2 items. 1 cake. 1 need attention this week.")
+  // Sam's Now Book It cake request is not paid, so it is not a pickup to make;
+  // it still counts as needing attention (Chloe, 29 Nov 2026: paid in full only).
+  assert.equal(m.title, "Pastry orders today: 2 pickups")
+  assert.equal(m.body, "Burleigh: 3 items. Currumbin: 1 item. 1 need attention this week.")
   assert.equal(morningPush(cards, "2026-12-10"), null)
   for (const t of [m.title, m.body]) assert.equal(/[\u2013\u2014]/.test(t), false)
 })
 
 test("feed rows: one per card still to be picked up, never cancelled or collected", () => {
   const rows = pastryFeedRows([...ALL, line({ id: "7-1", staffStatus: "cancelled" }), line({ id: "8-1", pickedUp: true }), line({ id: "9-1", date: "" })], TODAY, "2026-12-12")
-  assert.deepEqual(rows.map((r) => r.id).sort(), ["pastry:90032:2026-11-29", "pastry:90036:2026-11-28", "pastry:90040:2026-11-28", "pastry:NBI-10000001:2026-11-28"])
+  // Sam's unpaid Now Book It request stays off the kiosk (paid in full only, 29 Nov 2026).
+  assert.deepEqual(rows.map((r) => r.id).sort(), ["pastry:90032:2026-11-29", "pastry:90036:2026-11-28", "pastry:90040:2026-11-28"])
   const b = rows.find((r) => r.id.includes("90036"))!
   assert.equal(b.venue, "BURLEIGH")
   assert.equal(b.title, "Alex Sample, 1x Cruller Dulce de Leche, 1x Strawberry Muffin Top, 1x Strawberry Tarte")
-  assert.equal(rows.find((r) => r.id.includes("NBI"))!.flagged, true)
+  assert.equal(rows.some((r) => r.id.includes("NBI")), false)
   assert.equal(rows.find((r) => r.id.includes("90032"))!.venue, "BEACH_HOUSE")
 })

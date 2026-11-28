@@ -12,6 +12,10 @@ import {
   countCards,
   groupCards,
   inNext7,
+  isPaidInFull,
+  morningPush,
+  cakesTomorrowPush,
+  newOrderPush,
   logId,
   logIdMs,
   openLines,
@@ -259,4 +263,29 @@ test("feed: a pastry order with no time sorts first on its day and a flag reads 
   assert.equal(items[1].status, "seen")
   const feed = buildFeed({ range: RANGE, invoices: [], calendar: [], cakes: [], pastry: [{ id: "pastry:2:2026-11-29", venue: "BEACH_HOUSE", date: "2026-11-29", time: "09:30", title: "Sam Rowe, 1x Celebration cake 6in", notes: null, flagged: false }, { id: "pastry:1:2026-11-29", venue: "BURLEIGH", date: "2026-11-29", time: "", title: "Nora Field, 2x Cherry Pie", notes: null, flagged: true }] })
   assert.deepEqual(feed.map((i) => i.id), ["pastry:1:2026-11-29", "pastry:2:2026-11-29"])
+})
+
+test("paid in full only: requests and deposits never reach the kiosk feed or the pickup pushes (Chloe, 29 Nov 2026)", () => {
+  // The 29 Nov case: a web form asking for a pumpkin pie, never confirmed or paid.
+  const pie = line({ id: "Harris-1", order: "Harris", customer: "Harris Franzmann", venue: "Currumbin", date: "2026-11-29", item: "Custom American style pumpkin pie", source: "Email or form", flag: "Pastry team to confirm", flagKind: "check" })
+  const web = line({ id: "03032-1", order: "03032", customer: "Tara Campbell", venue: "Currumbin", date: "2026-11-29", item: "Celebration cake 6in raspberries dulce de leche", source: "Squarespace" })
+  const deposit = line({ id: "MDEP-1", order: "MDEP", date: "2026-11-29", source: "Manual", payment: "Deposit paid" })
+  const onPickup = line({ id: "MPOP-1", order: "MPOP", date: "2026-11-29", source: "Manual", payment: "Pay on pickup" })
+  const paidPhone = line({ id: "MPAID-1", order: "MPAID", date: "2026-11-29", source: "Manual", payment: "Paid" })
+  const nbi = line({ id: "NBI-1-1", order: "NBI-1", date: "2026-11-29", source: "Now Book It" })
+  assert.equal(isPaidInFull(pie), false)
+  assert.equal(isPaidInFull(web), true)
+  assert.equal(isPaidInFull(deposit), false)
+  assert.equal(isPaidInFull(onPickup), false)
+  assert.equal(isPaidInFull(paidPhone), true)
+  assert.equal(isPaidInFull(nbi), false)
+  const rows = pastryFeedRows([pie, web, deposit, onPickup, paidPhone, nbi], "2026-11-29", "2026-11-29")
+  assert.deepEqual(rows.map((r) => r.id).sort(), ["pastry:03032:2026-11-29", "pastry:MPAID:2026-11-29"])
+  // One unpaid line keeps the whole order out.
+  assert.equal(pastryFeedRows([web, { ...web, id: "03032-2", payment: "Deposit paid" }], "2026-11-29", "2026-11-29").length, 0)
+  const m = morningPush(groupCards([pie, web, paidPhone]), "2026-11-29")!
+  assert.equal(m.title, "Pastry orders today: 2 pickups")
+  assert.equal(cakesTomorrowPush(groupCards([{ ...pie, item: "Celebration cake" }]), "2026-11-28"), null)
+  assert.match(newOrderPush(groupCards([pie])[0], "2026-11-28").title, /^New pastry request, not paid yet: Harris Franzmann$/)
+  assert.match(newOrderPush(groupCards([web])[0], "2026-11-28").title, /^New cake order: Tara Campbell$/)
 })

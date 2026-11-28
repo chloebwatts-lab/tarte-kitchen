@@ -599,8 +599,12 @@ export interface PushText {
 }
 
 export function newOrderPush(card: PastryCard, today: string): PushText {
+  const kind = card.cake ? "cake" : "pastry"
   return {
-    title: `New ${card.cake ? "cake" : "pastry"} order: ${card.customer || `#${card.order}`}`,
+    // Not paid in full is a request, not an order (Chloe, 29 Nov 2026).
+    title: card.lines.every(isPaidInFull)
+      ? `New ${kind} order: ${card.customer || `#${card.order}`}`
+      : `New ${kind} request, not paid yet: ${card.customer || `#${card.order}`}`,
     body: `${itemsText(card.lines)}. Pickup ${whenText(card, today)}${card.venue ? `, ${card.venue}` : ""}.`,
   }
 }
@@ -614,7 +618,7 @@ export function flagPush(card: PastryCard, detail: string, today: string): PushT
 
 /** Afternoon before: every celebration cake due tomorrow. Null when there are none. */
 export function cakesTomorrowPush(cards: PastryCard[], today: string): PushText | null {
-  const due = cards.filter((c) => !c.dead && c.cake && c.date === addDays(today, 1) && c.state !== "pickedup")
+  const due = cards.filter((c) => !c.dead && c.cake && c.date === addDays(today, 1) && c.state !== "pickedup" && c.lines.every(isPaidInFull))
   if (!due.length) return null
   const lines = due.slice(0, 4).map((c) => {
     const what = c.lines.filter((l) => isCake(l.item)).map((l) => cakeLabel(plain(l.item, 80))).join(", ")
@@ -628,7 +632,8 @@ export function cakesTomorrowPush(cards: PastryCard[], today: string): PushText 
 
 /** About 6:30am: what to make today, by venue. Null when nothing is on. */
 export function morningPush(cards: PastryCard[], today: string): PushText | null {
-  const live = cards.filter((c) => !c.dead && c.date === today)
+  // Pickups to make are paid orders only; unpaid requests show as needing attention.
+  const live = cards.filter((c) => !c.dead && c.date === today && c.lines.every(isPaidInFull))
   if (!live.length) return null
   const cols = toMake(live).filter((c) => c.total > 0)
   const cakes = live.filter((c) => c.cake).length
@@ -660,11 +665,25 @@ export interface PastryFeedRow {
  * Pastry orders still to be picked up in a day range, one per card. Picked
  * up, not collected, cancelled and refunded are out.
  */
+/**
+ * Paid in full (Chloe, 29 Nov 2026: "Orders like cakes have to be paid in
+ * full"). A website order is paid at checkout. Anything else counts only once
+ * the tracker says "Paid": a deposit, pay on pickup, or an email or Now Book It
+ * request is not an order yet.
+ */
+export function isPaidInFull(l: Pick<PastryLine, "source" | "payment">): boolean {
+  if (l.source === "Squarespace") return !l.payment || l.payment === "Paid"
+  return l.payment === "Paid"
+}
+
 export function pastryFeedRows(lines: PastryLine[], from: string, to: string): PastryFeedRow[] {
   const cards = groupCards(lines.filter((l) => l.status !== "cancelled" && !isHiddenItem(l.item) && l.date >= from && l.date <= to && !!l.date))
   const out: PastryFeedRow[] = []
   for (const c of cards) {
     if (c.dead || c.state === "pickedup" || c.state === "notcollected") continue
+    // Only paid orders reach the kiosk, the pushes and Tarte Shifts. Requests
+    // and deposits stay on the Pastry Orders screen for the team to follow up.
+    if (!c.lines.every(isPaidInFull)) continue
     const notes = [c.flags.length ? `Needs attention: ${c.flags.join(" ")}` : null, ...c.notes, c.changeNote ? `Changed: ${c.changeNote}` : null].filter(Boolean)
     out.push({
       id: `pastry:${c.order}:${c.date}`,
