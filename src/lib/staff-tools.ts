@@ -2,7 +2,7 @@ import type { ComponentType } from "react"
 import {
   CalendarCheck, ClipboardCheck, ClipboardList, Croissant, Eye, Lock,
   MessageSquarePlus, PackageOpen, PackageSearch, Printer, Scale, ShieldCheck,
-  ShoppingBasket, ShoppingCart, Snowflake, Trash2, Wrench, Megaphone, Sunrise,
+  MessageCircleQuestion, ShoppingBasket, ShoppingCart, Snowflake, Trash2, Wrench, Megaphone, Sunrise,
   Handshake, GraduationCap, ListChecks, Compass, Tag, BarChart3, PartyPopper, CakeSlice, House,
 } from "lucide-react"
 
@@ -102,6 +102,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { title: "Staff training", sub: "Food handler records", href: "/kitchen/training", icon: GraduationCap },
       { title: "Stock list", sub: "Set up what the stock walk asks about", href: "/kitchen/managers/stock-setup", icon: PackageSearch },
       { title: "Where to order it", sub: "Type a product. The supplier we chose, and the dearer one we didn't", href: "/kitchen/managers/preferred", icon: ShoppingCart },
+      { title: "Ask me anything", sub: "Type a question. The answer, or who to ask", href: "/kitchen/managers/ask", icon: MessageCircleQuestion },
     ],
   },
   {

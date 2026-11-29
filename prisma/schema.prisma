@@ -3926,3 +3926,22 @@ model PastryScan {
 
   @@map("pastry_scan")
 }
+
+// ============================================================
+// ASK ME ANYTHING (Georgia, Nov 2026): the staff Q&A search in the
+// Managers area. One row per uploaded data.js; the newest row is
+// the live one and older rows are the copies kept to go back to.
+// The answers are never in the repo (it is public) or in public/.
+// ============================================================
+model AskKb {
+  id         String   @id @default(cuid())
+  /// { built, items[], contacts[], people{} } as checked by src/lib/ask/kb.ts
+  data       Json
+  built      String   @default("")
+  itemCount  Int      @default(0)
+  uploadedBy String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("ask_kb")
+}
