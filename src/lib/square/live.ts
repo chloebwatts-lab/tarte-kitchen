@@ -6,7 +6,8 @@
  */
 import { db } from "@/lib/db"
 import type { Venue } from "@/generated/prisma/client"
-import { fetchDayOrders, listPayments, type SquareOrder, type SquarePayment } from "./client"
+import type { SquareOrder, SquarePayment } from "./client"
+import { fetchVenueTillDay } from "./uber-store"
 import { squareAccessFor } from "./token"
 import { computeDayBreakdown, type DayBreakdown } from "./breakdown"
 import { computeUpsell, type UpsellRow, type UnassignedModifier } from "@/lib/sales/upsell"
@@ -186,10 +187,8 @@ export async function fetchLiveDay(venue: Venue, dateStr: string, opts: { force?
   const access = await squareAccessFor(venue)
   if (!access) return null
   const { locationId, token } = access
-  const [{ sales, openUnpaid }, payments] = await Promise.all([
-    fetchDayOrders(token, locationId, dateStr),
-    listPayments(token, locationId, dateStr),
-  ])
+  // Till only, Uber Eats orders out (uber-orders.ts).
+  const { sales, openUnpaid, payments } = await fetchVenueTillDay(token, locationId, venue, dateStr)
   const orders = [...sales, ...openUnpaid]
   const variationIds = orders.flatMap((o) => (o.line_items ?? []).map((l) => l.catalog_object_id ?? "")).filter(Boolean)
   const teamIds = [

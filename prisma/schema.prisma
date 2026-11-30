@@ -3684,6 +3684,27 @@ model DailyUberSales {
   @@index([venue, date])
 }
 
+/// Uber Eats orders that also reached Square (Currumbin from 29 Nov 2026).
+/// Taken out of the till totals so Uber is never counted twice, and used to
+/// fill DailyUberSales between reads. See src/lib/square/uber-orders.ts and
+/// src/lib/uber/combine.ts. No customer details are kept.
+model SquareUberOrder {
+  id          String   @id @default(cuid())
+  date        DateTime @db.Date
+  venue       Venue
+  orderId     String
+  closedAt    DateTime
+  /// Menu value inc GST before Uber offers, the basis of DailyUberSales.
+  salesIncGst Decimal  @db.Decimal(12, 2)
+  /// What Square counted, after offers.
+  paidIncGst  Decimal  @db.Decimal(12, 2)
+  paidExGst   Decimal  @db.Decimal(12, 2)
+  createdAt   DateTime @default(now())
+
+  @@unique([venue, date, orderId])
+  @@index([date, venue])
+}
+
 /// Event and function revenue from Xero, per venue and day, ex GST (Chloe,
 /// 12 Nov 2026: the wage % counts all revenue, "uber bopple and events from
 /// Xero"). Event invoices are dated the EVENT day (Matt's rule), so the

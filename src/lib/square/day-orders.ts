@@ -7,7 +7,8 @@
  */
 import { db } from "@/lib/db"
 import type { Venue } from "@/generated/prisma/client"
-import { fetchDayOrders, listPayments, isPaidOrder, cents, returnOnlyAmount, type SquareOrder, type SquarePayment } from "./client"
+import { isPaidOrder, cents, returnOnlyAmount, type SquareOrder, type SquarePayment } from "./client"
+import { fetchVenueTillDay } from "./uber-store"
 import { channelForDevice, type Channel } from "./breakdown"
 import { squareAccessFor } from "./token"
 import { isSquareVenueOn } from "@/lib/pos"
@@ -131,7 +132,7 @@ export async function loadDayOrders(venue: Venue, dateStr: string): Promise<DayO
     const access = await squareAccessFor(venue)
     if (!access) return null
     const { locationId, token } = access
-    const [{ sales, openUnpaid }, payments] = await Promise.all([fetchDayOrders(token, locationId, dateStr), listPayments(token, locationId, dateStr)])
+    const { sales, openUnpaid, payments } = await fetchVenueTillDay(token, locationId, venue, dateStr)
     const rows = dayOrderRows(dateStr, [...sales, ...openUnpaid], payments)
     if (rows.length) await persistDayOrders(venue, dateStr, rows)
     else emptyDays.set(key, Date.now())

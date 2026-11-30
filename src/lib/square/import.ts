@@ -3,6 +3,8 @@ import Decimal from "decimal.js"
 import type { Venue } from "@/generated/prisma/client"
 import { normalizeVenueSlug } from "@/lib/venues"
 import type { SquareDailySummary } from "./email-parser"
+import { tillSummary, uberInsideEmail } from "./uber-orders"
+import { savedUberInside } from "./uber-store"
 
 /**
  * Square location name -> venue. Square's locations are "Tarte Beach House",
@@ -36,6 +38,10 @@ export interface SquareImportResult {
  *   totalOrders       = Total orders
  *   source            = EMAIL (so the Lightspeed API poller treats it as final)
  * Voids/comps counts are not in Square's email; left at 0.
+ *
+ * Uber Eats orders that reach Square are inside Square's email total, so they
+ * come out of all four headline figures here (uber-orders.ts): the venue total
+ * never includes Uber. DailyCategorySales stays exactly as Square sent it.
  */
 export async function importSquareDailySummary(
   summary: SquareDailySummary,
@@ -46,29 +52,30 @@ export async function importSquareDailySummary(
     throw new Error(`Square daily summary: unresolved venue for location "${summary.locationName}"`)
   }
   const date = new Date(summary.date)
+  const till = tillSummary(summary, uberInsideEmail(summary, await savedUberInside(venue, date)))
 
   await db.dailySalesSummary.upsert({
     where: { date_venue: { date, venue } },
     update: {
-      totalRevenue: summary.grossSales,
-      totalRevenueExGst: summary.netSalesExGst,
+      totalRevenue: till.totalRevenue,
+      totalRevenueExGst: till.totalRevenueExGst,
       totalCovers: summary.totalCovers,
-      averageSpend: summary.averageOrder,
+      averageSpend: till.averageSpend,
       fees: summary.fees,
-      totalOrders: summary.totalOrders,
+      totalOrders: till.totalOrders,
       source: "EMAIL",
     },
     create: {
       date,
       venue,
-      totalRevenue: summary.grossSales,
-      totalRevenueExGst: summary.netSalesExGst,
+      totalRevenue: till.totalRevenue,
+      totalRevenueExGst: till.totalRevenueExGst,
       totalCovers: summary.totalCovers,
-      averageSpend: summary.averageOrder,
+      averageSpend: till.averageSpend,
       totalVoids: 0,
       totalComps: 0,
       fees: summary.fees,
-      totalOrders: summary.totalOrders,
+      totalOrders: till.totalOrders,
       source: "EMAIL",
     },
   })
@@ -98,7 +105,7 @@ export async function importSquareDailySummary(
   return {
     venue,
     date: summary.date,
-    grossSales: new Decimal(summary.grossSales).toNumber(),
+    grossSales: new Decimal(till.totalRevenue).toNumber(),
     categories: summary.categories.length,
   }
 }

@@ -1,6 +1,7 @@
 "use server"
 
 import { db } from "@/lib/db"
+import { loadUberDays } from "@/lib/uber/days"
 import { currentTarteWeekRange } from "@/lib/dates"
 import { aestDateKey, buildLiveLabourSnapshot, type LiveSnapshot } from "@/lib/labour/live"
 import { SALARY_LEAVE_ID_PREFIX } from "@/lib/shifts/labour"
@@ -56,10 +57,7 @@ export async function getLiveLabourSnapshot(
         where: { date: { gte: historyStart, lt: weekEnd } },
         select: { venue: true, date: true, totalRevenueExGst: true, source: true },
       }),
-      db.dailyUberSales.findMany({
-        where: { date: { gte: historyStart, lt: weekEnd } },
-        select: { venue: true, date: true, salesIncGst: true },
-      }),
+      loadUberDays({ gte: historyStart, lt: weekEnd }),
       db.dailyEventSales.findMany({
         where: { date: { gte: historyStart, lt: weekEnd } },
         select: { venue: true, date: true, exGst: true },
@@ -96,7 +94,7 @@ export async function getLiveLabourSnapshot(
         leave: s.deputyId.startsWith(SALARY_LEAVE_ID_PREFIX),
       })),
       pos: posRows.map((r) => ({ date: iso(r.date), venue: r.venue, exGst: Number(r.totalRevenueExGst), source: r.source })),
-      uber: uberRows.map((r) => ({ date: iso(r.date), venue: r.venue, salesIncGst: Number(r.salesIncGst) })),
+      uber: uberRows,
       events: eventRows.map((r) => ({ date: iso(r.date), venue: r.venue, exGst: Number(r.exGst) })),
       forecasts: forecasts.map((f) => ({ venue: f.venue, amount: Number(f.amount) })),
       hourlyHistory: hourlyRows.map((h) => ({ date: iso(h.date), venue: h.venue, hour: h.hour, revenueIncGst: Number(h.revenueIncGst) })),

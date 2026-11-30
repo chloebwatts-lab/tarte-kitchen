@@ -140,7 +140,7 @@ export function SalesInsights({ initial, view = "sales" }: { initial: Data; view
             {data.currumbin && (
               <div className="mt-2 text-[14px] text-white/85">
                 Beach House + Tea Garden <strong>{money0(data.currumbin.total)}</strong>
-                <span className="text-[12px] text-white/55"> · the figure Square shows on All locations</span>
+                <span className="text-[12px] text-white/55"> · the figure Square shows on All locations, less Uber Eats</span>
               </div>
             )}
             <UberLine uber={data.uber} isToday={data.isToday} />

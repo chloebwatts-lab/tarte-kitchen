@@ -4,12 +4,17 @@
  * written to DailyUberSales as it goes; closed days come from the table.
  * Never throws: a dead session or no connection returns status "stale" /
  * "none" so the page can say so instead of showing $0.
+ *
+ * Uber orders that reached Square fill in what Uber's figure does not have
+ * yet (combine.ts), so this line matches the Uber part of the wage %.
  */
 import { db } from "@/lib/db"
 import type { Venue } from "@/generated/prisma/client"
 import { fetchDailySales, fetchTodaySales, type UberToday } from "./client"
 import { getUberConnection, getUberCookie, uberStores } from "./token"
 import { isDeadSession } from "./chrome-pull"
+import { withSquareUber } from "./combine"
+import { loadUberDays, squareUberOrdersOn } from "./days"
 
 export interface UberDay {
   sales: number
@@ -25,6 +30,12 @@ const cache = new Map<string, { at: number; value: UberDay }>()
 const TTL = 2 * 60 * 1000
 
 export async function uberDay(venue: Venue, date: string, isToday: boolean, opts: { force?: boolean } = {}): Promise<UberDay> {
+  const day = await uberFeedDay(venue, date, isToday, opts)
+  return withSquareUber(day, await squareUberOrdersOn(venue, date))
+}
+
+/** Uber's own figure, before Square's Uber orders are considered. */
+async function uberFeedDay(venue: Venue, date: string, isToday: boolean, opts: { force?: boolean }): Promise<UberDay> {
   const conn = await getUberConnection()
   const store = uberStores(conn).find((s) => s.venue === venue)
   const stored = await db.dailyUberSales.findUnique({ where: { date_venue: { date: new Date(date), venue } } })
@@ -84,6 +95,6 @@ async function fetchLiveToday(cookie: string, storeUuid: string, date: string): 
 
 /** Daily Uber sales for a venue over a date span (YYYY-MM-DD inclusive). */
 export async function uberDailyRows(venue: Venue, from: string, to: string): Promise<Array<{ date: string; sales: number; orders: number }>> {
-  const rows = await db.dailyUberSales.findMany({ where: { venue, date: { gte: new Date(from), lte: new Date(to) } } })
-  return rows.map((r) => ({ date: r.date.toISOString().slice(0, 10), sales: Number(r.salesIncGst), orders: r.orders }))
+  const rows = await loadUberDays({ gte: new Date(from), lte: new Date(to) }, venue)
+  return rows.map((r) => ({ date: r.date, sales: r.salesIncGst, orders: r.orders }))
 }

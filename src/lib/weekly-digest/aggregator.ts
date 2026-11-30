@@ -30,6 +30,7 @@ import {
   type PostedTotals,
 } from "@/lib/labour/payweek-figures"
 import { uberSalesExGst } from "@/lib/uber/client"
+import { loadUberDays } from "@/lib/uber/days"
 import { sharedSplit } from "@/lib/spend/shared-split"
 import { gapDaysLabel } from "@/lib/spend/overdue-gap"
 import {
@@ -819,10 +820,7 @@ async function posPlusUberRevenue(start: Date, end: Date): Promise<Map<Venue, nu
       where: { date: { gte: start, lte: end } },
       select: { venue: true, totalRevenueExGst: true },
     }),
-    db.dailyUberSales.findMany({
-      where: { date: { gte: start, lte: end } },
-      select: { venue: true, salesIncGst: true },
-    }),
+    loadUberDays({ gte: start, lte: end }),
     db.dailyEventSales.findMany({
       where: { date: { gte: start, lte: end } },
       select: { venue: true, exGst: true },
@@ -830,7 +828,7 @@ async function posPlusUberRevenue(start: Date, end: Date): Promise<Map<Venue, nu
   ])
   const out = new Map<Venue, number>()
   for (const r of pos) out.set(r.venue, (out.get(r.venue) ?? 0) + Number(r.totalRevenueExGst))
-  for (const r of uber) out.set(r.venue, (out.get(r.venue) ?? 0) + uberSalesExGst(Number(r.salesIncGst)))
+  for (const r of uber) out.set(r.venue, (out.get(r.venue) ?? 0) + uberSalesExGst(r.salesIncGst))
   for (const r of events) out.set(r.venue, (out.get(r.venue) ?? 0) + Number(r.exGst))
   return out
 }
