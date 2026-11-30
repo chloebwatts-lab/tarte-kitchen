@@ -7,10 +7,16 @@ import { FIELD_LIMITS, LINK_FIELDS, linkSignProblem } from "@/lib/council/sign-o
 
 type LinkField = (typeof LINK_FIELDS)[number]
 
-const EXTRAS: { key: Exclude<LinkField, "owner">; label: string; placeholder?: string; inputMode?: "decimal" | "email" }[] = [
-  { key: "worksPct", label: "Trade during the tram works", placeholder: "e.g. down 15%" },
-  { key: "openedPct", label: "Trade just after the tram opened", placeholder: "e.g. up 10%" },
-  { key: "nowPct", label: "Trade now", placeholder: "e.g. flat" },
+type Question = { key: Exclude<LinkField, "owner">; label: string; placeholder?: string; inputMode?: "decimal" | "email" }
+
+/** Always showing (Chloe, 30 Nov 2026), still optional. */
+const TRADE: Question[] = [
+  { key: "worksPct", label: "During the tram works", placeholder: "e.g. down 15%" },
+  { key: "openedPct", label: "Just after the tram opened", placeholder: "e.g. up 10%" },
+  { key: "nowPct", label: "Now", placeholder: "e.g. flat" },
+]
+
+const EXTRAS: Question[] = [
   { key: "setupHours", label: "Staff hours a day to set up and pack away", placeholder: "e.g. 3", inputMode: "decimal" },
   { key: "permit", label: "Roadside dining permit number" },
   { key: "email", label: "Email for a copy of the letter", inputMode: "email" },
@@ -19,7 +25,7 @@ const EXTRAS: { key: Exclude<LinkField, "owner">; label: string; placeholder?: s
 const INPUT =
   "mt-1.5 block h-12 w-full rounded-md border border-input bg-card px-3 text-base text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
 
-/** Name and signature are all that is needed. Everything else is tucked away and optional. */
+/** Name and signature are all that is needed. Everything else is optional. */
 export function CouncilLinkSign({ initialBusiness }: { initialBusiness: string }) {
   const [business, setBusiness] = useState(initialBusiness)
   const [fields, setFields] = useState<Record<LinkField, string>>(
@@ -31,6 +37,22 @@ export function CouncilLinkSign({ initialBusiness }: { initialBusiness: string }
   const pad = useSignaturePad(!done)
 
   const set = (k: LinkField, v: string) => setFields((prev) => ({ ...prev, [k]: v }))
+
+  const question = (x: Question) => (
+    <label key={x.key} className="block text-base text-foreground">
+      {x.label}
+      <input
+        className={INPUT}
+        value={fields[x.key]}
+        onChange={(e) => set(x.key, e.target.value)}
+        placeholder={x.placeholder}
+        inputMode={x.inputMode}
+        maxLength={FIELD_LIMITS[x.key]}
+        autoComplete={x.key === "email" ? "email" : "off"}
+        autoCapitalize={x.key === "email" ? "off" : undefined}
+      />
+    </label>
+  )
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -82,27 +104,24 @@ export function CouncilLinkSign({ initialBusiness }: { initialBusiness: string }
         </p>
       </div>
 
+      <fieldset className="space-y-4 border-t border-border pt-4">
+        <legend className="sr-only">How much is your trade down? Optional.</legend>
+        <div>
+          <p aria-hidden className="text-base font-semibold text-foreground">
+            How much is your trade down? <span className="font-normal text-muted-foreground">(optional)</span>
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            A rough % against a year earlier is fine. If it is up or flat, say that. No dollar figures. Anything you add here may go to Council with the letter.
+          </p>
+        </div>
+        {TRADE.map(question)}
+      </fieldset>
+
       <details className="rounded-md border border-border px-3">
         <summary className="cursor-pointer py-3 text-base font-semibold text-foreground">Add more detail (optional)</summary>
         <div className="space-y-4 pb-4">
-          <p className="text-sm text-muted-foreground">
-            This helps the letter, but leave any of it blank. For trade, a rough % against a year earlier is all we need. No dollar figures. Any figures you add may go to Council with the letter.
-          </p>
-          {EXTRAS.map((x) => (
-            <label key={x.key} className="block text-base text-foreground">
-              {x.label}
-              <input
-                className={INPUT}
-                value={fields[x.key]}
-                onChange={(e) => set(x.key, e.target.value)}
-                placeholder={x.placeholder}
-                inputMode={x.inputMode}
-                maxLength={FIELD_LIMITS[x.key]}
-                autoComplete={x.key === "email" ? "email" : "off"}
-                autoCapitalize={x.key === "email" ? "off" : undefined}
-              />
-            </label>
-          ))}
+          <p className="text-sm text-muted-foreground">Leave any of these blank. Your staff hours and permit number may go to Council with the letter.</p>
+          {EXTRAS.map(question)}
         </div>
       </details>
 
