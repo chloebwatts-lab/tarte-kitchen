@@ -98,6 +98,50 @@ export const ASKS = [
   "Review the per m2 rate using 2027 trading and the daily cost of packing furniture away.",
 ]
 
+/**
+ * Signing by link (/council/sign, Chloe 30 Nov 2026): for owners who were not
+ * there when Oliver called in. Only a name and a signature are needed.
+ */
+
+/** The most link signatures accepted in an hour, from anyone. The page is public. */
+export const LINK_HOURLY_MAX = 40
+
+/** Everything an owner may fill in by link. The note stays ours. */
+export const LINK_FIELDS = ["owner", "permit", "worksPct", "openedPct", "nowPct", "setupHours", "email"] as const satisfies readonly SignOnField[]
+
+/** Looser than sortKey, so "Jimmy Wahs" finds "Jimmy Wah's". */
+export function matchKey(name: string): string {
+  return sortKey(name).replace(/ /g, "")
+}
+
+/** A business name as typed, tidied and capped. */
+export function cleanBusinessName(name: unknown): string {
+  return (typeof name === "string" ? name : "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 100)
+}
+
+/** What a business needs before it can sign by link. */
+export function linkSignProblem(p: { business: string; owner: string; hasSignature: boolean }): string | null {
+  if (!matchKey(p.business)) return "Add your business name first."
+  if (!p.owner.trim()) return "Add your name first."
+  if (!p.hasSignature) return "Sign in the box first."
+  return null
+}
+
+/** Only the answers the owner filled in, so a save never touches the rest of the row. The note is never theirs. */
+export function linkAnswers(fields: SignOnFields): Partial<SignOnFields> {
+  const out: Partial<SignOnFields> = {}
+  for (const f of LINK_FIELDS) if (fields[f]) out[f] = fields[f]
+  return out
+}
+
+/**
+ * True when a save would take a business off the signed list without the iPad
+ * knowing it had signed (it signed by link after the iPad last loaded).
+ */
+export function unsignsUnseen(p: { was: string; next: SignOnStatus; sawSigned: boolean }): boolean {
+  return p.was === "signed" && p.next !== "signed" && !p.sawSigned
+}
+
 /** Oliver's door-to-door script (Chloe: short, he is not stupid). */
 export const SCRIPT: { heading: string; points: string[] }[] = [
   {

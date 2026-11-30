@@ -12,6 +12,7 @@ import {
   signProblem,
   signedTime,
   sortKey,
+  unsignsUnseen,
   type SignOnFields,
   type SignOnStatus,
 } from "@/lib/council/sign-on"
@@ -36,7 +37,7 @@ export interface SignOnRow extends SignOnFields {
   updatedAt: string
 }
 
-type Result<T> = ({ ok: true } & T) | { ok: false; error: string; code?: "locked" }
+type Result<T> = ({ ok: true } & T) | { ok: false; error: string; code?: "locked" | "signed-since" }
 
 async function guard(): Promise<void> {
   if (!(await isGmAuthed())) throw new Error("Locked. Unlock the GM desk first.")
@@ -44,6 +45,9 @@ async function guard(): Promise<void> {
 
 /** Writes answer a locked desk with this instead of throwing, so the iPad keeps the save and retries after unlock. */
 const LOCKED = { ok: false as const, error: "The desk locked itself. Unlock it, then come back. Nothing is lost.", code: "locked" as const }
+
+/** The business signed by link after this iPad loaded the list, so a save that would un-sign it is refused. */
+const SIGNED_SINCE = { ok: false as const, error: "This business has signed since the list was loaded. Reload the page to see it.", code: "signed-since" as const }
 
 const LIST_SELECT = {
   id: true, name: true, street: true, unsure: true, source: true, status: true,
@@ -97,6 +101,8 @@ export interface SaveSignOnInput {
   signatureUrl?: string | null
   /** When the owner signed, from the iPad clock (a save sent later after no wifi keeps the real time). */
   signedAt?: string | null
+  /** The iPad was showing this business as signed when it saved. */
+  sawSigned?: boolean
 }
 
 
@@ -106,6 +112,10 @@ export async function saveSignOn(input: SaveSignOnInput): Promise<Result<{ row: 
   if (!isStatus(input.status)) return { ok: false, error: "Unknown status." }
   const existing = await db.councilSignOn.findFirst({ where: { id: input.id, campaign: CAMPAIGN } })
   if (!existing) return { ok: false, error: "That business was not found. Reload the page." }
+
+  if (unsignsUnseen({ was: existing.status, next: input.status, sawSigned: input.sawSigned === true })) return SIGNED_SINCE
+  // The same test goes in the write, in case the link signature lands between here and there.
+  const mustBeUnsigned = unsignsUnseen({ was: "signed", next: input.status, sawSigned: input.sawSigned === true })
 
   const fields = cleanFields(input.fields)
   const freshSig = input.signature != null ? input.signature : null
@@ -127,12 +137,20 @@ export async function saveSignOn(input: SaveSignOnInput): Promise<Result<{ row: 
   }
 
   const saved = await db.$transaction(async (tx) => {
-    const row = await tx.councilSignOn.update({ where: { id: existing.id }, data })
+    const row = await tx.councilSignOn.update({
+      where: { id: existing.id, ...(mustBeUnsigned ? { status: { not: "signed" } } : {}) },
+      data,
+    })
     await tx.councilSignOnEvent.create({
       data: { signOnId: row.id, action: freshSig !== null ? "sign" : `status:${input.status}`, snapshot: JSON.parse(JSON.stringify(row)) },
     })
     return row
+  }).catch((e: unknown) => {
+    // P2025: nothing matched, so it signed in between.
+    if (mustBeUnsigned && (e as { code?: string } | null)?.code === "P2025") return null
+    throw e
   })
+  if (!saved) return SIGNED_SINCE
   revalidatePath("/kitchen/gm/council")
   return { ok: true, row: toRow(saved, !!saved.signature) }
 }

@@ -3,15 +3,21 @@ import assert from "node:assert/strict"
 import {
   ASKS,
   FIELD_LIMITS,
+  LINK_FIELDS,
   SCRIPT,
   STATUSES,
   STATUS_LABEL,
+  cleanBusinessName,
   cleanFields,
   isSignaturePng,
   isStatus,
+  linkAnswers,
+  linkSignProblem,
+  matchKey,
   signProblem,
   signedTime,
   sortKey,
+  unsignsUnseen,
 } from "./sign-on"
 
 test("sortKey: drops a leading The, folds case and punctuation", () => {
@@ -75,4 +81,43 @@ test("signedTime: keeps the iPad's time for an offline signature, refuses a sill
   assert.equal(signedTime("2025-01-01T00:00:00.000Z", now).getTime(), now)
   assert.equal(signedTime("not a date", now).getTime(), now)
   assert.equal(signedTime(undefined, now).getTime(), now)
+})
+
+test("matchKey: a link name finds the listed business whatever the apostrophes and spaces", () => {
+  assert.equal(matchKey("Jimmy Wahs"), matchKey("Jimmy Wah's"))
+  assert.equal(matchKey("Jimmy Wahs"), matchKey("jimmy wah\u2019s"))
+  assert.equal(matchKey("The Pantry"), matchKey("pantry"))
+  assert.notEqual(matchKey("Commune"), matchKey("Costa Taco"))
+  assert.equal(matchKey(" '!? "), "")
+})
+
+test("cleanBusinessName: tidies, caps, and survives junk from the address bar", () => {
+  assert.equal(cleanBusinessName("  Costa \n Taco "), "Costa Taco")
+  assert.equal(cleanBusinessName("x".repeat(500)).length, 100)
+  assert.equal(cleanBusinessName(undefined), "")
+  assert.equal(cleanBusinessName(["a", "b"]), "")
+})
+
+test("linkSignProblem: only a business, a name and a signature are needed", () => {
+  assert.equal(linkSignProblem({ business: "Commune", owner: "Sam", hasSignature: true }), null)
+  assert.match(linkSignProblem({ business: " '' ", owner: "Sam", hasSignature: true }) ?? "", /business/)
+  assert.match(linkSignProblem({ business: "Commune", owner: "  ", hasSignature: true }) ?? "", /your name/)
+  assert.match(linkSignProblem({ business: "Commune", owner: "Sam", hasSignature: false }) ?? "", /Sign in the box/)
+})
+
+test("linkAnswers: only what the owner filled in, and never the note", () => {
+  const theirs = cleanFields({ owner: "Sam Lee", nowPct: "flat", worksPct: "", note: "changed" })
+  assert.deepEqual(linkAnswers(theirs), { owner: "Sam Lee", nowPct: "flat" })
+  assert.deepEqual(linkAnswers(cleanFields({})), {})
+  assert.ok(!(LINK_FIELDS as readonly string[]).includes("note"))
+})
+
+test("unsignsUnseen: an old iPad page cannot take a link signature off the list", () => {
+  assert.ok(unsignsUnseen({ was: "signed", next: "later", sawSigned: false }))
+  assert.ok(unsignsUnseen({ was: "signed", next: "no", sawSigned: false }))
+  // Oliver saw it was signed and tapped twice: that still works.
+  assert.ok(!unsignsUnseen({ was: "signed", next: "no", sawSigned: true }))
+  // Signing again in person, and changes to unsigned businesses, are untouched.
+  assert.ok(!unsignsUnseen({ was: "signed", next: "signed", sawSigned: false }))
+  assert.ok(!unsignsUnseen({ was: "todo", next: "later", sawSigned: false }))
 })
