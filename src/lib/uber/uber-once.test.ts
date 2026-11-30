@@ -91,3 +91,26 @@ test("an order known to be Uber only from its payment comes out of the till alon
   assert.equal(r.payments.length, 0)
   assert.equal(aggregateOrders(r.sales).totalIncGst.toNumber(), 0)
 })
+
+test("an order placed one evening for the next morning never lifts either day above Uber's own figure, whichever day Uber counts it on", () => {
+  // Every order is in Square. "ahead" is scheduled: placed 9pm, made and closed the next morning.
+  const rows = savedRows([
+    uber("d1", 44, at(DAY, "10:00"), at(DAY, "10:20")), uber("d2", 55, at(DAY, "11:00"), at(DAY, "11:20")),
+    uber("ahead", 33, at(DAY, "21:00"), at(NEXT, "08:20")),
+    uber("n1", 66, at(NEXT, "10:00"), at(NEXT, "10:20")),
+  ]).map((r) => ({ venue: "BEACH_HOUSE", ...r }))
+  const asOf = at("2026-12-04", "09:00")
+  const day = (date: string, salesIncGst: number, orders: number) => ({ date, venue: "BEACH_HOUSE", salesIncGst, orders, asOf })
+  const total = (feed: Array<ReturnType<typeof day>>) => combineUberDays(feed, rows).map((d) => [d.date, d.salesIncGst])
+  // Uber counts it when it is finished.
+  assert.deepEqual(total([day(DAY, 99, 2), day(NEXT, 99, 2)]), [[DAY, 99], [NEXT, 99]])
+  // Uber counts it when it is placed.
+  assert.deepEqual(total([day(DAY, 132, 3), day(NEXT, 66, 1)]), [[DAY, 132], [NEXT, 66]])
+})
+
+test("email with no Uber line: the saved figure never adds money to the till, even on a day with only an Uber refund", () => {
+  const refundOnly = { incGst: D(-11), exGst: D(-10), orders: 0 }
+  const t = tillSummary(summary, uberInsideEmail({ date: DAY, orderSources: [line("Point of Sale", 20, 1000)] }, refundOnly))
+  assert.ok(t.totalRevenueExGst.lte(summary.netSalesExGst), `ex GST till ${t.totalRevenueExGst} is above Square's own ${summary.netSalesExGst}`)
+  assert.ok(t.totalRevenue.lte(summary.grossSales), `inc GST till ${t.totalRevenue} is above Square's own ${summary.grossSales}`)
+})

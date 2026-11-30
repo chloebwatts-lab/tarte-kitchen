@@ -15,10 +15,15 @@
  *  - a day Uber's figure is missing, or has fewer orders than Square alone
  *    (Uber has answered $0 by mistake). When Uber knows at least as many
  *    orders, its figure stands even if lower: that is Uber's own refund.
- *    Orders refunded in full in Square are not counted on Square's side.
+ *    Orders refunded in full in Square are not counted on Square's side, and
+ *    neither is one placed one Brisbane day and closed another (ordered the
+ *    evening before, or closed late): Uber may count it on either day, so it
+ *    can never be the reason Square replaces Uber's figure.
  *
  * Both sides are menu value inc GST, before offers and commission. Pure.
  */
+import { aestDateOf } from "@/lib/square/client"
+
 export interface UberFeedDay {
   salesIncGst: number
   orders: number
@@ -30,6 +35,8 @@ export interface UberSquareOrder {
   /** Menu value inc GST, less refunds. */
   salesIncGst: number
   placedAt: Date
+  /** When Square closed it; taken as the day it was placed when not given. */
+  closedAt?: Date
 }
 
 export interface UberDayFigure {
@@ -38,16 +45,21 @@ export interface UberDayFigure {
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100
+const total = (orders: UberSquareOrder[]) => orders.reduce((s, o) => s + o.salesIncGst, 0)
+
+function closedSameDay(o: UberSquareOrder): boolean {
+  return !o.closedAt || aestDateOf(o.placedAt.toISOString()) === aestDateOf(o.closedAt.toISOString())
+}
 
 export function combineUberDay(feed: UberFeedDay | null, squareOrders: UberSquareOrder[]): UberDayFigure {
   const square = squareOrders.filter((o) => o.salesIncGst > 0)
-  const inSquare = square.reduce((s, o) => s + o.salesIncGst, 0)
-  if (!feed) return { salesIncGst: round2(inSquare), orders: square.length }
+  if (!feed) return { salesIncGst: round2(total(square)), orders: square.length }
   const later = square.filter((o) => o.placedAt.getTime() > feed.asOf.getTime())
-  const withLater = feed.salesIncGst + later.reduce((s, o) => s + o.salesIncGst, 0)
+  const withLater = feed.salesIncGst + total(later)
   const orders = feed.orders + later.length
-  if (orders >= square.length) return { salesIncGst: round2(withLater), orders }
-  return { salesIncGst: round2(Math.max(withLater, inSquare)), orders: square.length }
+  const sure = square.filter(closedSameDay)
+  if (orders >= sure.length) return { salesIncGst: round2(withLater), orders }
+  return { salesIncGst: round2(Math.max(withLater, total(sure))), orders: sure.length }
 }
 
 /** Pure. Pairs each venue-day's Uber figure with its Square orders. */

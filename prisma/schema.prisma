@@ -3690,7 +3690,7 @@ model DailyUberSales {
 /// src/lib/uber/combine.ts. No customer details are kept.
 model SquareUberOrder {
   id          String   @id @default(cuid())
-  /// Brisbane day the order was placed (the day Uber counts it on).
+  /// Brisbane day the order was placed. Uber may count it when it closes.
   date        DateTime @db.Date
   venue       Venue
   orderId     String

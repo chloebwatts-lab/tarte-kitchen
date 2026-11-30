@@ -107,9 +107,10 @@ export type UberRefunds = Record<string, { incGst: number; exGst: number; /** Br
 export interface SquareUberRow {
   orderId: string
   /**
-   * Brisbane day the order was placed, the day it belongs to as Uber sales.
-   * Square can close an order later, even the next day, and its totals
-   * follow the closing time, so both times are kept.
+   * Brisbane day the order was placed. Square can close it later, even the
+   * next day, and Square's totals follow the closing time, so both are kept.
+   * Which of the two days Uber counts such an order on is not known;
+   * combine.ts is right either way.
    */
   date: string
   placedAt: Date
@@ -227,7 +228,8 @@ export function uberCountedBySquare(
 export function uberInsideEmail(summary: Pick<SquareDailySummary, "date" | "orderSources">, saved: UberInside | null): UberInside {
   if (!uberSplitOn(summary.date)) return NO_UBER()
   const rows = summary.orderSources.filter((s) => isUberSource(s.name))
-  if (!rows.length) return saved ?? NO_UBER()
+  // Above zero only: a day whose saved figure is just a refund would add money.
+  if (!rows.length) return saved && saved.exGst.gt(0) ? saved : NO_UBER()
   const exGst = rows.reduce((s, r) => s.plus(r.netSalesExGst), new Decimal(0))
   const orders = rows.reduce((s, r) => s + r.orders, 0)
   const agrees = saved !== null && saved.orders === orders && saved.exGst.minus(exGst).abs().lte(0.05)

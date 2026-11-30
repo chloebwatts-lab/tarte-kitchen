@@ -7,8 +7,8 @@ import { allRevenueByDay } from "@/lib/sales/all-revenue"
 import { aggregateOrders, type SquareOrder, type SquarePayment } from "./client"
 import { parseSquareDailySummaryText } from "./email-parser"
 import { importSquareDailySummary } from "./import"
-import { squareUberRows } from "./uber-orders"
-import { fetchVenueTillDay, savedUberInside, saveSquareUberOrders } from "./uber-store"
+import { squareUberRefunds, squareUberRows } from "./uber-orders"
+import { fetchVenueTillDay, savedUberInside, saveSquareUberOrders, saveSquareUberRefunds } from "./uber-store"
 
 /**
  * The Square fetch, the saved Uber orders, the email import and the Uber
@@ -42,7 +42,7 @@ const refund = (id: string, of: string, total: number, iso: string): Order => ({
 // ─── Fakes ──────────────────────────────────────────────────────────────────
 
 type DateWhere = Date | { gte?: Date; lte?: Date; lt?: Date }
-interface UberRow { venue: string; date: Date; orderId: string; closedAt: Date; salesIncGst: Decimal; paidIncGst: Decimal; paidExGst: Decimal }
+interface UberRow { id?: string; venue: string; date: Date; orderId: string; closedAt: Date; salesIncGst: Decimal; paidIncGst: Decimal; paidExGst: Decimal; refunds?: unknown }
 interface FeedRow { venue: string; date: Date; salesIncGst: Decimal; orders: number; updatedAt: Date }
 
 let orders: Order[] = []
@@ -60,16 +60,27 @@ const dateOk = (d: Date, w: DateWhere | undefined) => {
 const match = <T extends { venue: string; date: Date }>(rows: T[], where: { venue?: string; date?: DateWhere }) =>
   rows.filter((r) => (!where.venue || r.venue === where.venue) && dateOk(r.date, where.date))
 
+/** The refunds column is JSON, so it goes through JSON on the way in. */
+const stored = <T extends { refunds?: unknown }>(d: T): T => ("refunds" in d ? { ...d, refunds: JSON.parse(JSON.stringify(d.refunds)) } : d)
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const dbAny = db as any
 const realFetch = globalThis.fetch
 const FAKED: Array<[string, string, (a: never) => unknown]> = [
-  ["squareUberOrder", "findMany", (a: { where: { venue?: string; date?: DateWhere } }) => { uberLookups++; return match(uberTable, a.where) }],
+  ["squareUberOrder", "findMany", (a: { where: { venue?: string; date?: DateWhere; orderId?: { in: string[] } } }) => {
+    uberLookups++
+    return match(uberTable, a.where).filter((r) => !a.where.orderId || a.where.orderId.in.includes(r.orderId))
+  }],
+  ["squareUberOrder", "update", (a: { where: { id: string }; data: Partial<UberRow> }) => {
+    const row = uberTable.find((r) => r.id === a.where.id)
+    assert.ok(row, `no saved row ${a.where.id}`)
+    return Object.assign(row, stored(a.data))
+  }],
   ["squareUberOrder", "upsert", (a: { where: { venue_date_orderId: { venue: string; date: Date; orderId: string } }; update: Partial<UberRow>; create: UberRow }) => {
     const k = a.where.venue_date_orderId
     const row = uberTable.find((r) => r.venue === k.venue && r.orderId === k.orderId && r.date.getTime() === k.date.getTime())
-    if (row) return Object.assign(row, a.update)
-    uberTable.push({ ...a.create })
+    if (row) return Object.assign(row, stored(a.update))
+    uberTable.push({ id: `row-${a.create.orderId}`, ...stored(a.create) })
     return a.create
   }],
   ["dailyUberSales", "findMany", (a: { where: { venue?: string; date?: DateWhere } }) => match(feedTable, a.where)],
@@ -136,6 +147,14 @@ async function squareSync(venue: "BEACH_HOUSE" | "BURLEIGH", day: string) {
   const r = await fetchVenueTillDay("test-token", "LOC-TEST", venue, day)
   await saveSquareUberOrders(venue, day, squareUberRows(r.uber))
   return aggregateOrders(r.sales)
+}
+
+/** squareSync plus the refund step, the two saves in the order sync.ts makes them. */
+async function fullSync(day: string) {
+  const r = await fetchVenueTillDay("test-token", "LOC-TEST", "BEACH_HOUSE", day)
+  await saveSquareUberOrders("BEACH_HOUSE", day, squareUberRows(r.uber))
+  await saveSquareUberRefunds("BEACH_HOUSE", day, squareUberRefunds(r.uber))
+  return aggregateOrders(r.sales).totalIncGst.toNumber()
 }
 
 const emailText = (sources: string) => `Net sales
@@ -275,4 +294,46 @@ test("a venue connected later needs no code change: once its Uber orders reach S
   assert.deepEqual(await run(), [[1100, 110, 1100]])
   orders.push(uber("u2", 55, 0, at(DAY, "11:00")))
   assert.deepEqual(await run(), [[1100, 110, 1100]])
+})
+
+test("a refund the next day comes off the Uber order once, however often either day is synced, and never off the till", async () => {
+  const sales = () => uberTable.map((r) => [r.orderId, r.date.toISOString().slice(0, 10), r.salesIncGst.toNumber()])
+  // $40 of food, $10 Uber offer, $30 paid.
+  orders = [till("t1", 110, at(DAY, "09:00")), uber("u1", 30, 10, at(DAY, "10:00")), till("t2", 55, at(NEXT, "09:00"))]
+  assert.deepEqual([await fullSync(DAY), await fullSync(NEXT)], [110, 55])
+  assert.deepEqual(sales(), [["u1", DAY, 40]])
+  orders.push(refund("r1", "u1", 15, at(NEXT, "12:00")))
+  // Yesterday then today, the order sync.ts uses, three runs over.
+  for (let run = 0; run < 3; run++) {
+    assert.deepEqual([await fullSync(DAY), await fullSync(NEXT)], [110, 55])
+    assert.deepEqual(sales(), [["u1", DAY, 20]])
+  }
+  // A second refund takes the rest; the order is then no Uber order at all.
+  orders.push(refund("r2", "u1", 15, at(NEXT, "13:00")))
+  await fullSync(NEXT)
+  await fullSync(DAY)
+  assert.deepEqual(sales(), [["u1", DAY, 0]])
+  assert.deepEqual((await loadUberDays({ gte: new Date(DAY), lte: new Date(DAY) })).map((d) => [d.salesIncGst, d.orders]), [[0, 0]])
+  // Square's own totals: the sale on the day it closed, both refunds on the day they were given.
+  const inside = async (day: string) => {
+    const u = await savedUberInside("BEACH_HOUSE", new Date(day))
+    return u && [u.incGst.toNumber(), u.orders]
+  }
+  assert.deepEqual([await inside(DAY), await inside(NEXT)], [[30, 1], [-30, 0]])
+})
+
+test("an order left open overnight: out of the till both days, saved once under the day it was placed, and out of the email of the day it closed", async () => {
+  const open: Order = { ...uber("late", 110, 0, at("2026-12-01", "16:50")), state: "OPEN", closed_at: undefined, net_amount_due_money: m(0) }
+  payments = [{ id: "p1", status: "COMPLETED", source_type: "EXTERNAL", order_id: "late", amount_money: m(110), created_at: at("2026-12-01", "16:50"), external_details: { source: "UBEREATS" } }]
+  orders = [open]
+  assert.equal(await fullSync("2026-12-01"), 0)
+  assert.equal(uberTable.length, 0)
+  orders = [{ ...open, state: "COMPLETED", closed_at: at(DAY, "06:30") }]
+  for (let run = 0; run < 2; run++) assert.deepEqual([await fullSync("2026-12-01"), await fullSync(DAY)], [0, 0])
+  assert.deepEqual(uberTable.map((r) => [r.orderId, r.date.toISOString().slice(0, 10)]), [["late", "2026-12-01"]])
+  assert.equal(await savedUberInside("BEACH_HOUSE", new Date("2026-12-01")), null)
+  // The 2 Dec email holds it, but with no Uber line to read.
+  await importSquareDailySummary(email("Tarte Beach House", "Point of Sale\n19\n$900.00\n$47.37"))
+  const row = summaries.get(`${DAY}|BEACH_HOUSE`)!
+  assert.deepEqual([num(row.totalRevenue), num(row.totalRevenueExGst), row.totalOrders], [990, 900, 19])
 })

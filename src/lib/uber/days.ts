@@ -15,16 +15,16 @@ export async function loadUberDays(range: { gte?: Date; lte?: Date; lt?: Date },
   const where = { date: range, ...(venue ? { venue } : {}) }
   const [feed, square] = await Promise.all([
     db.dailyUberSales.findMany({ where, select: { date: true, venue: true, salesIncGst: true, orders: true, updatedAt: true } }),
-    db.squareUberOrder.findMany({ where, select: { date: true, venue: true, salesIncGst: true, placedAt: true } }),
+    db.squareUberOrder.findMany({ where, select: { date: true, venue: true, salesIncGst: true, placedAt: true, closedAt: true } }),
   ])
   return combineUberDays(
     feed.map((f) => ({ date: ymd(f.date), venue: f.venue, salesIncGst: Number(f.salesIncGst), orders: f.orders, asOf: f.updatedAt })),
-    square.map((s) => ({ date: ymd(s.date), venue: s.venue, salesIncGst: Number(s.salesIncGst), placedAt: s.placedAt }))
+    square.map((s) => ({ date: ymd(s.date), venue: s.venue, salesIncGst: Number(s.salesIncGst), placedAt: s.placedAt, closedAt: s.closedAt }))
   )
 }
 
 /** One venue-day's Uber orders in Square. */
 export async function squareUberOrdersOn(venue: Venue, date: string): Promise<UberSquareOrder[]> {
-  const rows = await db.squareUberOrder.findMany({ where: { venue, date: new Date(date) }, select: { salesIncGst: true, placedAt: true } })
-  return rows.map((r) => ({ salesIncGst: Number(r.salesIncGst), placedAt: r.placedAt }))
+  const rows = await db.squareUberOrder.findMany({ where: { venue, date: new Date(date) }, select: { salesIncGst: true, placedAt: true, closedAt: true } })
+  return rows.map((r) => ({ salesIncGst: Number(r.salesIncGst), placedAt: r.placedAt, closedAt: r.closedAt }))
 }
