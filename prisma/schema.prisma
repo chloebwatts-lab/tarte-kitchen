@@ -3690,15 +3690,22 @@ model DailyUberSales {
 /// src/lib/uber/combine.ts. No customer details are kept.
 model SquareUberOrder {
   id          String   @id @default(cuid())
+  /// Brisbane day the order was placed (the day Uber counts it on).
   date        DateTime @db.Date
   venue       Venue
   orderId     String
+  placedAt    DateTime
+  /// When Square closed it: the day Square's own totals count it on.
   closedAt    DateTime
   /// Menu value inc GST before Uber offers, the basis of DailyUberSales.
+  menuIncGst  Decimal  @db.Decimal(12, 2)
+  /// menuIncGst less refunds.
   salesIncGst Decimal  @db.Decimal(12, 2)
-  /// What Square counted, after offers.
+  /// What Square counted, after offers and before refunds.
   paidIncGst  Decimal  @db.Decimal(12, 2)
   paidExGst   Decimal  @db.Decimal(12, 2)
+  /// Refunds by Square refund order id: { incGst, exGst, date }.
+  refunds     Json     @default("{}")
   createdAt   DateTime @default(now())
 
   @@unique([venue, date, orderId])

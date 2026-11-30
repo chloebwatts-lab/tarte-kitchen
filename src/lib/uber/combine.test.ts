@@ -6,7 +6,7 @@ import { allRevenueByDay } from "@/lib/sales/all-revenue"
 // Made-up figures throughout.
 const DAY = "2026-12-02"
 const at = (hhmm: string) => new Date(`${DAY}T${hhmm}:00+10:00`)
-const sq = (salesIncGst: number, closed: string) => ({ salesIncGst, closedAt: at(closed) })
+const sq = (salesIncGst: number, placed: string) => ({ salesIncGst, placedAt: at(placed) })
 
 test("feed only (no Uber in Square): Uber's figure stands, as it always has", () => {
   assert.deepEqual(combineUberDay({ salesIncGst: 110, orders: 3, asOf: at("14:00") }, []), { salesIncGst: 110, orders: 3 })
@@ -27,7 +27,7 @@ test("a mix: some orders only in Uber's figure, some in both, none dropped or do
   )
 })
 
-test("a mix with an old Uber figure: only orders finished after it was read are added", () => {
+test("a mix with an old Uber figure: only orders placed after it was read are added", () => {
   assert.deepEqual(
     combineUberDay({ salesIncGst: 275, orders: 5, asOf: at("12:00") }, [sq(44, "10:00"), sq(55, "12:00"), sq(33, "12:01"), sq(22, "14:30")]),
     { salesIncGst: 330, orders: 7 },
@@ -60,7 +60,7 @@ test("combineUberDays keeps venues and days apart", () => {
     ],
     [
       { date: DAY, venue: "BEACH_HOUSE", ...sq(44, "10:00") },
-      { date: "2026-12-03", venue: "BEACH_HOUSE", salesIncGst: 22, closedAt: new Date("2026-12-03T10:00:00+10:00") },
+      { date: "2026-12-03", venue: "BEACH_HOUSE", salesIncGst: 22, placedAt: new Date("2026-12-03T10:00:00+10:00") },
     ],
   )
   assert.deepEqual(rows, [

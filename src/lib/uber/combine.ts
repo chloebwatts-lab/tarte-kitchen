@@ -7,11 +7,15 @@
  * did), and it is the basis all the history is on. Square's Uber orders are the same orders seen again, so they are
  * never simply added. They only fill what Uber's figure cannot have yet:
  *
- *  - orders finished after Uber's figure was last read (between syncs, or
- *    after the Uber session died), and
+ *  - orders placed after Uber's figure was last read (between syncs, or
+ *    after the Uber session died). Placed, not closed: Square closes an order
+ *    well after it is placed, so one closed since the read may already be in
+ *    Uber's figure. Placed since the read, it cannot be. An order being made
+ *    at the read waits for the next one, which errs low and fixes itself.
  *  - a day Uber's figure is missing, or has fewer orders than Square alone
  *    (Uber has answered $0 by mistake). When Uber knows at least as many
  *    orders, its figure stands even if lower: that is Uber's own refund.
+ *    Orders refunded in full in Square are not counted on Square's side.
  *
  * Both sides are menu value inc GST, before offers and commission. Pure.
  */
@@ -23,8 +27,9 @@ export interface UberFeedDay {
 }
 
 export interface UberSquareOrder {
+  /** Menu value inc GST, less refunds. */
   salesIncGst: number
-  closedAt: Date
+  placedAt: Date
 }
 
 export interface UberDayFigure {
@@ -34,10 +39,11 @@ export interface UberDayFigure {
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 
-export function combineUberDay(feed: UberFeedDay | null, square: UberSquareOrder[]): UberDayFigure {
+export function combineUberDay(feed: UberFeedDay | null, squareOrders: UberSquareOrder[]): UberDayFigure {
+  const square = squareOrders.filter((o) => o.salesIncGst > 0)
   const inSquare = square.reduce((s, o) => s + o.salesIncGst, 0)
   if (!feed) return { salesIncGst: round2(inSquare), orders: square.length }
-  const later = square.filter((o) => o.closedAt.getTime() > feed.asOf.getTime())
+  const later = square.filter((o) => o.placedAt.getTime() > feed.asOf.getTime())
   const withLater = feed.salesIncGst + later.reduce((s, o) => s + o.salesIncGst, 0)
   const orders = feed.orders + later.length
   if (orders >= square.length) return { salesIncGst: round2(withLater), orders }

@@ -8,8 +8,8 @@ import {
   calculateTheoreticalUsage,
 } from "@/lib/sales/enrich"
 import { aggregateOrders, aggregatePayments, cents } from "./client"
-import { squareUberRows } from "./uber-orders"
-import { fetchVenueTillDay, saveSquareUberOrders } from "./uber-store"
+import { squareUberRefunds, squareUberRows } from "./uber-orders"
+import { fetchVenueTillDay, saveSquareUberOrders, saveSquareUberRefunds } from "./uber-store"
 import { getSquareConnections, accessTokenOf, squareLocations } from "./token"
 import { isSquareVenueOn } from "@/lib/pos"
 import { computeDayBreakdown } from "./breakdown"
@@ -100,6 +100,7 @@ async function syncAccount(
       // everything below (items, summary, hourly, channels) is without them.
       const { sales: orders, openUnpaid, payments, uber } = await fetchVenueTillDay(token, loc.id, venue, dateStr)
       await saveSquareUberOrders(venue, dateStr, squareUberRows(uber))
+      await saveSquareUberRefunds(venue, dateStr, squareUberRefunds(uber))
       const agg = aggregateOrders(orders)
       const openTablesIncGst = openUnpaid.reduce((s, o) => s.plus(cents(o.total_money)), new Decimal(0))
       const pay = aggregatePayments(payments)

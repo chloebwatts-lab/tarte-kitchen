@@ -5,7 +5,8 @@ import { aggregateOrders, aggregatePayments, type SquareOrder, type SquarePaymen
 import { computeDayBreakdown } from "./breakdown"
 import { dayOrderRows } from "./day-orders"
 import {
-  UBER_SPLIT_FROM, isUberOrder, isUberSource, squareUberRows, takeOutUber, tillSummary, uberInsideEmail, uberSplitOn, type UberInside,
+  UBER_SPLIT_FROM, afterRefunds, isUberOrder, isUberSource, squareUberRefunds, squareUberRows, takeOutUber, tillSummary, uberCountedBySquare,
+  uberInsideEmail, uberSplitOn, type UberInside,
 } from "./uber-orders"
 
 // Made-up orders and figures throughout.
@@ -39,7 +40,7 @@ const tillSales = [till("t1", 110, "09:00"), till("t2", 55, "10:00")]
 const tillPays = [tillPay("t1", 110, "09:00"), tillPay("t2", 55, "10:00")]
 
 test("isUberSource / isUberOrder: by source name or the UBEREATS tender, not other channels", () => {
-  for (const n of ["Uber Eats", "UBER EATS", "uber"]) assert.equal(isUberSource(n), true, n)
+  for (const n of ["Uber Eats", "UBER EATS", "uber", "UberEats", "UBER_EATS"]) assert.equal(isUberSource(n), true, n)
   for (const n of ["Bopple", "Point of Sale", "giftcard", "Tuber Shop", "", undefined, null]) assert.equal(isUberSource(n), false, String(n))
   assert.equal(isUberOrder({ id: "a", source: { name: "Delivery" }, tenders: [{ type: "OTHER", other_details: { source: "UBEREATS" } }] }), true)
   assert.equal(isUberOrder({ id: "b", source: { name: "Bopple" }, tenders: [{ type: "OTHER", other_details: { source: "BOPPLE" } }] }), false)
@@ -158,4 +159,52 @@ test("days before the split keep their saved figures", () => {
   assert.equal(uberSplitOn(UBER_SPLIT_FROM), true)
   assert.equal(uberSplitOn("2026-11-28"), false)
   assert.deepEqual(nums(uberInsideEmail({ date: "2026-11-28", orderSources: [src("Uber Eats", 2, 100)] }, saved(110, 100, 2))), [0, 0, 0])
+})
+
+// ─── Placed day, refunds ────────────────────────────────────────────────────
+
+const NEXT = "2026-12-03"
+const on = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00+10:00`).toISOString()
+
+test("an order belongs to the Brisbane day it was placed; Square's own totals count it the day it closed", () => {
+  const late = uberOrder("late", 33, 0, "16:50", { closed_at: on(NEXT, "06:30") })
+  const rows = squareUberRows([late])
+  assert.deepEqual([rows[0].date, rows[0].placedAt.toISOString(), rows[0].closedAt.toISOString()], [DAY, at("16:50"), on(NEXT, "06:30")])
+  assert.equal(uberCountedBySquare(rows, DAY), null)
+  assert.deepEqual(nums(uberCountedBySquare(rows, NEXT)!), [33, 30, 1])
+  // 00:01 in Brisbane is still the day before in UTC.
+  assert.equal(squareUberRows([uberOrder("early", 11, 0, "00:01")])[0].date, DAY)
+  // No placed time at all: the closing time stands in.
+  assert.equal(squareUberRows([uberOrder("x", 11, 0, "10:00", { created_at: undefined })])[0].date, DAY)
+})
+
+test("refunds: kept by refund id against the order they refund, and taken out of Square's day they were given", () => {
+  const refund: Order = { id: "r1", state: "COMPLETED", source: { name: "Uber Eats" }, created_at: on(NEXT, "09:00"), closed_at: on(NEXT, "09:00"), returns: [{ source_order_id: "u1" }], return_amounts: { total_money: m(11), tax_money: m(1) } }
+  assert.deepEqual([...squareUberRefunds([refund, refund])], [["u1", { r1: { incGst: 11, exGst: 10, date: NEXT } }]])
+  assert.deepEqual(squareUberRows([refund]), [])
+  const [row] = squareUberRows([uberOrder("u1", 33, 0, "12:00"), refund])
+  assert.equal(row.salesIncGst.toNumber(), 22)
+  assert.deepEqual(nums(uberCountedBySquare([row], DAY)!), [33, 30, 1])
+  assert.deepEqual(nums(uberCountedBySquare([row], NEXT)!), [-11, -10, 0])
+})
+
+test("afterRefunds: a full refund leaves nothing even with an offer, part refunds come off in proportion, never below zero", () => {
+  const r = (incGst: number) => ({ r1: { incGst, exGst: incGst / 1.1, date: DAY } })
+  assert.equal(afterRefunds(D(40), D(30), r(30)).toNumber(), 0)
+  assert.equal(afterRefunds(D(40), D(30), r(15)).toNumber(), 20)
+  assert.equal(afterRefunds(D(40), D(30), r(99)).toNumber(), 0)
+  assert.equal(afterRefunds(D(40), D(30), {}).toNumber(), 40)
+  // Fully covered by an offer: nothing was paid, so there is nothing to refund.
+  assert.equal(afterRefunds(D(22), D(0), {}).toNumber(), 22)
+})
+
+test("email with no Uber line but saved Uber orders: the saved ones come out, so Uber cannot stay in", () => {
+  assert.deepEqual(nums(uberInsideEmail({ date: DAY, orderSources: [src("Point of Sale", 22, 1100)] }, saved(55, 50, 1))), [55, 50, 1])
+})
+
+test("only a live Uber payment marks an order as Uber; a cancelled one leaves a till sale alone", () => {
+  const t = till("t9", 44, "12:00")
+  const cancelled: Payment = { ...uberPay("t9", 44, "12:00"), id: "pc", status: "CANCELED" }
+  const r = takeOutUber({ sales: [t], openUnpaid: [], payments: [cancelled, tillPay("t9", 44, "12:00")] })
+  assert.deepEqual([r.sales.map((o) => o.id), r.payments.map((p) => p.id), r.uber.length], [["t9"], ["p-t9"], 0])
 })

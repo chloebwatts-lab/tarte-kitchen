@@ -4,10 +4,13 @@ CREATE TABLE "SquareUberOrder" (
     "date" DATE NOT NULL,
     "venue" "Venue" NOT NULL,
     "orderId" TEXT NOT NULL,
+    "placedAt" TIMESTAMP(3) NOT NULL,
     "closedAt" TIMESTAMP(3) NOT NULL,
+    "menuIncGst" DECIMAL(12,2) NOT NULL,
     "salesIncGst" DECIMAL(12,2) NOT NULL,
     "paidIncGst" DECIMAL(12,2) NOT NULL,
     "paidExGst" DECIMAL(12,2) NOT NULL,
+    "refunds" JSONB NOT NULL DEFAULT '{}',
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "SquareUberOrder_pkey" PRIMARY KEY ("id")

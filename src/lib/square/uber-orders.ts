@@ -15,7 +15,7 @@
  */
 import Decimal from "decimal.js"
 import {
-  cents, fetchDayOrders, listPayments, returnOnlyAmount,
+  aestDateOf, cents, fetchDayOrders, listPayments, returnOnlyAmount,
   type SquareOrder, type SquarePayment,
 } from "./client"
 import type { SquareDailySummary } from "./email-parser"
@@ -31,9 +31,9 @@ export function uberSplitOn(dateStr: string): boolean {
   return dateStr >= UBER_SPLIT_FROM
 }
 
-/** Square's order source name, also how the daily email lists it ("Uber Eats"). */
+/** Square's order source name, also how the daily email lists it ("Uber Eats", or run together as "UberEats"). */
 export function isUberSource(name: string | undefined | null): boolean {
-  return /\buber\b/i.test(name ?? "")
+  return /\buber/i.test(name ?? "")
 }
 
 /** Tender / external payment source, e.g. "UBEREATS". */
@@ -51,7 +51,7 @@ export interface TillDay {
   sales: SquareOrder[]
   openUnpaid: SquareOrder[]
   payments: SquarePayment[]
-  /** Every Uber order taken out, completed or still being made. */
+  /** Everything Uber taken out: orders, completed or still being made, and refunds of them. */
   uber: SquareOrder[]
 }
 
@@ -66,18 +66,23 @@ export function takeOutUber(
   /** Uber orders from earlier days, so a later refund of one is not a till refund. */
   knownUberIds: Iterable<string> = []
 ): TillDay {
-  const uber = [...day.sales, ...day.openUnpaid].filter(isUberOrder)
-  const ids = new Set<string>([...uber.map((o) => o.id), ...knownUberIds])
+  const payments = day.payments as PaymentLike[]
+  // Some orders are only known to be Uber from their payment.
+  const paidByUber = new Set(
+    payments
+      .filter((p) => isUberPaySource(p.external_details?.source) && p.status !== "CANCELED" && p.status !== "FAILED")
+      .map((p) => p.order_id)
+  )
+  const all = [...day.sales, ...day.openUnpaid]
+  const ids = new Set<string>([...all.filter((o) => isUberOrder(o) || paidByUber.has(o.id)).map((o) => o.id), ...knownUberIds])
   const refundsUber = (o: SquareOrder) =>
     returnOnlyAmount(o) !== null && (o.returns ?? []).some((r) => r.source_order_id !== undefined && ids.has(r.source_order_id))
   const keep = (o: SquareOrder) => !ids.has(o.id) && !refundsUber(o)
   return {
     sales: day.sales.filter(keep),
     openUnpaid: day.openUnpaid.filter(keep),
-    payments: (day.payments as PaymentLike[]).filter(
-      (p) => !(p.order_id && ids.has(p.order_id)) && !isUberPaySource(p.external_details?.source)
-    ),
-    uber,
+    payments: payments.filter((p) => !(p.order_id && ids.has(p.order_id)) && !isUberPaySource(p.external_details?.source)),
+    uber: all.filter((o) => !keep(o)),
   }
 }
 
@@ -96,39 +101,85 @@ export async function fetchTillDay(
   return takeOutUber({ sales, openUnpaid, payments }, knownUberIds)
 }
 
+/** Refunds of one Uber order, by Square's refund order id, so a repeat sync cannot take one off twice. */
+export type UberRefunds = Record<string, { incGst: number; exGst: number; /** Brisbane day it was given. */ date: string }>
+
 export interface SquareUberRow {
   orderId: string
+  /**
+   * Brisbane day the order was placed, the day it belongs to as Uber sales.
+   * Square can close an order later, even the next day, and its totals
+   * follow the closing time, so both times are kept.
+   */
+  date: string
+  placedAt: Date
   closedAt: Date
   /**
    * Menu value inc GST, before Uber offers: the same basis as Uber's own
    * figure. Square's total is after offers, so they go back on (checked to
    * the cent against Uber's figure for the same orders, 30 Nov 2026).
    */
+  menuIncGst: Decimal
+  /** menuIncGst less refunds. */
   salesIncGst: Decimal
-  /** What Square counted (after offers), inc and ex GST. */
+  /** What Square counted (after offers, before refunds), inc and ex GST. */
   paidIncGst: Decimal
   paidExGst: Decimal
+  refunds: UberRefunds
+}
+
+/** Pure. Menu value left after refunds. A refund is money after offers, so it comes off in proportion. */
+export function afterRefunds(menuIncGst: Decimal, paidIncGst: Decimal, refunds: UberRefunds): Decimal {
+  if (paidIncGst.lte(0)) return menuIncGst
+  const back = Object.values(refunds).reduce((s, r) => s.plus(r.incGst), new Decimal(0))
+  const kept = Decimal.max(0, paidIncGst.minus(back))
+  return menuIncGst.times(kept).div(paidIncGst).toDecimalPlaces(2)
+}
+
+/** Pure. Refunds in a day's Uber list, by the order each one refunds. */
+export function squareUberRefunds(uber: SquareOrder[]): Map<string, UberRefunds> {
+  const out = new Map<string, UberRefunds>()
+  for (const o of uber) {
+    const back = returnOnlyAmount(o)
+    const of = (o.returns ?? []).find((r) => r.source_order_id)?.source_order_id
+    const date = aestDateOf(o.closed_at) ?? aestDateOf(o.created_at)
+    if (!back || back.incGst.lte(0) || !of || !date) continue
+    const refunds = out.get(of) ?? {}
+    refunds[o.id] = { incGst: back.incGst.toNumber(), exGst: back.incGst.minus(back.tax).toNumber(), date }
+    out.set(of, refunds)
+  }
+  return out
 }
 
 /**
- * Pure. The completed Uber orders as rows to keep. Uber counts an order when
+ * Pure. The completed Uber orders as rows to keep, less any refund in the
+ * same list (a refund is never an order itself). Uber counts an order when
  * it is finished, so one still being made is not a sale yet on either side.
  */
 export function squareUberRows(uber: SquareOrder[]): SquareUberRow[] {
+  const refundsOf = squareUberRefunds(uber)
   const out: SquareUberRow[] = []
   const seen = new Set<string>()
   for (const o of uber) {
-    if (o.state !== "COMPLETED" || !o.closed_at || seen.has(o.id)) continue
+    if (o.state !== "COMPLETED" || !o.closed_at || seen.has(o.id) || returnOnlyAmount(o)) continue
     const closedAt = new Date(o.closed_at)
     if (!Number.isFinite(closedAt.getTime())) continue
+    const placedDay = aestDateOf(o.created_at)
+    const placedAt = placedDay ? new Date(o.created_at!) : closedAt
     seen.add(o.id)
     const paidIncGst = cents(o.total_money).minus(cents(o.total_tip_money))
+    const menuIncGst = paidIncGst.plus(cents(o.total_discount_money))
+    const refunds = refundsOf.get(o.id) ?? {}
     out.push({
       orderId: o.id,
+      date: placedDay ?? aestDateOf(o.closed_at)!,
+      placedAt,
       closedAt,
-      salesIncGst: paidIncGst.plus(cents(o.total_discount_money)),
+      menuIncGst,
+      salesIncGst: afterRefunds(menuIncGst, paidIncGst, refunds),
       paidIncGst,
       paidExGst: paidIncGst.minus(cents(o.total_tax_money)),
+      refunds,
     })
   }
   return out
@@ -138,20 +189,45 @@ export interface UberInside { incGst: Decimal; exGst: Decimal; orders: number }
 
 const NO_UBER = (): UberInside => ({ incGst: new Decimal(0), exGst: new Decimal(0), orders: 0 })
 
+/** Pure. What Square's totals for a Brisbane day held of the saved Uber orders: closed that day, less refunds given that day. */
+export function uberCountedBySquare(
+  rows: Array<{ closedAt: Date; paidIncGst: Decimal; paidExGst: Decimal; refunds: UberRefunds }>,
+  day: string
+): UberInside | null {
+  const out = NO_UBER()
+  let any = false
+  for (const r of rows) {
+    if (aestDateOf(r.closedAt.toISOString()) === day) {
+      any = true
+      out.incGst = out.incGst.plus(r.paidIncGst)
+      out.exGst = out.exGst.plus(r.paidExGst)
+      out.orders++
+    }
+    for (const back of Object.values(r.refunds)) {
+      if (back.date !== day) continue
+      any = true
+      out.incGst = out.incGst.minus(back.incGst)
+      out.exGst = out.exGst.minus(back.exGst)
+    }
+  }
+  return any ? out : null
+}
+
 /**
  * Pure. How much of Square's daily email total is Uber. The email's own
- * "Order source" table decides it; its net sales include that line. Not the
+ * "Order source" line decides it; its net sales include that line. Not the
  * "Uber Eats" category, which does not match the Uber orders.
  *
  * The email gives net only. The GST inc figure is the saved Square orders'
- * when they agree with it, else net x 1.1. If the email has no order source
- * table at all (Square changed its layout), the saved orders stand in.
+ * when they agree with it, else net x 1.1. If the email has no Uber line but
+ * Uber orders were saved for the day (the line was missing, renamed or not
+ * readable), the saved orders stand in. The email row is final, so if this
+ * has to be wrong it should leave revenue low, never Uber in it twice.
  */
 export function uberInsideEmail(summary: Pick<SquareDailySummary, "date" | "orderSources">, saved: UberInside | null): UberInside {
   if (!uberSplitOn(summary.date)) return NO_UBER()
-  if (summary.orderSources.length === 0) return saved ?? NO_UBER()
   const rows = summary.orderSources.filter((s) => isUberSource(s.name))
-  if (!rows.length) return NO_UBER()
+  if (!rows.length) return saved ?? NO_UBER()
   const exGst = rows.reduce((s, r) => s.plus(r.netSalesExGst), new Decimal(0))
   const orders = rows.reduce((s, r) => s + r.orders, 0)
   const agrees = saved !== null && saved.orders === orders && saved.exGst.minus(exGst).abs().lte(0.05)
