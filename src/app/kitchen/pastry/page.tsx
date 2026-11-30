@@ -117,7 +117,7 @@ function Tile({ title, sub, href, icon }: { title: string; sub: string; href: st
 const GINGERBREAD_BUILDS = [
   {
     title: "Snow Village",
-    sub: "Tea Garden village: tiers, ramps, clock tower, houses. 24 steps.",
+    sub: "Tea Garden village: tiers, ramps, clock tower, houses. 27 steps.",
     guide: "/kitchen/snow-village.html",
     pdf: "/kitchen/snow-village.pdf",
   },
