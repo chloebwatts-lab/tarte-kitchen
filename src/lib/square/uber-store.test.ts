@@ -2,7 +2,8 @@ import { test, before, beforeEach, after } from "node:test"
 import assert from "node:assert/strict"
 import Decimal from "decimal.js"
 import { db } from "@/lib/db"
-import { loadUberDays } from "@/lib/uber/days"
+import { withSquareUber } from "@/lib/uber/combine"
+import { loadUberDays, squareUberOrdersOn } from "@/lib/uber/days"
 import { allRevenueByDay } from "@/lib/sales/all-revenue"
 import { aggregateOrders, type SquareOrder, type SquarePayment } from "./client"
 import { parseSquareDailySummaryText } from "./email-parser"
@@ -67,9 +68,11 @@ const stored = <T extends { refunds?: unknown }>(d: T): T => ("refunds" in d ? {
 const dbAny = db as any
 const realFetch = globalThis.fetch
 const FAKED: Array<[string, string, (a: never) => unknown]> = [
-  ["squareUberOrder", "findMany", (a: { where: { venue?: string; date?: DateWhere; orderId?: { in: string[] } } }) => {
+  ["squareUberOrder", "findMany", (a: { where: { venue?: string; date?: DateWhere; orderId?: { in: string[] } }; select?: Record<string, boolean> }) => {
     uberLookups++
-    return match(uberTable, a.where).filter((r) => !a.where.orderId || a.where.orderId.in.includes(r.orderId))
+    const rows = match(uberTable, a.where).filter((r) => !a.where.orderId || a.where.orderId.in.includes(r.orderId))
+    // Only the columns asked for come back, as in Prisma.
+    return rows.map((r) => (a.select ? Object.fromEntries(Object.entries(r).filter(([k]) => a.select![k])) : r))
   }],
   ["squareUberOrder", "update", (a: { where: { id: string }; data: Partial<UberRow> }) => {
     const row = uberTable.find((r) => r.id === a.where.id)
@@ -336,4 +339,21 @@ test("an order left open overnight: out of the till both days, saved once under 
   await importSquareDailySummary(email("Tarte Beach House", "Point of Sale\n19\n$900.00\n$47.37"))
   const row = summaries.get(`${DAY}|BEACH_HOUSE`)!
   assert.deepEqual([num(row.totalRevenue), num(row.totalRevenueExGst), row.totalOrders], [990, 900, 19])
+})
+
+test("both readers of the saved orders know when an order was closed, so an overnight one never lifts Uber's own figure", async () => {
+  orders = [uber("d1", 44, 0, at(DAY, "10:00")), { ...uber("ahead", 33, 0, at(DAY, "21:00")), closed_at: at(NEXT, "08:20") }]
+  await fullSync(DAY)
+  await fullSync(NEXT)
+  assert.deepEqual(uberTable.map((r) => [r.orderId, r.date.toISOString().slice(0, 10)]), [["d1", DAY], ["ahead", DAY]])
+  const updatedAt = new Date(at("2026-12-04", "09:00"))
+  feedTable = [
+    { venue: "BEACH_HOUSE", date: new Date(DAY), salesIncGst: new Decimal(44), orders: 1, updatedAt },
+    { venue: "BEACH_HOUSE", date: new Date(NEXT), salesIncGst: new Decimal(33), orders: 1, updatedAt },
+  ]
+  const days = await loadUberDays({ gte: new Date(DAY), lte: new Date(NEXT) }, "BEACH_HOUSE")
+  assert.deepEqual(days.map((d) => [d.date, d.salesIncGst, d.orders]), [[DAY, 44, 1], [NEXT, 33, 1]])
+  // The Sales page line reads them its own way.
+  const page = withSquareUber({ sales: 44, orders: 1, status: "STORED" as const, fetchedAt: updatedAt.toISOString() }, await squareUberOrdersOn("BEACH_HOUSE", DAY))
+  assert.deepEqual([page.sales, page.orders], [44, 1])
 })
