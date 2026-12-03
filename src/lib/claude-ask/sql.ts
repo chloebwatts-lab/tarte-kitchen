@@ -69,8 +69,9 @@ const IDENT_RE = /"([^"]+)"|\b([A-Za-z_][A-Za-z0-9_]*)\b/g
 /// pg_read_file, pg_terminate_backend, current_setting, query_to_xml, ts_stat,
 /// dblink, lo_import ... Quoted or not, straight after a keyword or not.
 const SYSTEM_RE = /(?<![A-Za-z0-9_$])((pg_[a-z0-9_]*)|lo_[a-z0-9_]+|dblink[a-z0-9_]*|set_config|current_setting|(query|table|cursor|schema|database)_to_xml[a-z_]*|xpath[a-z_]*|ts_stat|ts_rewrite|information_schema)/i
-/// Unicode-escaped names (U&"pg\005fauthid") hide any name from the checks.
-const ESCAPED_NAME_RE = /\bu&\s*["']|\buescape\b/i
+/// Unicode-escaped names (U&"pg\005fauthid") hide any name from the checks,
+/// and dollar quotes or E'' strings fool the strip of text in quotes below.
+const ESCAPED_NAME_RE = /\bu&\s*["']|\buescape\b|\$[A-Za-z0-9_]*\$|(^|[^A-Za-z0-9_'])[eE]'/i
 /// Writes, even where Postgres would refuse them anyway (WITH ... DELETE, SELECT INTO).
 const WRITE_RE = /\b(insert|update|delete|merge|truncate|alter|drop|create|grant|revoke|into)\b/i
 /// Text in single quotes, so a word inside a search ('%hash brown%') is not taken for a column.
@@ -89,7 +90,7 @@ export function checkSql(input: unknown): { ok: true; sql: string } | { ok: fals
   if (sql.includes(";")) return { ok: false, error: "One statement only, no semicolons" }
   if (/--|\/\*/.test(sql)) return { ok: false, error: "No comments in the query" }
   if (!/^(select|with)\b/i.test(sql)) return { ok: false, error: "Read-only: SELECT (or WITH ... SELECT) only" }
-  if (ESCAPED_NAME_RE.test(sql)) return { ok: false, error: "Write names plainly, no U& escapes" }
+  if (ESCAPED_NAME_RE.test(sql)) return { ok: false, error: "Write names and text plainly: no U& names, $$ quotes or E'' strings" }
   const sys = SYSTEM_RE.exec(sql)
   if (sys) return { ok: false, error: `"${sys[1]}" is not available here. Ask about the app's own tables` }
   const outsideStrings = sql.replace(STRING_RE, "''")
@@ -125,7 +126,7 @@ const KEYLIKE_RE = /[A-Za-z0-9+/=_\-.:$]{40,}/g
 const SECRET_PREFIX_RE = /\b(sk-ant-[A-Za-z0-9_-]+|ya29\.[A-Za-z0-9_.-]+|Bearer\s+[A-Za-z0-9._~+/=-]{16,})/g
 
 function keyLike(run: string): boolean {
-  if (/^https?:\/\//i.test(run)) return false
+  if (run.includes("://")) return false
   return /[0-9]/.test(run) && /[A-Za-z]/.test(run)
 }
 

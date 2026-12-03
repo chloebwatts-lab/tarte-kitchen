@@ -73,6 +73,9 @@ test("the database's insides and query-in-a-string functions are refused", () =>
   refused(`SELECT * FROM dblink('x', 'y') AS t(a int)`)
   refused(`SELECT lo_import('/etc/passwd')`)
   refused(`SELECT * FROM information_schema.tables`)
+  refused(`SELECT $tag$x$tag$ AS a`)
+  // A plain one-letter search still runs.
+  ok(`SELECT "name" FROM "Dish" WHERE "name" ILIKE 'e' LIMIT 1`)
 })
 
 test("private columns are spotted by name in results", () => {
@@ -92,6 +95,7 @@ test("secrets are masked in any cell, whatever the column is called", () => {
   assert.equal(cellText("note", "Bidfood delivered 3 cartons of Anchor butter 5kg"), "Bidfood delivered 3 cartons of Anchor butter 5kg")
   assert.equal(cellText("url", "https://kitchen.tarte.com.au/kitchen/managers/improve?tab=1234567890abcdef"), "https://kitchen.tarte.com.au/kitchen/managers/improve?tab=1234567890abcdef")
   assert.equal(cellText("id", "cmiq9x2ab0001l70812345678"), "cmiq9x2ab0001l70812345678")
+  assert.equal(cellText("note", "link=https://kitchen.tarte.com.au/kitchen/managers/improve/file/cmiq9x2ab0001l70812345678"), "link=https://kitchen.tarte.com.au/kitchen/managers/improve/file/cmiq9x2ab0001l70812345678")
 })
 
 test("JSON is masked by key at any depth, whether it comes back as an object or as text", () => {
