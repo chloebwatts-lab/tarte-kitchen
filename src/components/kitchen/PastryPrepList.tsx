@@ -63,6 +63,9 @@ function PriorityBadge({
  * medium, 3 not urgent), tick it when it's done, take it off when it's no
  * longer needed, and leave free text underneath. Deliberately no "complete"
  * state and no sign-off: it is the team's own running list, not a checklist.
+ * Every job is added by hand and stays on until ticked; a ticked job drops
+ * off the next day (Shawna, 2 Dec 2026). The add box offers job names used
+ * before, so "Cru" finds "Cruller".
  */
 export function PastryPrepList({
   venue,
@@ -70,17 +73,18 @@ export function PastryPrepList({
   title,
   tasks,
   notes,
+  jobNames,
 }: {
   venue: Venue
   list: PrepListKey
   title: string
   tasks: PrepTaskRow[]
   notes: string
+  jobNames: string[]
 }) {
   const [, start] = useTransition()
   const [rows, setRows] = useOptimistic(tasks)
   const [label, setLabel] = useState("")
-  const [everyDay, setEveryDay] = useState(true)
   const [priority, setPriority] = useState<Priority>(DEFAULT_PRIORITY)
   const [removing, setRemoving] = useState<string | null>(null)
 
@@ -120,15 +124,12 @@ export function PastryPrepList({
     const p = priority
     setPriority(DEFAULT_PRIORITY)
     start(async () => {
-      setRows(byPriority([...rows, { id: `new-${Date.now()}`, label: text, priority: p, everyDay, done: false, doneBy: null }]))
-      await addPrepTask({ venue, list, label: text, everyDay, priority: p })
+      setRows(byPriority([...rows, { id: `new-${Date.now()}`, label: text, priority: p, everyDay: true, done: false, doneBy: null }]))
+      await addPrepTask({ venue, list, label: text, priority: p })
     })
   }
 
-  const chip = (on: boolean) =>
-    `rounded-full px-3 py-1.5 text-[13px] font-semibold transition ${
-      on ? "bg-[var(--tk-charcoal)] text-white" : "border border-[var(--tk-line)] bg-white text-[var(--tk-ink-soft)]"
-    }`
+  const datalistId = `prep-job-names-${list}`
 
   return (
     <div className="rounded-[18px] border border-[var(--tk-line)] bg-white">
@@ -181,7 +182,7 @@ export function PastryPrepList({
                     className="min-h-[40px] rounded-full px-3 text-[13px] font-semibold text-white"
                     style={{ background: "var(--tk-warn)" }}
                   >
-                    {r.everyDay ? "Take off for good" : "Take off"}
+                    Take off
                   </button>
                   <button
                     type="button"
@@ -220,6 +221,8 @@ export function PastryPrepList({
             maxLength={MAX_TASK_LENGTH}
             placeholder="Add a job"
             aria-label={`Add a job to ${title}`}
+            list={datalistId}
+            autoComplete="off"
             className="min-h-[46px] min-w-0 flex-1 rounded-[12px] border border-[var(--tk-line)] bg-[var(--tk-bg)] px-3.5 text-[16px] text-[var(--tk-charcoal)] outline-none focus:border-[var(--tk-charcoal)]"
           />
           <button
@@ -229,6 +232,11 @@ export function PastryPrepList({
           >
             <Plus className="h-4 w-4" /> Add
           </button>
+          <datalist id={datalistId}>
+            {jobNames.map((n) => (
+              <option key={n} value={n} />
+            ))}
+          </datalist>
         </div>
         {label.trim() && (
           <div className="space-y-2">
@@ -250,14 +258,9 @@ export function PastryPrepList({
                 </button>
               ))}
             </div>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={() => setEveryDay(true)} aria-pressed={everyDay} className={chip(everyDay)}>
-                Every day
-              </button>
-              <button type="button" onClick={() => setEveryDay(false)} aria-pressed={!everyDay} className={chip(!everyDay)}>
-                Just today
-              </button>
-            </div>
+            <p className="text-[13px] leading-snug text-[var(--tk-ink-mute)]">
+              Stays on the list until it is ticked. Once ticked it drops off the next day.
+            </p>
           </div>
         )}
       </form>

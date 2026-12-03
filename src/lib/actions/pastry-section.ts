@@ -13,8 +13,10 @@ import {
   byPriority,
   cleanNote,
   cleanText,
+  dayString,
   emptyLists,
   isPrepList,
+  jobSuggestions,
   noteVisible,
   taskOnDay,
   toPriority,
@@ -29,6 +31,7 @@ export interface PrepTaskRow {
   label: string
   /** 1 urgent, 2 medium, 3 not urgent. */
   priority: Priority
+  /** False only for an old "just today" job (before 4 Dec 2026). */
   everyDay: boolean
   done: boolean
   doneBy: string | null
@@ -49,6 +52,8 @@ export interface PastrySection {
   /** The free text under each list. */
   listNotes: Record<PrepListKey, string>
   notes: PastryNoteRow[]
+  /** Job names used before, offered as the team types a new job. */
+  jobNames: string[]
 }
 
 export interface GalleryProduct {
@@ -70,14 +75,24 @@ function refresh() {
   revalidatePath("/kitchen/pastry/products")
 }
 
-/** Today's prep lists with their ticks, plus the notes for Jess. */
+/**
+ * Today's prep lists with their ticks, plus the notes for Jess. A job stays
+ * on until it is ticked; on the day it is ticked it shows crossed out, and
+ * from the next Brisbane day it drops off (taskOnDay). Ticks are never
+ * deleted, so who did each job and when is kept.
+ */
 export async function getPastrySection(venue: SingleVenue): Promise<PastrySection> {
   const day = brisbaneDay()
-  const [tasks, notes, listNoteRows] = await Promise.all([
+  const today = dayDate(day)
+  const [tasks, notes, listNoteRows, pastLabels] = await Promise.all([
     db.pastryPrepTask.findMany({
-      where: { venue, isActive: true, OR: [{ onlyDay: null }, { onlyDay: dayDate(day) }] },
+      where: {
+        venue,
+        isActive: true,
+        OR: [{ onlyDay: today }, { onlyDay: null, ticks: { none: { day: { lt: today } } } }],
+      },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-      include: { ticks: { where: { day: dayDate(day) } } },
+      include: { ticks: { where: { day: today } } },
     }),
     db.pastryNote.findMany({
       where: {
@@ -87,11 +102,18 @@ export async function getPastrySection(venue: SingleVenue): Promise<PastrySectio
       orderBy: { createdAt: "desc" },
     }),
     db.pastryListNote.findMany({ where: { venue } }),
+    // Both venues' names, so Burleigh and Currumbin spell a job the same way.
+    db.pastryPrepTask.findMany({
+      where: { createdAt: { gte: new Date(Date.now() - 365 * 86_400_000) } },
+      orderBy: { createdAt: "desc" },
+      select: { label: true },
+      take: 3000,
+    }),
   ])
 
   const lists = emptyLists<PrepTaskRow[]>(() => [])
   for (const t of tasks) {
-    if (!isPrepList(t.list) || !taskOnDay(t, day)) continue
+    if (!isPrepList(t.list) || !taskOnDay(t, day, t.ticks.map((k) => dayString(k.day)))) continue
     const tick = t.ticks[0] ?? null
     lists[t.list].push({
       id: t.id,
@@ -111,6 +133,7 @@ export async function getPastrySection(venue: SingleVenue): Promise<PastrySectio
     day,
     lists,
     listNotes,
+    jobNames: jobSuggestions(pastLabels.map((r) => r.label)),
     notes: notes
       .filter((n) => noteVisible(n))
       .sort((a, b) => Number(!!a.doneAt) - Number(!!b.doneAt))
@@ -125,11 +148,14 @@ export async function getPastrySection(venue: SingleVenue): Promise<PastrySectio
   }
 }
 
+/**
+ * Add a job. It stays on the list until someone ticks it (Shawna, 2 Dec
+ * 2026: no repeating jobs, so a job added tonight is there in the morning).
+ */
 export async function addPrepTask(params: {
   venue: SingleVenue
   list: PrepListKey
   label: string
-  everyDay: boolean
   /** 1, 2 or 3; anything else lands as medium. */
   priority?: number
 }): Promise<void> {
@@ -147,7 +173,7 @@ export async function addPrepTask(params: {
       label,
       priority: toPriority(params.priority),
       sortOrder: (last?.sortOrder ?? 0) + 1,
-      onlyDay: params.everyDay ? null : dayDate(brisbaneDay()),
+      onlyDay: null,
       createdBy: await who(),
     },
   })

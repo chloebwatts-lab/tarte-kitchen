@@ -43,12 +43,54 @@ export function dayString(d: Date): string {
 }
 
 /**
- * Is this task on the list for `day`? Every-day tasks always are; a one-off
- * only on its own day, so yesterday's extras never pile up.
+ * Is this job on the list for `day` (a Brisbane yyyy-mm-dd)? Shawna and Jess,
+ * 2 Dec 2026: every job is added by hand and stays on until someone ticks it.
+ * On the day it is ticked it stays, crossed out; from the next day it drops
+ * off. Nothing repeats by itself. `doneDays` are the Brisbane days the job
+ * was ticked (its PastryPrepTick rows); they are kept, never deleted, so the
+ * record of who did it and when stays. Old "just today" one-offs (onlyDay
+ * set, before 4 Dec 2026) still show only on their own day.
  */
-export function taskOnDay(task: { isActive: boolean; onlyDay: Date | null }, day: string): boolean {
+export function taskOnDay(
+  task: { isActive: boolean; onlyDay: Date | null },
+  day: string,
+  doneDays: readonly string[] = [],
+): boolean {
   if (!task.isActive) return false
-  return task.onlyDay === null || dayString(task.onlyDay) === day
+  if (task.onlyDay !== null) return dayString(task.onlyDay) === day
+  return !doneDays.some((d) => d < day)
+}
+
+/** How many past job names the "Add a job" box offers as you type. */
+export const MAX_JOB_SUGGESTIONS = 300
+
+/**
+ * Job names used before, for the "Add a job" box (Shawna, 2 Dec 2026: typing
+ * "Cru" offers "Cruller", so the team stops making "Crueller"). One entry per
+ * name, whatever its case or spacing; the spelling used most wins, then the
+ * newest. Most used names first. `labels` come newest first.
+ */
+export function jobSuggestions(labels: readonly string[], max = MAX_JOB_SUGGESTIONS): string[] {
+  const byKey = new Map<string, { count: number; first: number; spellings: Map<string, number> }>()
+  labels.forEach((raw, i) => {
+    const label = cleanText(raw, MAX_TASK_LENGTH)
+    if (!label) return
+    const key = label.toLowerCase()
+    const e = byKey.get(key) ?? { count: 0, first: i, spellings: new Map<string, number>() }
+    e.count++
+    e.spellings.set(label, (e.spellings.get(label) ?? 0) + 1)
+    byKey.set(key, e)
+  })
+  return [...byKey.values()]
+    .sort((a, b) => b.count - a.count || a.first - b.first)
+    .slice(0, max)
+    .map((e) => {
+      let best = ""
+      let bestCount = 0
+      // Map keeps insertion order, and labels come newest first, so a tie keeps the newest spelling.
+      for (const [spelling, n] of e.spellings) if (n > bestCount) [best, bestCount] = [spelling, n]
+      return best
+    })
 }
 
 /** Open notes always show; sorted ones for SORTED_NOTE_DAYS after. */

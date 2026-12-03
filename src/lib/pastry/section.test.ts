@@ -17,13 +17,46 @@ test("isPrepList only accepts the three lists", () => {
   assert.equal(isPrepList(null), false)
 })
 
-test("every-day tasks show every day, one-offs only on their day", () => {
+test("old one-off jobs still show only on their own day", () => {
   const day = "2026-10-05"
-  assert.equal(taskOnDay({ isActive: true, onlyDay: null }, day), true)
   assert.equal(taskOnDay({ isActive: true, onlyDay: new Date("2026-10-05T00:00:00Z") }, day), true)
   assert.equal(taskOnDay({ isActive: true, onlyDay: new Date("2026-10-04T00:00:00Z") }, day), false)
   assert.equal(taskOnDay({ isActive: true, onlyDay: new Date("2026-10-06T00:00:00Z") }, day), false)
   assert.equal(taskOnDay({ isActive: false, onlyDay: null }, day), false)
+})
+
+test("a job stays on until it is ticked, then drops off from the next day", () => {
+  const job = { isActive: true, onlyDay: null }
+  // Shawna's test: mark one job done, add one for tomorrow, move the date forward a day.
+  const thu = "2026-12-03"
+  const fri = "2026-12-04"
+  const done = { ...job, doneDays: [thu] }
+  const addedForTomorrow = { ...job, doneDays: [] as string[] }
+  const notDone = { ...job, doneDays: [] as string[] }
+  // Thursday: the ticked job is still there (crossed out on the page), the others too.
+  assert.equal(taskOnDay(done, thu, done.doneDays), true)
+  assert.equal(taskOnDay(addedForTomorrow, thu, addedForTomorrow.doneDays), true)
+  // Friday: the ticked job has gone; the new one and the unfinished one carry over.
+  assert.equal(taskOnDay(done, fri, done.doneDays), false)
+  assert.equal(taskOnDay(addedForTomorrow, fri, addedForTomorrow.doneDays), true)
+  assert.equal(taskOnDay(notDone, fri, notDone.doneDays), true)
+  // And it never comes back on a later day.
+  assert.equal(taskOnDay(done, "2026-12-10", done.doneDays), false)
+  // Ticked today only: still showing today.
+  assert.equal(taskOnDay(job, fri, [fri]), true)
+  // Taken off the list: gone whatever its ticks.
+  assert.equal(taskOnDay({ isActive: false, onlyDay: null }, fri, []), false)
+})
+
+test("job suggestions: one per name, most used spelling, most used first", () => {
+  const { jobSuggestions } = require("./section") as typeof import("./section")
+  // Newest first, as the page reads them.
+  const labels = ["Cruller", "Roll cookies", "cruller", "Crueller", "Cruller", "Roll Cookies", "  Granola ", "", "Roll cookies"]
+  assert.deepEqual(jobSuggestions(labels), ["Cruller", "Roll cookies", "Crueller", "Granola"])
+  assert.deepEqual(jobSuggestions(labels, 2), ["Cruller", "Roll cookies"])
+  assert.deepEqual(jobSuggestions([]), [])
+  // A tie keeps the newest spelling.
+  assert.deepEqual(jobSuggestions(["Friand", "friand"]), ["Friand"])
 })
 
 test("dayString reads a DATE column without shifting the day", () => {
