@@ -224,7 +224,9 @@ export async function reopenKitchenRequest(id: string) {
     const row = await db.kitchenChangeRequest.findUniqueOrThrow({ where: { id } })
     if (row.decidedByName !== v.name) throw new Error("Only the person who decided can undo it")
     if (row.status !== "APPROVED" && row.status !== "DECLINED") throw new Error("That one has moved on")
-    await db.kitchenChangeRequest.update({ where: { id }, data: { status: row.claudeNote ? "HELD" : "ASKED", decidedByName: null, decidedAt: null, decisionNote: null } })
+    // Only while it still stands as decided: the builder may have built it in the meantime.
+    const moved = await db.kitchenChangeRequest.updateMany({ where: { id, status: row.status }, data: { status: row.claudeNote ? "HELD" : "ASKED", decidedByName: null, decidedAt: null, decisionNote: null } })
+    if (!moved.count) throw new Error("That one has moved on")
     refresh()
     return { ok: true }
   })

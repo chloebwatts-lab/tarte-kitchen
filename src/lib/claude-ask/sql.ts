@@ -1,9 +1,12 @@
 /**
  * Ask Claude's look at the live data: one SELECT at a time, checked here and
- * then run inside a READ ONLY transaction, as the read-only Postgres role,
- * with a short timeout (src/lib/claude-ask/sql-run.ts), over the extended
- * protocol so a second statement can never ride along. Postgres itself
- * refuses any write.
+ * then run (src/lib/claude-ask/sql-run.ts) on its own Postgres login,
+ * claude_ask, which is not a superuser, can only SELECT, cannot see the
+ * private columns at all (column grants, migration
+ * 20261203110000_claude_ask_reader) and runs inside a READ ONLY transaction
+ * with a short timeout, over the extended protocol so a second statement can
+ * never ride along. The checks below are the second wall, and they keep the
+ * answers tidy: Postgres is the first.
  *
  * Chloe and Shawna can see almost everything in the app anyway. What never
  * reaches an answer (Chloe, 18 Nov 2026 and 3 Dec 2026):
@@ -63,8 +66,15 @@ const NAMED_PRIVATE_RE = new RegExp(`(^|[^A-Za-z0-9_])"?(${PRIVATE_COLUMNS.join(
 const IDENT_RE = /"([^"]+)"|\b([A-Za-z_][A-Za-z0-9_]*)\b/g
 
 /// The database's insides and anything that runs a query held in a string:
-/// pg_read_file, pg_terminate_backend, current_setting, query_to_xml, dblink, lo_import ...
-const SYSTEM_RE = /(^|[^A-Za-z0-9_"])"?(pg_[a-z0-9_]*|lo_[a-z0-9_]+|dblink[a-z0-9_]*|set_config|current_setting|(query|table|cursor|schema|database)_to_xml[a-z_]*|xpath[a-z_]*|information_schema)/i
+/// pg_read_file, pg_terminate_backend, current_setting, query_to_xml, ts_stat,
+/// dblink, lo_import ... Quoted or not, straight after a keyword or not.
+const SYSTEM_RE = /(?<![A-Za-z0-9_$])((pg_[a-z0-9_]*)|lo_[a-z0-9_]+|dblink[a-z0-9_]*|set_config|current_setting|(query|table|cursor|schema|database)_to_xml[a-z_]*|xpath[a-z_]*|ts_stat|ts_rewrite|information_schema)/i
+/// Unicode-escaped names (U&"pg\005fauthid") hide any name from the checks.
+const ESCAPED_NAME_RE = /\bu&\s*["']|\buescape\b/i
+/// Writes, even where Postgres would refuse them anyway (WITH ... DELETE, SELECT INTO).
+const WRITE_RE = /\b(insert|update|delete|merge|truncate|alter|drop|create|grant|revoke|into)\b/i
+/// Text in single quotes, so a word inside a search ('%hash brown%') is not taken for a column.
+const STRING_RE = /'(?:[^']|'')*'/g
 
 /**
  * The query, cleaned, or why it can't run. One statement, SELECT or WITH,
@@ -79,14 +89,21 @@ export function checkSql(input: unknown): { ok: true; sql: string } | { ok: fals
   if (sql.includes(";")) return { ok: false, error: "One statement only, no semicolons" }
   if (/--|\/\*/.test(sql)) return { ok: false, error: "No comments in the query" }
   if (!/^(select|with)\b/i.test(sql)) return { ok: false, error: "Read-only: SELECT (or WITH ... SELECT) only" }
+  if (ESCAPED_NAME_RE.test(sql)) return { ok: false, error: "Write names plainly, no U& escapes" }
   const sys = SYSTEM_RE.exec(sql)
-  if (sys) return { ok: false, error: `"${sys[2]}" is not available here. Ask about the app's own tables` }
+  if (sys) return { ok: false, error: `"${sys[1]}" is not available here. Ask about the app's own tables` }
+  const outsideStrings = sql.replace(STRING_RE, "''")
+  const write = WRITE_RE.exec(outsideStrings)
+  if (write) return { ok: false, error: `Read-only: no ${write[1].toUpperCase()} anywhere in the query` }
   const named = NAMED_PRIVATE_RE.exec(sql)
   if (named) return { ok: false, error: privateRefusal(named[2]) }
   for (const m of sql.matchAll(IDENT_RE)) {
     const ident = m[1] ?? m[2]
     if (ident && PROFIT_RE.test(ident)) return { ok: false, error: privateRefusal(ident) }
-    if (ident && m[1] && isPrivateColumn(ident)) return { ok: false, error: privateRefusal(ident) }
+  }
+  for (const m of outsideStrings.matchAll(IDENT_RE)) {
+    const ident = m[1] ?? m[2]
+    if (ident && isPrivateColumn(ident)) return { ok: false, error: privateRefusal(ident) }
   }
   return { ok: true, sql }
 }
@@ -108,7 +125,7 @@ const KEYLIKE_RE = /[A-Za-z0-9+/=_\-.:$]{40,}/g
 const SECRET_PREFIX_RE = /\b(sk-ant-[A-Za-z0-9_-]+|ya29\.[A-Za-z0-9_.-]+|Bearer\s+[A-Za-z0-9._~+/=-]{16,})/g
 
 function keyLike(run: string): boolean {
-  if (/^https?:/i.test(run) || run.includes("//")) return false
+  if (/^https?:\/\//i.test(run)) return false
   return /[0-9]/.test(run) && /[A-Za-z]/.test(run)
 }
 
@@ -122,7 +139,8 @@ export function maskSecrets(s: string): string {
 
 /** JSON with private keys masked at any depth. */
 function maskJson(v: unknown, depth = 0): unknown {
-  if (depth > 8 || v == null) return v
+  if (v == null) return v
+  if (depth > 8) return typeof v === "object" ? "[cut]" : v
   if (Array.isArray(v)) return v.map((x) => maskJson(x, depth + 1))
   if (typeof v === "object") {
     const out: Record<string, unknown> = {}

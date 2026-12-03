@@ -73,6 +73,9 @@ services:
       GBP_CLIENT_ID: ${GBP_CLIENT_ID}
       GBP_CLIENT_SECRET: ${GBP_CLIENT_SECRET}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      # Ask Claude's own read-only Postgres login (claude_ask role, not a
+      # superuser). Unset = Ask Claude answers from the code only.
+      ASK_DATABASE_URL: ${ASK_DATABASE_URL:-}
       # Google Places API (server-side; IP-restricted to this droplet)
       GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY}
       # Sensitive weekly digest recipient — chloe@ only, never accounts@.

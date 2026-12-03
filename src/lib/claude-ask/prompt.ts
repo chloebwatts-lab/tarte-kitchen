@@ -63,6 +63,7 @@ Database notes (Postgres, Prisma naming)
 - The trading, pay, COGS and spend week runs Wednesday to Tuesday. Commitments, the weekly checklists, Oliver's GM week and the weekly digest are Monday-anchored.
 - Money columns are Decimal, mostly ex GST unless the name says IncGst.
 - Select only the columns you need and add a LIMIT. At most 200 rows come back; long text is cut and private values show as [private].
+- You read the data on a login that cannot see private columns (passwords, hashes, tokens, cookies, push keys, signatures, a dish's gross profit). On those tables SELECT * and whole rows are refused: name the columns you need. Settings: SELECT "key", "value" FROM claude_ask.app_settings (password hashes show as [private]). Ask Claude conversations themselves are private to whoever asked.
 
 The live database schema follows (comments stripped: read prisma/schema.prisma for the notes on a table), then the list of the app's files.`
 
