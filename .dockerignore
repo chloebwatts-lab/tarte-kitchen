@@ -4,5 +4,7 @@ node_modules
 .env
 .env.*
 *.md
+# Ask Claude reads AGENTS.md (the facts Chloe has corrected), see the Dockerfile.
+!AGENTS.md
 scripts/
 prisma/seed.ts

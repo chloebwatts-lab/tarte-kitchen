@@ -8,6 +8,8 @@ export interface GridTile {
   href: string
   icon: ComponentType<{ className?: string; strokeWidth?: number }>
   locked?: boolean
+  /** A short gold note under the subtitle, e.g. "2 need your yes or no". */
+  badge?: string
 }
 
 /** The white-on-sage tile grid used by Staff tools and its sub pages. */
@@ -27,6 +29,11 @@ export function ToolGrid({ tiles, big = false }: { tiles: GridTile[]; big?: bool
                 {t.title}
               </div>
               <div className="mt-1 text-[13px] leading-snug text-[var(--tk-ink-soft)]">{t.sub}</div>
+              {t.badge ? (
+                <div className="mt-2 inline-block rounded-full px-2.5 py-0.5 text-[12px] font-semibold" style={{ background: "var(--tk-gold-soft)", color: "var(--tk-charcoal)" }}>
+                  {t.badge}
+                </div>
+              ) : null}
             </div>
             {t.locked ? (
               <Lock className="h-7 w-7 shrink-0 text-[var(--tk-ink-soft)]" strokeWidth={1.7} />

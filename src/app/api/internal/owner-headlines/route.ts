@@ -3,6 +3,7 @@ import { db } from "@/lib/db"
 import { accountabilityHeadline, getDailyAccountability } from "@/lib/accountability/daily"
 import { reviewHeadline } from "@/lib/reviews/negative"
 import { APP_URL } from "@/lib/email/brand"
+import { IMPROVE_HREF } from "@/lib/kitchen-requests"
 
 export const dynamic = "force-dynamic"
 
@@ -16,17 +17,23 @@ export const dynamic = "force-dynamic"
  * subject, from the same builder (Uber pull skipped, it is slow and writes).
  * reviewsToReply / negativeReviews: the pending-reply list on /reviews
  * (DRAFTED, a draft, no live reply), negative = 1 to 3 stars.
+ * changesHeld / changesDoneToday (3 Dec 2026): Ask Claude + changes in the
+ * Managers area. Held changes wait on Chloe's yes or no (only she decides);
+ * done today lists the first names of whoever asked, for the TODAY lines.
  * Read only. Bearer = CRON_SECRET like /api/internal/live-cogs.
  */
 export async function GET(req: NextRequest) {
   const auth = req.headers.get("authorization")
   if (!process.env.CRON_SECRET || auth !== `Bearer ${process.env.CRON_SECRET}`) return new Response("Unauthorized", { status: 401 })
-  const [eod, pending] = await Promise.all([
+  const startOfToday = new Date(`${new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane" }).format(new Date())}T00:00:00+10:00`)
+  const [eod, pending, changesHeld, doneToday] = await Promise.all([
     getDailyAccountability(new Date(), { uber: false }),
     db.googleReview.findMany({
       where: { replyStatus: "DRAFTED", draftReply: { not: null }, replyText: null },
       select: { rating: true },
     }),
+    db.kitchenChangeRequest.count({ where: { status: "HELD" } }),
+    db.kitchenChangeRequest.findMany({ where: { status: "DONE", doneAt: { gte: startOfToday } }, select: { requestedByName: true } }),
   ])
   const { open, unowned } = accountabilityHeadline(eod.totals)
   const { reviewsToReply, negativeReviews } = reviewHeadline(pending)
@@ -38,5 +45,8 @@ export async function GET(req: NextRequest) {
     negativeReviews,
     eodUrl: `${APP_URL}/api/cron/daily-accountability?preview=1`,
     reviewsUrl: `${APP_URL}/reviews`,
+    changesHeld,
+    changesDoneToday: doneToday.map((d) => d.requestedByName.trim().split(/\s+/)[0]),
+    changesUrl: `${APP_URL}${IMPROVE_HREF}`,
   })
 }

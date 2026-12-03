@@ -3973,3 +3973,79 @@ model AskKb {
   @@index([createdAt])
   @@map("ask_kb")
 }
+
+// ============================================================
+// ASK CLAUDE + CHANGES (Shawna, 3 Dec 2026): the owners' question box and
+// change requests in the Managers area, copied from Tarte Shifts' Improve
+// Shifts. Chloe and Shawna only, on their own sign in. Claude answers
+// questions live (read only) and a scheduled run on Chloe's Mac builds the
+// changes; anything about pay, profit, money or legal waits for Chloe's
+// yes or no on the page. People are Tarte Shifts staff ids (no relation:
+// staff live in the Shifts database).
+// ============================================================
+enum KitchenRequestStatus {
+  ASKED
+  HELD
+  APPROVED
+  DECLINED
+  DONE
+  WITHDRAWN
+}
+
+model KitchenChangeRequest {
+  id              String                     @id @default(cuid())
+  requestedById   String
+  requestedByName String
+  /// Which part of the app, in their words ("Ordering", "Something else").
+  screen          String?
+  text            String
+  status          KitchenRequestStatus       @default(ASKED)
+  /// Claude's line: why it is held, a question back, or what changed.
+  claudeNote      String?
+  /// Commit that shipped it.
+  commit          String?
+  decidedByName   String?
+  decidedAt       DateTime?
+  decisionNote    String?
+  createdAt       DateTime                   @default(now())
+  updatedAt       DateTime                   @updatedAt
+  doneAt          DateTime?
+  files           KitchenChangeRequestFile[]
+  /// The Ask Claude conversation it came out of, so the builder reads it too.
+  questionId      String?
+  question        KitchenAskThread?          @relation(fields: [questionId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+}
+
+/// Screenshots or PDFs on a request.
+model KitchenChangeRequestFile {
+  id        String               @id @default(cuid())
+  requestId String
+  request   KitchenChangeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  name      String
+  mimeType  String
+  dataUrl   String               @db.Text
+  bytes     Int                  @default(0)
+  createdAt DateTime             @default(now())
+
+  @@index([requestId])
+}
+
+/// One Ask Claude conversation. `messages` is the exact Claude API
+/// conversation, replayed unchanged on a follow-up (never from the browser).
+model KitchenAskThread {
+  id             String                 @id @default(cuid())
+  askedById      String
+  askedByName    String
+  /// The first question, shortened, for the list of past questions.
+  title          String
+  messages       Json
+  turns          Int                    @default(0)
+  lastAnswer     String?                @db.Text
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+  changeRequests KitchenChangeRequest[]
+
+  @@index([askedById, updatedAt])
+}

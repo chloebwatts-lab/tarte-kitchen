@@ -72,6 +72,11 @@ else
   fi
   df -h / | tail -1 || true
 
+  # Ask Claude (Managers area) answers "when did that change" from this:
+  # the last 400 commits, newest first. Untracked and gitignored, so the
+  # reset above leaves it alone; the Dockerfile copies it into the image.
+  git log -400 --date=short --format='%ad %h %s' > CHANGELOG.txt 2>/dev/null || true
+
   echo "▶ Rebuilding app + migrate images..."
   docker compose build app
   docker compose --profile tools build migrate
