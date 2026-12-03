@@ -44,6 +44,10 @@ export interface FeedItem {
   source: "invoice" | "calendar" | "cake_order" | "pastry_order"
   /** Invoice functions: was a matching hello@ calendar entry found. Calendar items true, cakes null. */
   onCalendar: boolean | null
+  /** Invoice functions only: the invoice amount ex GST (invoice total / 1.1, catering is taxable), so Tarte Shifts can
+   *  count booked functions in its roster sales forecast (Shawna, 3 Dec 2026). Left off when there is no real figure:
+   *  a save-the-date invoice (the amount is only the deposit), calendar entries, cakes and pastry orders. */
+  amountExGst?: number
 }
 
 /** One inbox_invoices row as the route reads it. */
@@ -272,6 +276,8 @@ export function functionsFromInvoices(rows: InvoiceRowIn[], range: FeedRange): I
         notes: diet ? `Dietaries: ${diet}` : null,
         source: "invoice",
         onCalendar: false,
+        // A save-the-date invoice is only the deposit, not what the function is worth.
+        ...(!saveTheDate && amount > 0 ? { amountExGst: Math.round((amount / 1.1) * 100) / 100 } : {}),
       },
       words: nameWords(name),
       numbers: list.map((r) => r.invoiceNumber),
@@ -286,7 +292,11 @@ export function functionsFromInvoices(rows: InvoiceRowIn[], range: FeedRange): I
     const key = `${f.item.date}|${f.item.title.split(",")[0].toLowerCase().trim()}`
     const kept = byKey.get(key)
     if (!kept) byKey.set(key, f)
-    else if ((RANK[f.item.status as keyof typeof RANK] ?? 0) > (RANK[kept.item.status as keyof typeof RANK] ?? 0)) kept.item.status = f.item.status
+    else {
+      if ((RANK[f.item.status as keyof typeof RANK] ?? 0) > (RANK[kept.item.status as keyof typeof RANK] ?? 0)) kept.item.status = f.item.status
+      // The latest thread is a save-the-date with no figure: keep the older thread's amount.
+      if (kept.item.amountExGst == null && f.item.amountExGst != null) kept.item.amountExGst = f.item.amountExGst
+    }
   }
   return [...byKey.values()]
 }

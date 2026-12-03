@@ -512,3 +512,28 @@ test("a declined or aged-out quote (Fiona Green, declined 19 Aug 2026) is never 
   // a confirmed booking never needs the guard's say
   assert.equal(buildFeed({ range: JAN, invoices: [fionaRow({ guardState: null }, { customer_confirmed: true })], calendar: [], cakes: [] })[0].status, "booked")
 })
+
+// Shawna, 3 Dec 2026: Tarte Shifts counts booked functions in its roster
+// sales forecast, so each invoice function carries its amount ex GST.
+test("invoice functions carry the invoice amount ex GST; a save-the-date deposit, a calendar entry and a zero amount carry none", () => {
+  const range = { from: "2026-12-01", to: "2026-12-31" }
+  const fns = functionsFromInvoices([
+    inv("TARTE-2026-00901", "t-a", { event_date: "2026-12-06", customer_name: "Test Hire", guests: 40, venue_space: "Tea Garden", per_person_price: 55 }, { amount: 3399 }),
+    inv("TARTE-2026-00902", "t-a", { event_date: "2026-12-06", customer_name: "Test Hire", guests: 40, venue_space: "Tea Garden" }, { kind: "balance", amount: 3399 }),
+    inv("TARTE-2026-00903", "t-b", { event_date: "2026-12-07", customer_name: "Test Deposit", venue_space: "The Hideout", flat_deposit_amount: 200 }, { amount: 200 }),
+    inv("TARTE-2026-00904", "t-c", { event_date: "2026-12-08", customer_name: "Test Zero", venue_space: "The Hideout" }, { amount: 0 }),
+  ], range)
+  const by = (n: string) => fns.find((f) => f.item.id === `fn:${n}`)!.item
+  assert.equal(by("TARTE-2026-00901").amountExGst, 3090)
+  assert.equal("amountExGst" in by("TARTE-2026-00903"), false)
+  assert.equal("amountExGst" in by("TARTE-2026-00904"), false)
+})
+
+test("same customer and day on two threads: the older thread's amount is kept when the latest is a save-the-date", () => {
+  const fns = functionsFromInvoices([
+    inv("TARTE-2026-00911", "t-old", { event_date: "2026-12-12", customer_name: "Test Twice", guests: 20, venue_space: "The Hideout", per_person_price: 89 }, { amount: 1780 }),
+    inv("TARTE-2026-00912", "t-new", { event_date: "2026-12-12", customer_name: "Test Twice", venue_space: "The Hideout", flat_deposit_amount: 200 }, { amount: 200 }),
+  ], { from: "2026-12-01", to: "2026-12-31" })
+  assert.equal(fns.length, 1)
+  assert.equal(fns[0].item.amountExGst, 1618.18)
+})
