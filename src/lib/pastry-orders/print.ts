@@ -112,10 +112,13 @@ export function prepPrint(cards: PastryCard[], day: string, venue: VenueFilter):
 /** A size in a cake item: "6in", "8 inch", 10", tiered "6+8 inch", "6 & 8 inch", "6 and 8 inch". */
 const SIZE_RE = /(\d+(?:\.\d+)?(?:\s*(?:\+|&|and)\s*\d+(?:\.\d+)?)?)\s*(?:-?\s*inch(?:es)?\b|in\b|")/i
 
-/** "6in", "8 inch", 10" to "6 inch"; tiered sizes read "6+8 inch". Empty when the item names no size. */
+/**
+ * "6in", "8 inch", 10" to "6 inch"; tiered sizes read "6+8 inch", whether
+ * written "6+8 inch", "6 & 8 inch" or "6in/8in". Empty when the item names no size.
+ */
 export function cakeSize(item: string): string {
-  const m = item.match(SIZE_RE)
-  return m ? `${m[1].replace(/\s*(?:\+|&|and)\s*/i, "+").replace(/\s+/g, "")} inch` : ""
+  const sizes = [...item.matchAll(new RegExp(SIZE_RE.source, "gi"))].map((m) => m[1].replace(/\s*(?:\+|&|and)\s*/i, "+").replace(/\s+/g, ""))
+  return sizes.length ? `${[...new Set(sizes)].join("+")} inch` : ""
 }
 
 /** What is left of a cake item once "Celebration cake" and the size are gone: the flavour. */
@@ -161,6 +164,9 @@ export function cakeMessage(notes: string): string {
   return c ? c[1].trim() : ""
 }
 
+/** A card's notes as one text, each its own sentence, so "Message:" in the second note still reads. */
+const joinNotes = (notes: string[]) => notes.map((n) => n.replace(/[.\s]+$/, "")).join(". ")
+
 export interface CakeRow {
   key: string
   /** yyyy-mm-dd, or "" when the order has no pickup day yet. */
@@ -187,10 +193,10 @@ export function cakePrint(cards: PastryCard[], req: PrintRequest): { rows: CakeR
   const rows: CakeRow[] = []
   const undated: CakeRow[] = []
   for (const c of cards) {
-    if (!c.cake || !venueOk(c, req.venue)) continue
+    if (!c.cake || !(venueOk(c, req.venue) || isVenueUnset(c))) continue
     const inRange = !!c.date && c.date >= from && c.date <= to
     if (!inRange && c.date) continue
-    const notes = c.notes.join(" ")
+    const notes = joinNotes(c.notes)
     for (const l of c.lines) {
       if (!isCake(l.item)) continue
       const row: CakeRow = {
@@ -234,7 +240,7 @@ export function cardPayment(c: PastryCard): string {
 
 /** Every cake message on the card, for its slip. */
 export function cardCakeMessages(c: PastryCard): string[] {
-  return [...new Set(c.lines.filter((l) => isCake(l.item)).map((l) => cakeMessage(plain(l.notes) || c.notes.join(" "))).filter(Boolean))]
+  return [...new Set(c.lines.filter((l) => isCake(l.item)).map((l) => cakeMessage(plain(l.notes) || joinNotes(c.notes))).filter(Boolean))]
 }
 
 /** "Burleigh and Currumbin" or the one venue. */

@@ -131,7 +131,7 @@ function CakeTable({ rows, showDay }: { rows: CakeRow[]; showDay: boolean }) {
                   <div className="pp-name">{r.customer || "No name"}</div>
                   <div className="pp-small">#{r.order}</div>
                 </td>
-                <td>{r.venue}</td>
+                <td>{r.venue || "Not set"}</td>
                 <td>
                   {r.qty > 1 ? `${r.qty} x ` : ""}
                   {r.size || "Not given"}

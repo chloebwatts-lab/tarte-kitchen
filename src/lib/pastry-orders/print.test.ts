@@ -231,3 +231,25 @@ test("dayOrders: an order with no venue shows for either venue, or not at all wh
   assert.deepEqual(dayOrders(cards, TODAY, "Burleigh", false).map((c) => c.order), ["6001"])
   assert.deepEqual(dayOrders(cards, TODAY, "Both").map((c) => c.order).sort(), ["6001", "6002", "6003"])
 })
+
+test("cake list: no-venue cakes show on either venue, tiers with their own units, messages in a second note", () => {
+  assert.equal(cakeSize("Celebration cake 6in + 8in raspberries"), "6+8 inch")
+  assert.equal(cakeSize("Celebration cake 6in/8in raspberries"), "6+8 inch")
+  assert.equal(cakeFlavour("Celebration cake 6in/8in raspberries"), "raspberries")
+  assert.equal(cakeSize("Celebration cake 6in naked"), "6 inch")
+  const cards = liveCards([
+    line({ id: "7001-1", item: "Celebration cake 6in naked", venue: "", notes: "Lunch at 12" }),
+    line({ id: "7001-2", item: "Almond croissant", venue: "", notes: "Message: Happy 9th Kit" }),
+  ])
+  const burleigh = cakePrint(cards, parsePrintRequest({ kind: "cakes", day: TODAY, venue: "Burleigh" }, TODAY))
+  assert.deepEqual(burleigh.rows.map((r) => [r.order, r.venue]), [["7001", ""]])
+  assert.deepEqual(cardCakeMessages(cards[0]), [])
+  // The cake line has notes of its own, so the croissant's message is not the cake's.
+  assert.equal(burleigh.rows[0].message, "")
+  const [card] = liveCards([
+    line({ id: "7002-1", item: "Celebration cake 8in naked" }),
+    line({ id: "7002-2", item: "Cruller", notes: "Lunch at 12" }),
+    line({ id: "7002-3", item: "Cruller", notes: "Message: Happy 9th Kit" }),
+  ])
+  assert.deepEqual(cardCakeMessages(card), ["Happy 9th Kit"])
+})
