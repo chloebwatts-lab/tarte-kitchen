@@ -59,6 +59,8 @@ export const FN_CSS = `
 .fx-table td{padding:9px 8px;border-bottom:1px solid var(--fx-line);vertical-align:top}
 .fx-scroll{overflow-x:auto}
 @media print{
+  .tk-root{background:#fff!important}
+  .tk-root>.mx-auto{max-width:none!important;padding:0!important;margin:0!important}
   .fx{background:#fff!important;margin:0!important;padding:0!important;font-size:12pt}
   .fx-noprint,nav,header{display:none!important}
   .fx-card{border:1px solid #ccc;break-inside:avoid}

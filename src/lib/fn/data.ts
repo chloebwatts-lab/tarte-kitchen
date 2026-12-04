@@ -458,7 +458,7 @@ export async function getPrepLists(role: "kitchen" | "pastry", from: string, day
   for (const f of fns) await syncNumbers(f.id)
   const ids = fns.map((f) => f.id)
   const [items, dietary] = await Promise.all([
-    db.fnOrderItem.findMany({ where: { functionId: { in: ids }, role, included: true }, orderBy: [{ sort: "asc" }] }),
+    db.fnOrderItem.findMany({ where: { functionId: { in: ids }, role, included: true }, orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
     db.fnDietary.findMany({ where: { functionId: { in: ids } } }),
   ])
   return {

@@ -297,6 +297,10 @@ export async function renameOrderItem(itemId: string, name: string): Promise<Res
   if (typeof m === "string") return { ok: false, error: m }
   const n = plain(name, 200)
   if (!n) return { ok: false, error: "Give it a name." }
+  const was = await db.fnOrderItem.findUnique({ where: { id: itemId } })
+  if (!was) return { ok: false, error: "That line is gone." }
+  // Menu lines are matched to the package by name: renaming one here would add it again on the next sync.
+  if (was.ratio != null || was.allergyPlate) return { ok: false, error: "Rename menu items in Packages." }
   const r = await db.fnOrderItem.update({ where: { id: itemId }, data: { item: n } })
   await log(r.functionId, "Item renamed", n, m)
   refresh(r.functionId)
@@ -343,8 +347,12 @@ export async function removeOrderExtra(itemId: string): Promise<Result> {
 export async function setItemAllergens(itemId: string, allergens: string[], confirmed: boolean): Promise<Result> {
   const m = await me()
   if (typeof m === "string") return { ok: false, error: m }
-  const r = await db.fnOrderItem.update({ where: { id: itemId }, data: { allergens: allergens.map((a) => plain(a, 20)).filter(Boolean), allergensConfirmed: confirmed } })
-  await log(r.functionId, "Allergens", `${r.item}: ${allergens.join(", ") || "none"}${confirmed ? " (confirmed)" : ""}`, m)
+  const clean = allergens.map((a) => plain(a, 20)).filter(Boolean)
+  const r = await db.fnOrderItem.update({ where: { id: itemId }, data: { allergens: clean, allergensConfirmed: confirmed } })
+  // As in Georgia's app: the package's item takes the same tags, so later functions start right.
+  const f = await db.fnFunction.findUnique({ where: { id: r.functionId }, select: { style: true } })
+  if (f?.style && r.ratio != null) await db.fnRatio.updateMany({ where: { style: f.style, item: { equals: r.item, mode: "insensitive" } }, data: { allergens: clean, allergensConfirmed: confirmed, updatedBy: m.name } })
+  await log(r.functionId, "Allergens", `${r.item}: ${clean.join(", ") || "none"}${confirmed ? " (confirmed)" : ""}`, m)
   refresh(r.functionId)
   return { ok: true }
 }
