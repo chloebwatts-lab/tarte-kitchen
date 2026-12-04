@@ -178,3 +178,51 @@ test("emptyLists calls the maker once per list and works for primitives", () => 
   assert.equal(calls, PREP_LISTS.length)
   assert.deepEqual(notes, { DAILY: "", AFTERNOON: "", PASTRY_ROOM: "" })
 })
+
+// ─── Added by test-guard, 4 Dec 2026 ────────────────────────────────────────
+
+test("a job ticked late at night drops off at Brisbane midnight, not UTC midnight", () => {
+  const { brisbaneDay } = require("../high-tea/prep") as typeof import("../high-tea/prep")
+  const { taskOnDay, dayString } = require("./section") as typeof import("./section")
+  const job = { isActive: true, onlyDay: null }
+  // Ticked 11:50pm Thursday 3 Dec in Brisbane (13:50 UTC), stored as a DATE at UTC midnight.
+  const tickDay = brisbaneDay(0, new Date("2026-12-03T13:50:00Z"))
+  assert.equal(tickDay, "2026-12-03")
+  const stored = dayString(new Date(`${tickDay}T00:00:00.000Z`))
+  // 11:59pm Thursday Brisbane: still on, crossed out.
+  assert.equal(taskOnDay(job, brisbaneDay(0, new Date("2026-12-03T13:59:00Z")), [stored]), true)
+  // 12:10am Friday Brisbane is still Thursday in UTC, but the job has gone.
+  const friEarly = brisbaneDay(0, new Date("2026-12-03T14:10:00Z"))
+  assert.equal(friEarly, "2026-12-04")
+  assert.equal(taskOnDay(job, friEarly, [stored]), false)
+  // An unticked job added that night is there in the morning.
+  assert.equal(taskOnDay(job, friEarly, []), true)
+})
+
+test("taskOnDay: year end, a tick dated ahead, and old one-offs ignore ticks", () => {
+  const { taskOnDay } = require("./section") as typeof import("./section")
+  const job = { isActive: true, onlyDay: null }
+  // Ticked New Year's Eve: gone on 1 Jan, an unticked one carries into the new year.
+  assert.equal(taskOnDay(job, "2027-01-01", ["2026-12-31"]), false)
+  assert.equal(taskOnDay(job, "2027-01-01", []), true)
+  // A tick dated after the day being shown (clock skew) never hides it early.
+  assert.equal(taskOnDay(job, "2026-12-04", ["2026-12-05"]), true)
+  // Ticked on two days: gone from the day after the first.
+  assert.equal(taskOnDay(job, "2026-12-04", ["2026-12-04", "2026-12-02"]), false)
+  // Old "just today" job ticked on its own day: still shows that day, crossed out; never after.
+  const oneOff = { isActive: true, onlyDay: new Date("2026-12-03T00:00:00Z") }
+  assert.equal(taskOnDay(oneOff, "2026-12-03", ["2026-12-03"]), true)
+  assert.equal(taskOnDay(oneOff, "2026-12-04", []), false)
+})
+
+test("jobSuggestions: spacing variants are one job, the cap holds, zero gives nothing", () => {
+  const { jobSuggestions, MAX_JOB_SUGGESTIONS } = require("./section") as typeof import("./section")
+  assert.deepEqual(jobSuggestions(["Roll  cookies", "roll cookies ", "Roll cookies"]), ["Roll cookies"])
+  assert.deepEqual(jobSuggestions(["   ", "\n"]), [])
+  assert.deepEqual(jobSuggestions(["Cruller"], 0), [])
+  const many = Array.from({ length: MAX_JOB_SUGGESTIONS + 100 }, (_, i) => `Job ${i}`)
+  const out = jobSuggestions(many)
+  assert.equal(out.length, MAX_JOB_SUGGESTIONS)
+  assert.equal(new Set(out).size, out.length, "no duplicates for the datalist keys")
+  assert.equal(out[0], "Job 0", "equal counts keep newest first")
+})
