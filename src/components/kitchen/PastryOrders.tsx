@@ -980,7 +980,7 @@ function AlertsSheet({ board, onClose }: { board: PastryBoard; onClose: () => vo
         Turn this on to get an alert on this phone or iPad for a new order, a new flag, cakes due tomorrow (2pm the day before) and the morning prep summary (6:30am).
       </p>
       <div className="po-note">
-        {board.pushDevices} {board.pushDevices === 1 ? "device has" : "devices have"} pastry alerts on. The same switch covers cake order alerts.
+        {board.pushDevices} {board.pushDevices === 1 ? "device has" : "devices have"} pastry alerts on.
       </div>
       {board.pushKey ? (
         <div className="po-actions">

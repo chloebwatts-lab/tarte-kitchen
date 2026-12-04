@@ -12,6 +12,7 @@ import {
   clean,
   cleanDay,
   cleanQty,
+  CAKE_ORDERS_RETIRED,
   cleanTime,
   daysBetween,
   isCakeStatus,
@@ -23,6 +24,7 @@ import {
 } from "@/lib/cakes/shared"
 import { toAlertOrder } from "@/lib/cakes/import"
 import { CAKES_PATH, sendCakePush } from "@/lib/cakes/push"
+import { PASTRY_ORDERS_PATH } from "@/lib/pastry-orders/push"
 import { pushPublicKey } from "@/lib/gm/push"
 
 export interface CakeOrderRow {
@@ -204,7 +206,10 @@ function readInput(input: CakeOrderInput): { ok: false; error: string } | { ok: 
 
 const ALERT_FIELDS = ["venue", "pickupDate", "pickupTime", "product", "details", "quantity", "message", "dietary"] as const
 
+const ARCHIVED = "Cake orders is now a read-only archive. Add and change orders in Pastry Orders."
+
 export async function saveCakeOrder(input: CakeOrderInput, id?: string): Promise<Result> {
+  if (CAKE_ORDERS_RETIRED) return { ok: false, error: ARCHIVED }
   let who: string
   try {
     who = await signedIn()
@@ -240,6 +245,7 @@ export async function saveCakeOrder(input: CakeOrderInput, id?: string): Promise
 }
 
 export async function setCakeOrderStatus(id: string, status: string): Promise<Result> {
+  if (CAKE_ORDERS_RETIRED) return { ok: false, error: ARCHIVED }
   let who: string
   try {
     who = await signedIn()
@@ -260,6 +266,7 @@ export async function setCakeOrderStatus(id: string, status: string): Promise<Re
 
 /** "Got it" on every new item of one website order in one tap. */
 export async function markOrderSeen(orderRef: string): Promise<Result> {
+  if (CAKE_ORDERS_RETIRED) return { ok: false, error: ARCHIVED }
   let who: string
   try {
     who = await signedIn()
@@ -284,7 +291,12 @@ export async function saveCakePush(sub: { endpoint: string; p256dh: string; auth
     create: { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, label: clean(sub.label, 40), person: who },
     update: { p256dh: sub.p256dh, auth: sub.auth, label: clean(sub.label, 40), person: who },
   })
-  await sendCakePush("Cake order alerts are on", "New cake orders, changes and the 6am list will show here.", CAKES_PATH, sub.endpoint).catch(() => undefined)
+  // Pastry Orders' alert switch saves here too. Since Cake orders retired
+  // (4 Dec 2026) the test alert speaks for Pastry Orders and opens it.
+  await (CAKE_ORDERS_RETIRED
+    ? sendCakePush("Pastry order alerts are on", "New orders, new flags, cakes due tomorrow (2pm) and the 6:30am prep summary will show here.", PASTRY_ORDERS_PATH, sub.endpoint)
+    : sendCakePush("Cake order alerts are on", "New cake orders, changes and the 6am list will show here.", CAKES_PATH, sub.endpoint)
+  ).catch(() => undefined)
   refresh()
   return { ok: true }
 }

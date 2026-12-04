@@ -15,14 +15,15 @@ export const CAKE_VENUE_LABEL: Record<CakeVenue, string> = {
 }
 
 /**
- * Cake orders retired? Not yet: Shawna says when (branch pastry-retire-cakes
- * holds the change that removes the tile). When this is true the cron still
- * reads website orders, QUIETLY, so the Pastry Orders cross-check
+ * Cake orders retired (Shawna, 2 Dec 2026; her "go ahead" 4 Dec 2026): Pastry
+ * Orders took over. Cake orders' data stays as a read-only archive for
+ * managers; its tiles, pushes, reminders, 6am list and Shifts kiosk items are
+ * off, so nobody gets two reminders for one cake. The cron still reads website
+ * orders, QUIETLY, so the Pastry Orders cross-check
  * (src/lib/pastry-orders/cross-check.ts) still lands any order the inbox scan
- * missed as a flagged line; Cake orders' own pushes, reminders and 6am list
- * stop (Shawna, 4 Dec 2026: no double reminders, odd orders flagged anyway).
+ * missed as a flagged line. Never make the cron return early on this flag.
  */
-export const CAKE_ORDERS_RETIRED = false
+export const CAKE_ORDERS_RETIRED = true
 
 /** The website asks for at least 3 days' notice (Chloe, 29 Jul 2026). */
 export const MIN_NOTICE_DAYS = 3

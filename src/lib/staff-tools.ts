@@ -64,12 +64,13 @@ export const TOOL_GROUPS: ToolGroup[] = [
     tools: [],
   },
   {
-    // Shawna, 26 Nov 2026: one list of cake and pre-orders for pastry and the counter.
-    slug: "cakes",
-    title: "Cake orders",
-    sub: "Add a cake order, see what is being picked up and when",
+    // Shawna, 26 Nov 2026: one list of cake and pre-orders for pastry and the
+    // counter. 4 Dec 2026: Pastry Orders took over from Cake orders here.
+    slug: "pastry-orders",
+    title: "Pastry Orders",
+    sub: "Every cake and pastry order, pickups, flags and what to make",
     icon: CakeSlice,
-    href: "/kitchen/pastry/cakes",
+    href: "/kitchen/pastry/orders",
     tools: [],
   },
   {

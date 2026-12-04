@@ -158,3 +158,11 @@ test("a collected order with no date leaves the red no-date group", () => {
   )
   assert.deepEqual(groups.map((g) => [g.key, g.orders.map((o) => o.id)]), [["nodate", ["b"]]])
 })
+
+test("Cake orders is retired: Pastry Orders took over (Shawna, 2 Dec 2026)", async () => {
+  const { CAKE_ORDERS_RETIRED } = await import("./shared")
+  // While true: the website import carries on QUIETLY (the Pastry Orders
+  // cross-check needs it); no cake pushes, reminders or 6am list, no Shifts
+  // feed rows from CakeOrder, writes refused, page read only for managers.
+  assert.equal(CAKE_ORDERS_RETIRED, true)
+})

@@ -234,12 +234,15 @@ function OrderCard({
   products,
   today,
   highlight,
+  readOnly,
 }: {
   o: CakeOrderRow
   siblingsNew: number
   products: string[]
   today: string
   highlight: boolean
+  /** The archive (Cake orders retired 4 Dec 2026): no buttons. */
+  readOnly: boolean
 }) {
   const [editing, setEditing] = useState(false)
   const [pending, start] = useTransition()
@@ -334,7 +337,7 @@ function OrderCard({
         </div>
       </div>
 
-      {editing ? (
+      {readOnly ? null : editing ? (
         <div className="border-t border-[var(--tk-line)] px-5 py-4">
           <OrderForm id={o.id} initial={draftOf(o)} products={products} today={today} onDone={() => setEditing(false)} />
         </div>
@@ -445,12 +448,15 @@ export function CakeOrders({
   at,
   openId,
   orderRef,
+  readOnly = false,
 }: {
   board: CakeBoard
   view: "upcoming" | "past"
   at: CakeVenue | null
   openId: string | null
   orderRef: string | null
+  /** The archive (Cake orders retired 4 Dec 2026): look only, no adding, no alerts. */
+  readOnly?: boolean
 }) {
   const [adding, setAdding] = useState(false)
   const shown = useMemo(() => board.orders.filter((o) => !at || o.venue === at), [board.orders, at])
@@ -503,7 +509,14 @@ export function CakeOrders({
         </Link>
       </div>
 
-      {view === "upcoming" ? (
+      {readOnly ? (
+        <div className="rounded-[18px] border border-[var(--tk-line)] bg-white px-5 py-4 text-[15px] leading-snug text-[var(--tk-charcoal)]">
+          This is the old Cake orders list, kept as a read-only archive. Pastry Orders took over on 4 December 2026: add and change orders there.{" "}
+          <Link href="/kitchen/pastry/orders" className="font-semibold underline">
+            Open Pastry Orders
+          </Link>
+        </div>
+      ) : view === "upcoming" ? (
         adding ? (
           <section className="rounded-[18px] border border-[var(--tk-charcoal)] bg-white p-5">
             <h2 className="tk-display mb-4 text-[24px] leading-none text-[var(--tk-charcoal)]" style={{ fontWeight: 600 }}>
@@ -541,17 +554,22 @@ export function CakeOrders({
                 products={board.products}
                 today={board.today}
                 highlight={o.id === openId || (!!orderRef && o.orderRef === orderRef)}
+                readOnly={readOnly}
               />
             ))}
           </section>
         ))
       )}
 
-      <p className="px-1 text-[13px] leading-snug text-[var(--tk-ink-mute)]">
-        Website orders come in on their own within about 10 minutes. Short notice means fewer than {MIN_NOTICE_DAYS} days between ordering and pickup.
-      </p>
+      {readOnly ? null : (
+        <>
+          <p className="px-1 text-[13px] leading-snug text-[var(--tk-ink-mute)]">
+            Website orders come in on their own within about 10 minutes. Short notice means fewer than {MIN_NOTICE_DAYS} days between ordering and pickup.
+          </p>
 
-      <Alerts pushKey={board.pushKey} devices={board.pushDevices} />
+          <Alerts pushKey={board.pushKey} devices={board.pushDevices} />
+        </>
+      )}
     </div>
   )
 }

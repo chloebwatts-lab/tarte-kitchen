@@ -5,8 +5,8 @@ import { getPastryBoard } from "@/lib/actions/pastry-orders"
 
 /**
  * Pastry Orders (Shawna, 28 Nov 2026): her Claude tracker rebuilt here so
- * staff open it with their own sign in. On trial beside the tracker; the
- * Pastry tile still opens Cake orders until she switches it.
+ * staff open it with their own sign in. Took over from Cake orders on 4 Dec
+ * 2026 (Shawna, 2 Dec): the one list for cakes and pastry orders.
  */
 export default async function PastryOrdersPage({
   searchParams,

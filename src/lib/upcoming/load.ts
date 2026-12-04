@@ -5,6 +5,7 @@
  */
 
 import { db } from "@/lib/db"
+import { CAKE_ORDERS_RETIRED } from "@/lib/cakes/shared"
 import { Prisma } from "@/generated/prisma/client"
 import { getTeamCalendarEvents } from "@/lib/functions/calendar"
 import { pastryFeedRows, type PastryFeedRow, type PastryLine } from "@/lib/pastry-orders/shared"
@@ -66,6 +67,9 @@ export async function readFunctionInvoices(range: FeedRange): Promise<InvoiceRow
 }
 
 export async function readCakePickups(range: FeedRange): Promise<CakeRowIn[]> {
+  // Cake orders retired (4 Dec 2026): Pastry Orders' rows carry every cake now,
+  // so Tarte Shifts shows each one once.
+  if (CAKE_ORDERS_RETIRED) return []
   const rows = await db.cakeOrder.findMany({
     where: {
       status: { notIn: ["CANCELLED", "COLLECTED"] },

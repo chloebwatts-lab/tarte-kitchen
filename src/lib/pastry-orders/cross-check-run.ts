@@ -2,8 +2,9 @@
  * Runs the Cake orders to Pastry Orders cross-check (rules in cross-check.ts)
  * after each Cake orders import, on the cron /api/cron/cake-orders. It only
  * adds lines and writes the flag on a line; it never deletes, never touches
- * staff fields, and sends no pushes (the card shows NEW and Needs attention,
- * and Cake orders already alerts for new website orders).
+ * staff fields, and sends no pushes: the card shows NEW and Needs attention,
+ * and since Cake orders retired (4 Dec 2026) a missed order reaches staff
+ * through Pastry Orders' own 6:30am and 2pm pushes and the Shifts feed.
  */
 
 import { db } from "@/lib/db"
