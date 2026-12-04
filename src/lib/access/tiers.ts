@@ -55,6 +55,10 @@ export const SENIOR_PREFIXES = [
   "/kitchen/portions",
   "/kitchen/high-tea",
   "/kitchen/functions",
+  // The rebuilt Functions, on trial beside Georgia's app (Shawna, 2 Dec 2026):
+  // supervisors and up until she confirms the numbers match, then everyone
+  // views (FOH run sheets, BOH and pastry lists) and managers edit.
+  "/kitchen/fn",
   // Behind the managers password too, but what we pay and who we chose to
   // buy it from stay Senior (Chloe, 12 Oct): the Managers tile is on every
   // grid, the supplier map is not.

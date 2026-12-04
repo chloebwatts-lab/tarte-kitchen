@@ -4125,3 +4125,348 @@ model KitchenAskThread {
 
   @@index([askedById, updatedAt])
 }
+
+// ---------------------------------------------------------------------------
+// Functions (Shawna, 2 Dec 2026): Georgia Rodney's Expo + Supabase functions
+// app rebuilt inside Staff tools. Her tables come across with ids unchanged
+// (scripts/functions-import.ts, run on the server only: the export holds
+// customer details and never enters this repo). The hourly scan
+// (src/lib/fn/scan.ts) fills and checks them from tarte-inbox's invoices,
+// payments, enquiries and Now Book It groups. Dates are Brisbane days
+// "YYYY-MM-DD" and times "HH:MM" (24 hour), "" when not known (shown TBC).
+// `manual` lists the fields a person set: the scan never changes those, it
+// raises a flag instead.
+// ---------------------------------------------------------------------------
+
+model FnFunction {
+  id            String   @id
+  /// What the team calls it ("Jasmine Green Baby Shower").
+  name          String
+  customerName  String   @default("")
+  customerEmail String   @default("")
+  customerPhone String   @default("")
+  eventType     String   @default("")
+  /// The package style ("Hideout High Tea"); keys order numbers and the dietary guide.
+  style         String   @default("")
+  /// "Tea Garden" | "Beach House" | "Burleigh" | ""
+  venue         String   @default("")
+  /// "The Hideout", "Tea Garden", "The Restaurant", free text.
+  space         String   @default("")
+  date          String   @default("")
+  arrive        String   @default("")
+  start         String   @default("")
+  finish        String   @default("")
+  pax           Int?
+  kidsPax       Int      @default(0)
+  /// confirmed | tbc | cancelled | hidden
+  status        String   @default("confirmed")
+  setupNotes    String   @default("")
+  setupImage    String   @default("")
+  /// Short summary of what the customer asked for.
+  notes         String   @default("")
+  /// Dietaries as the invoice or email gave them, before anyone itemised them.
+  dietText      String   @default("")
+  /// Add-ons on the invoice (cake, extra drinks).
+  extras        String   @default("")
+  /// TARTE-YYYY-NNNNN booking references linked to this function.
+  refs          String[] @default([])
+  /// hello@ thread ids linked to this function.
+  threads       String[] @default([])
+  /// Fields a person set; the scan never overwrites them.
+  manual        String[] @default([])
+  /// What the scan last read for each field, to spot a new email changing it.
+  scanSeen      Json?
+  /// georgia | scan | manual
+  source        String   @default("manual")
+  thankYouSent  Boolean  @default(false)
+  numbersAt     String   @default("")
+  /// Georgia's own "completed" mark, kept for the record.
+  oldStatus     String   @default("")
+  updatedAt     String   @default("")
+  updatedBy     String   @default("")
+  createdAt     DateTime @default(now())
+
+  @@index([date])
+  @@map("fn_function")
+}
+
+model FnInvoice {
+  id         String   @id
+  functionId String
+  /// deposit | balance | other
+  kind       String   @default("other")
+  label      String   @default("")
+  /// TARTE-YYYY-NNNNN, or "" when not known.
+  number     String   @default("")
+  amount     Float    @default(0)
+  /// Money found against this invoice (Xero bank feed via the inbox, or typed in).
+  paidAmount Float    @default(0)
+  due        String   @default("")
+  /// outstanding | paid
+  status     String   @default("outstanding")
+  paidAt     String   @default("")
+  /// Where the paid status came from: "Xero bank feed", "Georgia's app", a manager's name.
+  paidHow    String   @default("")
+  /// Georgia's storage path for her copy of the PDF.
+  file       String   @default("")
+  source     String   @default("manual")
+  manual     String[] @default([])
+  updatedAt  String   @default("")
+  updatedBy  String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([functionId])
+  @@index([number])
+  @@map("fn_invoice")
+}
+
+model FnOrderItem {
+  id                 String   @id
+  functionId         String
+  category           String   @default("")
+  item               String
+  ratio              Float?
+  computed           Int      @default(0)
+  override           Int?
+  /// pastry | kitchen | foh | admin
+  role               String   @default("pastry")
+  done               Boolean  @default(false)
+  doneBy             String   @default("")
+  doneAt             String   @default("")
+  /// "Ready by" time for the course, "HH:MM" or free text as Georgia typed it.
+  due                String   @default("")
+  included           Boolean  @default(true)
+  allergens          String[] @default([])
+  allergensConfirmed Boolean  @default(false)
+  allergyPlate       Boolean  @default(false)
+  allergyNote        String   @default("")
+  sort               Int      @default(0)
+  createdAt          DateTime @default(now())
+
+  @@index([functionId])
+  @@map("fn_order_item")
+}
+
+/// Amount per guest of each item, per package style (Georgia's order_item_ratios).
+model FnRatio {
+  id                 String   @id
+  style              String
+  category           String   @default("")
+  item               String
+  ratio              Float    @default(0)
+  role               String   @default("pastry")
+  allergens          String[] @default([])
+  allergensConfirmed Boolean  @default(false)
+  /// Only made for allergy guests who can't have the usual items.
+  optional           Boolean  @default(false)
+  sort               Int      @default(0)
+  updatedBy          String   @default("")
+
+  @@index([style])
+  @@map("fn_ratio")
+}
+
+model FnPackage {
+  id          String  @id
+  name        String
+  description String  @default("")
+  price       Float?
+  /// pp (per person) | each
+  unit        String  @default("pp")
+  category    String  @default("")
+  sort        Int     @default(0)
+  hidden      Boolean @default(false)
+  updatedBy   String  @default("")
+
+  @@map("fn_package")
+}
+
+/// Georgia's copy of the business allergen matrix (Currumbin).
+model FnAllergen {
+  id        String   @id
+  section   String   @default("")
+  dish      String
+  allergens String[] @default([])
+
+  @@map("fn_allergen")
+}
+
+model FnDietary {
+  id          String   @id
+  functionId  String
+  count       Int      @default(1)
+  guest       String   @default("")
+  requirement String   @default("")
+  allergens   String[] @default([])
+  note        String   @default("")
+  source      String   @default("manual")
+  createdAt   DateTime @default(now())
+
+  @@index([functionId])
+  @@map("fn_dietary")
+}
+
+model FnGuide {
+  id          String @id
+  /// "High Tea" | "Family Lunch" ...
+  style       String
+  requirement String
+  note        String @default("")
+  sort        Int    @default(0)
+  updatedBy   String @default("")
+
+  @@map("fn_guide")
+}
+
+model FnRunItem {
+  id         String   @id
+  functionId String
+  time       String   @default("")
+  title      String
+  detail     String   @default("")
+  done       Boolean  @default(false)
+  doneBy     String   @default("")
+  doneAt     String   @default("")
+  sort       Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  @@index([functionId])
+  @@map("fn_run_item")
+}
+
+model FnRole {
+  id         String @id
+  functionId String
+  role       String
+  /// Tarte Shifts staff id, when picked from the roster.
+  staffId    String @default("")
+  name       String @default("")
+  sort       Int    @default(0)
+
+  @@index([functionId])
+  @@map("fn_role")
+}
+
+model FnEnquiry {
+  id         String   @id
+  name       String
+  eventType  String   @default("")
+  pax        Int?
+  /// Preferred day "YYYY-MM-DD", or "" with words in dateText.
+  date       String   @default("")
+  dateText   String   @default("")
+  time       String   @default("")
+  space      String   @default("")
+  /// new | replied | package_sent | quote_sent | deposit_paid | declined | booked
+  status     String   @default("new")
+  notes      String   @default("")
+  email      String   @default("")
+  threadId   String   @default("")
+  /// Set when it became a function.
+  functionId String   @default("")
+  source     String   @default("manual")
+  manual     String[] @default([])
+  receivedAt String   @default("")
+  /// Who wrote last in the thread: customer | hello
+  lastFrom   String   @default("")
+  lastAt     String   @default("")
+  updatedAt  String   @default("")
+  updatedBy  String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([threadId])
+  @@map("fn_enquiry")
+}
+
+model FnTodo {
+  id        String   @id
+  text      String
+  done      Boolean  @default(false)
+  doneBy    String   @default("")
+  doneAt    String   @default("")
+  createdBy String   @default("")
+  createdAt DateTime @default(now())
+
+  @@map("fn_todo")
+}
+
+model FnSetup {
+  id      String   @id
+  style   String
+  image   String
+  caption String   @default("")
+  addedBy String   @default("")
+  createdAt DateTime @default(now())
+
+  @@map("fn_setup")
+}
+
+/// "Needs review" with the reason. Never a guess: a person resolves it.
+model FnFlag {
+  id           String   @id
+  /// Stable key so the scan raises each problem once.
+  key          String   @unique
+  functionId   String   @default("")
+  enquiryId    String   @default("")
+  /// Short machine word: pax | date | time | duplicate | no_invoice | overdue | says_paid | ...
+  kind         String
+  reason       String
+  detail       String   @default("")
+  /// One-tap fixes: [{ label, field, value }]
+  fixes        Json?
+  /// open | resolved
+  status       String   @default("open")
+  source       String   @default("scan")
+  resolvedBy   String   @default("")
+  resolvedAt   String   @default("")
+  resolvedNote String   @default("")
+  createdAt    DateTime @default(now())
+
+  @@index([functionId])
+  @@index([status])
+  @@map("fn_flag")
+}
+
+/// Change log per function: what, when, and which email or which person.
+model FnLog {
+  id         String   @id @default(cuid())
+  functionId String   @default("")
+  enquiryId  String   @default("")
+  at         String
+  action     String
+  detail     String   @default("")
+  by         String   @default("")
+  /// scan | staff | import
+  source     String   @default("staff")
+  link       String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([functionId])
+  @@map("fn_log")
+}
+
+/// The email timeline per function (newest first on screen).
+model FnEmail {
+  id         String   @id
+  functionId String
+  at         String
+  /// invoice | payment | reply | enquiry | remittance | note
+  kind       String
+  summary    String
+  link       String   @default("")
+  threadId   String   @default("")
+  ref        String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([functionId])
+  @@map("fn_email")
+}
+
+model FnScan {
+  id        String   @id
+  label     String   @default("")
+  stats     Json?
+  updatedAt DateTime @updatedAt
+
+  @@map("fn_scan")
+}

@@ -340,6 +340,8 @@ services:
         # 2pm AEST cakes due tomorrow, to the pastry devices.
         30 20 * * * curl -fsS -m 120 -o /dev/null -w "pastry-orders morning %{http_code}\n" -H "Authorization: Bearer $$CRON_SECRET" 'http://kitchen-app:3000/api/cron/pastry-orders?kind=morning' 2>&1
         0 4 * * * curl -fsS -m 120 -o /dev/null -w "pastry-orders tomorrow %{http_code}\n" -H "Authorization: Bearer $$CRON_SECRET" 'http://kitchen-app:3000/api/cron/pastry-orders?kind=tomorrow' 2>&1
+        # Functions scan (Shawna, 2 Dec 2026): hourly 6am to 8pm AEST = 20:07 to 10:07 UTC.
+        7 20-23,0-10 * * * curl -fsS -m 300 -o /dev/null -w "functions-scan %{http_code}\n" -H "Authorization: Bearer $$CRON_SECRET" 'http://kitchen-app:3000/api/cron/functions-scan' 2>&1
         CRON
         exec crond -f -l 8 -L /dev/stdout
 
