@@ -4,6 +4,7 @@ import { accountabilityHeadline, getDailyAccountability } from "@/lib/accountabi
 import { reviewHeadline } from "@/lib/reviews/negative"
 import { APP_URL } from "@/lib/email/brand"
 import { IMPROVE_HREF } from "@/lib/kitchen-requests"
+import { ADS_SCOREBOARD_KEY, freshAdsHeadline } from "@/lib/ads/scoreboard"
 
 export const dynamic = "force-dynamic"
 
@@ -20,13 +21,15 @@ export const dynamic = "force-dynamic"
  * changesHeld / changesDoneToday (3 Dec 2026): Ask Claude + changes in the
  * Managers area. Held changes wait on Chloe's yes or no (only she decides);
  * done today lists the first names of whoever asked, for the TODAY lines.
+ * adsHeadline / adsUrl (4 Dec 2026): the ads audit's latest headline while
+ * fresh (30 hours), else null. Written by POST /api/internal/ads-scoreboard.
  * Read only. Bearer = CRON_SECRET like /api/internal/live-cogs.
  */
 export async function GET(req: NextRequest) {
   const auth = req.headers.get("authorization")
   if (!process.env.CRON_SECRET || auth !== `Bearer ${process.env.CRON_SECRET}`) return new Response("Unauthorized", { status: 401 })
   const startOfToday = new Date(`${new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane" }).format(new Date())}T00:00:00+10:00`)
-  const [eod, pending, changesHeld, doneToday] = await Promise.all([
+  const [eod, pending, changesHeld, doneToday, adsRow] = await Promise.all([
     getDailyAccountability(new Date(), { uber: false }),
     db.googleReview.findMany({
       where: { replyStatus: "DRAFTED", draftReply: { not: null }, replyText: null },
@@ -34,7 +37,9 @@ export async function GET(req: NextRequest) {
     }),
     db.kitchenChangeRequest.count({ where: { status: "HELD" } }),
     db.kitchenChangeRequest.findMany({ where: { status: "DONE", doneAt: { gte: startOfToday } }, select: { requestedByName: true } }),
+    db.appSetting.findUnique({ where: { key: ADS_SCOREBOARD_KEY } }),
   ])
+  const ads = freshAdsHeadline(adsRow?.value)
   const { open, unowned } = accountabilityHeadline(eod.totals)
   const { reviewsToReply, negativeReviews } = reviewHeadline(pending)
   return Response.json({
@@ -48,5 +53,7 @@ export async function GET(req: NextRequest) {
     changesHeld,
     changesDoneToday: doneToday.map((d) => d.requestedByName.trim().split(/\s+/)[0]),
     changesUrl: `${APP_URL}${IMPROVE_HREF}`,
+    adsHeadline: ads?.headline ?? null,
+    adsUrl: ads?.url ?? null,
   })
 }
