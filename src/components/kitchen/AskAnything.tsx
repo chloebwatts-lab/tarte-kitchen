@@ -336,7 +336,9 @@ export function AskAnything({
     }
     return (
       <div className="mb-3 rounded-[10px] px-3 py-2 text-[14px]" style={{ background: "var(--tk-gold-soft)", color: HOLD }}>
-        Not yet confirmed by Chloe or Shawna. Fine to use, but double-check anything about money or rules.
+        {staffView
+          ? "Not yet confirmed by management. Fine to use, but double-check anything about money or rules with the manager on duty."
+          : "Not yet confirmed by Chloe or Shawna. Fine to use, but double-check anything about money or rules."}
       </div>
     )
   }

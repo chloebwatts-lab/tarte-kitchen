@@ -13,6 +13,7 @@ import {
   rowToItem,
   sameItems,
   screenItem,
+  staffFlagFor,
   stampFor,
   type AskItem,
   type AskKbData,
@@ -103,7 +104,7 @@ async function replaceLive(tx: Tx, items: AskItem[], by: string): Promise<void> 
     data: items.map((it, i) => ({
       id: it.id, src: it.src ?? "", cat: it.cat || "General", venue: it.venue || "Both", q: it.q ?? "", kw: it.kw ?? "", a: it.a ?? "",
       who: it.who ?? "", st: it.st || "Draft", rev: it.rev ?? "", open: it.open ?? "", confirmedBy: it.by ?? "", updatedBy: by, sort: i + 1,
-      staff: typeof it.staff === "boolean" ? it.staff : (before.get(it.id) ?? false),
+      staff: staffFlagFor(it, before),
     })),
   })
 }

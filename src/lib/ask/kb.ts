@@ -317,6 +317,17 @@ export function sameItems(a: AskItem[], b: AskItem[]): boolean {
   return flat(a) === flat(b)
 }
 
+/**
+ * The staff flag an answer gets when a whole set replaces the live one. A
+ * data.js from build.py carries none, so an answer already here keeps its
+ * own and a new id starts managers only. A copy saved by the app carries
+ * its own and wins.
+ */
+export function staffFlagFor(it: Pick<AskItem, "id" | "staff">, before: ReadonlyMap<string, boolean>): boolean {
+  if (typeof it.staff === "boolean") return it.staff
+  return before.get(it.id) === true
+}
+
 export type CheckFilter = AskStatus | "Not confirmed" | "Hidden"
 
 /** The owners' To check list, in file order: one status, every one not yet confirmed, or the ones staff cannot see. */
@@ -339,16 +350,15 @@ export function staffVisible(it: Pick<AskItem, "staff" | "st" | "open">): boolea
 
 /**
  * What the staff page is sent: only answers staff may see, with nothing
- * owner-only on them (no open note, no staff flag), no Who to ask list,
- * and only the names behind the "who" lines those answers use.
+ * owner-only on them (no open note, no staff flag, no name of who confirmed
+ * it, so the card says "Confirmed by management"), no Who to ask list, and
+ * only the names behind the "who" lines those answers use.
  */
 export function staffKb(items: AskItem[], people: Record<string, string>, built: string): AskKbData {
   const shown: AskItem[] = []
   for (const it of items) {
     if (!staffVisible(it)) continue
-    const out: AskItem = { id: it.id, src: it.src, cat: it.cat, venue: it.venue, q: it.q, kw: it.kw, a: it.a, who: it.who, st: it.st, rev: it.rev }
-    if (it.by) out.by = it.by
-    shown.push(out)
+    shown.push({ id: it.id, src: it.src, cat: it.cat, venue: it.venue, q: it.q, kw: it.kw, a: it.a, who: it.who, st: it.st, rev: it.rev })
   }
   const used = new Set(shown.map((it) => it.who))
   const names: Record<string, string> = {}

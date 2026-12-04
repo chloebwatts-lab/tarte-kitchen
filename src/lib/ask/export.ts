@@ -33,7 +33,9 @@ export function answerSheet(items: ExportAnswer[]): Sheet {
       { header: "Checked", width: 11 },
       { header: "Confirmed by", width: 16 },
       { header: "Open note", width: 40 },
-      { header: "Staff see it", width: 11 },
+      // The owner's switch. Staff still never see an answer while it needs an
+      // owner check or has an open note.
+      { header: "Staff switch", width: 11 },
       { header: "Search words", width: 40 },
       { header: "From", width: 10 },
       { header: "Last changed by", width: 18 },

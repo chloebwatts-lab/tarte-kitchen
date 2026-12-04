@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { checkAnswerInput, rowToItem, sameItems, staffKb, staffVisible, toCheck, type AnswerRow, type AskItem } from "./kb"
+import { checkAnswerInput, rowToItem, sameItems, staffFlagFor, staffKb, staffVisible, toCheck, type AnswerRow, type AskItem } from "./kb"
 import { loadStaffKb } from "./staff"
 import { answerSheet } from "./export"
 
@@ -40,7 +40,9 @@ test("the staff copy leaves out hidden answers, the open note, the flag and the 
     assert.equal("open" in x, false)
     assert.equal("staff" in x, false)
   }
-  assert.equal(kb.items[0].by, "Pat Example")
+  // Who confirmed it is a name too: the staff card just says "Confirmed by management".
+  assert.equal("by" in kb.items[0], false)
+  assert.equal(JSON.stringify(kb).includes("Pat Example"), false)
   assert.deepEqual(kb.contacts, [])
   // Only the names behind the "who" lines staff can see.
   assert.deepEqual(kb.people, { "Venue manager": "Sam Sample", "Events manager": "Alex Example" })
@@ -96,9 +98,19 @@ test("a change to who may see an answer counts as a change, so a copy is saved b
 
 test("the Excel backup says whether staff see each answer", () => {
   const s = answerSheet([{ ...item(), updatedBy: "", updatedAt: "" }, { ...item({ id: "M002", staff: false }), updatedBy: "", updatedAt: "" }])
-  const col = s.columns.findIndex((c) => c.header === "Staff see it")
+  const col = s.columns.findIndex((c) => c.header === "Staff switch")
   assert.ok(col >= 0)
   assert.equal(s.rows[0][col], "Yes")
   assert.equal(s.rows[1][col], "No")
   assert.equal(s.rows[0].length, s.columns.length)
+})
+
+test("a whole-set replace keeps each answer's flag unless the copy carries its own; new ids start hidden", () => {
+  const before = new Map([["M001", true], ["M002", false]])
+  assert.equal(staffFlagFor({ id: "M001" }, before), true)
+  assert.equal(staffFlagFor({ id: "M002" }, before), false)
+  assert.equal(staffFlagFor({ id: "M999" }, before), false)
+  assert.equal(staffFlagFor({ id: "M001", staff: false }, before), false)
+  assert.equal(staffFlagFor({ id: "M999", staff: true }, before), true)
+  assert.equal(staffFlagFor({ id: "M001" }, new Map()), false)
 })
