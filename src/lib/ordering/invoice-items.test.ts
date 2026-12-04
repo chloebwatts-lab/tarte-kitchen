@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { buildInvoiceItems, effectivePrice, invoiceKeyFor, isChargeLine, packAndUnitPrice, type InvoiceItemLine } from "./invoice-items"
+import { buildInvoiceItems, effectivePrice, invoiceKeyFor, isChargeLine, isNoteLine, packAndUnitPrice, type InvoiceItemLine } from "./invoice-items"
 
 const NOW = new Date("2026-12-04T02:00:00Z")
 const d = (iso: string) => new Date(`${iso}T00:00:00Z`)
@@ -125,4 +125,21 @@ test("an invoice item keeps the supplier's product code; GCPF cheese lands on Ki
   assert.equal(items.find((i) => i.supplierName === "The Fish Factory")?.supplierCode, "FFFSALONH")
   const gcpf = items.filter((i) => i.supplierName === "Gold Coast Premium Foods")
   assert.deepEqual(gcpf.map((i) => [i.name, i.category, i.supplierCode]), [["Haloumi Cheese", "Dairy", null]])
+})
+
+test("invoice notes never become items, a code printed with a space is one product, the usual name wins", () => {
+  assert.ok(isNoteLine({ description: "Buffalo Mozzarella (MISSED OFF INV-250365)" }))
+  assert.ok(isNoteLine({ description: "Flathead Fillet (A) GURNARD LIMITED FLTHEAD AS TOP UP" }))
+  assert.equal(isNoteLine({ description: "Beef Short Rib" }), false)
+  const items = buildInvoiceItems(
+    [
+      line({ supplierName: "The Fish Factory", description: "Gurnard Fillet S/Off NZ", productCode: "FFFGURNOFF NZ", unit: "kg", invoiceDate: d("2026-11-14") }),
+      line({ supplierName: "The Fish Factory", description: "Gurnard Fillet S/Off NZ", productCode: "FFFGURNOFFNZ", unit: "kg", invoiceDate: d("2026-11-20") }),
+      line({ supplierName: "The Fish Factory", description: "Gurnard Fillet S/Off NZ (extra this week)", productCode: "FFFGURNOFFNZ", unit: "kg", invoiceDate: d("2026-12-02") }),
+    ],
+    NOW
+  )
+  assert.equal(items.length, 1)
+  assert.equal(items[0].supplierCode, "FFFGURNOFFNZ")
+  assert.equal(items[0].name, "Gurnard Fillet S/Off NZ")
 })

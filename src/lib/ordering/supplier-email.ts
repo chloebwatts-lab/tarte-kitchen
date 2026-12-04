@@ -24,6 +24,8 @@ export interface OrderEmailLine {
 
 export interface OrderEmailInput {
   supplierName: string
+  /** Who "Hi ..." is to, when the supplier's name in our books is a platform (EasyVend is Independent Dairy Co). */
+  greeting?: string | null
   /** "Tarte Beach House". */
   venueName: string
   address: string
@@ -37,6 +39,16 @@ export interface OrderEmailInput {
 
 /** Units the order quantity is counted in directly: "2.5 kg", "6 bunch". */
 const UNIT_WORDS = new Set(["kg", "g", "l", "ml", "each", "bunch", "punnet", "tray", "box", "carton", "bag", "case", "pack", "bottle", "tin", "jar", "drum", "piece", "dozen"])
+
+/** Our item names and notes, made fit for a supplier: no long dashes (house style), single spaces. */
+export function clean(text: string): string {
+  return text.replace(/\s*[\u2013\u2014]\s*/g, " - ").replace(/\s+/g, " ").trim()
+}
+
+/** "Hi Fish Factory": our books' name without a leading "The", or the greeting override. */
+export function greetingFor(supplierName: string, greeting?: string | null): string {
+  return clean(greeting?.trim() || supplierName.replace(/^the\s+/i, ""))
+}
 
 /** "2 x 5 kg", "2.5 kg", "6 bunch", "3". */
 export function qtyText(quantity: number, packSize: string | null): string {
@@ -56,12 +68,12 @@ export function supplierOrderEmail(input: OrderEmailInput): { subject: string; b
 
   const rows = input.lines.map((l) => {
     const code = l.code?.trim() ? `[${l.code.trim()}] ` : ""
-    const note = l.note?.trim() ? ` (${l.note.trim().replace(/\s+/g, " ").slice(0, 160)})` : ""
-    return `${qtyText(l.quantity, l.packSize)}  ${code}${l.name}${note}`
+    const note = l.note?.trim() ? ` (${clean(l.note).slice(0, 160)})` : ""
+    return `${qtyText(l.quantity, l.packSize ? clean(l.packSize) : null)}  ${code}${clean(l.name)}${note}`
   })
 
   const body = [
-    `Hi ${input.supplierName},`,
+    `Hi ${greetingFor(input.supplierName, input.greeting)},`,
     ``,
     `Please deliver the order below.`,
     ``,
@@ -72,7 +84,7 @@ export function supplierOrderEmail(input: OrderEmailInput): { subject: string; b
     ``,
     ...rows,
     ``,
-    input.notes?.trim() ? `Notes: ${input.notes.trim()}` : null,
+    input.notes?.trim() ? `Notes: ${clean(input.notes)}` : null,
     input.notes?.trim() ? `` : null,
     `If anything is unavailable or will be short, please reply to this email.`,
     ``,

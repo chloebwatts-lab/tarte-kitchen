@@ -95,12 +95,13 @@ export function isChargeLine(l: { description: string; productCode: string | nul
  * price that "was supposed to yield good margin").
  */
 export function isNoteLine(l: { description: string }): boolean {
-  return /\$|\?|\bmargins?\b|\bprofits?\b/i.test(l.description)
+  return /\$|\?|\bmargins?\b|\bprofits?\b|missed off|\binv-?\d|\btop ?up\b|\bno code\b|\bunloaded\b|\bcredit\b|\brefund\b|\breplacement\b/i.test(l.description)
 }
 
 /** One product per supplier: the product code, else the description without spacing or case noise. */
 export function invoiceKeyFor(l: { description: string; productCode: string | null }): string {
-  const code = l.productCode?.trim()
+  // "FFFGURNOFF NZ" and "FFFGURNOFFNZ" are one Fish Factory product
+  const code = l.productCode?.trim().replace(/\s+/g, "")
   if (code) return `code:${code.toUpperCase()}`
   return `desc:${cleanDescription(l.description).toLowerCase()}`
 }
@@ -190,12 +191,16 @@ export function buildInvoiceItems(lines: InvoiceItemLine[], now: Date, categorie
     if (days < 2 && latest.invoiceDate.getTime() < recent) continue
     const price = effectivePrice(latest) as number
     const pu = packAndUnitPrice(latest.description, latest.unit, price)
+    // The name a product is usually invoiced under, not one odd line's.
+    const counts = new Map<string, number>()
+    for (const l of ls) counts.set(cleanDescription(l.description), (counts.get(cleanDescription(l.description)) ?? 0) + 1)
+    const usualName = [...counts].sort((a, b) => b[1] - a[1] || (a[0] === cleanDescription(latest.description) ? -1 : 1))[0][0]
     out.push({
       supplierId: latest.supplierId,
       supplierName: latest.supplierName,
       invoiceKey: k.slice(k.indexOf("|") + 1),
-      supplierCode: latest.productCode?.trim() || null,
-      name: cleanDescription(latest.description),
+      supplierCode: latest.productCode?.trim().replace(/\s+/g, "") || null,
+      name: usualName,
       packSize: pu.packSize,
       packPrice: Math.round(price * 100) / 100,
       unit: pu.unit,

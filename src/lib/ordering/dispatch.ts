@@ -36,6 +36,8 @@ import { addDays, aestParts, batchState, fmtDay, nextDelivery, type Delivery } f
 import { supplierOrderEmail } from "./supplier-email"
 
 export const SENDING_KEY = "supplierOrderSending"
+/** Our books name the platform; the email greets the business. */
+const GREETING: Record<string, string> = { EasyVend: "Independent Dairy Co" }
 /** Lines approved in the last few days are still eligible (a Bidfood line approved after Friday's batch goes on Saturday's). */
 const LOOKBACK_DAYS = 3
 /** 2:30pm Brisbane: nudge if nothing is approved for tomorrow's batch delivery. */
@@ -164,6 +166,7 @@ function buildEmail(s: EmailSupplier, venue: Venue, delivery: Delivery, merged: 
   const site = ORDER_SITES[venue]!
   return supplierOrderEmail({
     supplierName: s.name,
+    greeting: GREETING[s.name] ?? null,
     venueName: site.name,
     address: site.address,
     account: s.venues[venue]?.account ?? null,

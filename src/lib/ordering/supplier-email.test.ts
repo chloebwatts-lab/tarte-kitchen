@@ -61,3 +61,19 @@ test("quantities read the way a supplier keys them", () => {
   assert.equal(qtyText(3, null), "3")
   assert.equal(qtyText(2, "10 L"), "2 x 10 L")
 })
+
+test("house style and greetings: no long dashes, no 'Hi The', platform names replaced", () => {
+  const { body } = supplierOrderEmail({
+    supplierName: "The Fish Factory",
+    venueName: "Tarte Beach House",
+    address: "x",
+    account: null,
+    deliveryDate: "2026-12-05",
+    lines: [{ code: null, name: "Vinegar White Imitation (Edlyn) — 4 L", packSize: "4 L", quantity: 1, note: "a – b" }],
+  })
+  assert.match(body, /^Hi Fish Factory,/)
+  assert.match(body, /Vinegar White Imitation \(Edlyn\) - 4 L \(a - b\)/)
+  assert.doesNotMatch(body, /[–—]/)
+  const milk = supplierOrderEmail({ supplierName: "EasyVend", greeting: "Independent Dairy Co", venueName: "V", address: "x", account: null, deliveryDate: "2026-12-06", lines: [] })
+  assert.match(milk.body, /^Hi Independent Dairy Co,/)
+})
