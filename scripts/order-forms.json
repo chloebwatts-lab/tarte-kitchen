@@ -36,7 +36,7 @@
      "packPrice": 7.69,
      "unitPrice": 15.38,
      "unit": "kg",
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $7.69 (was $8.25)",
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $7.69 (was $8.25). Earlier: Verified current invoice price (stepped $7.76→$8.25 on 6 Jun 2026, +6.3%)",
      "active": true
     },
     {
@@ -66,7 +66,7 @@
      "unitPrice": 21.88,
      "unit": "kg",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $21.88 (same)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $21.88 (same). Earlier: BAGEL SERVICE ONLY, use Philly 2kg blocks for anything mixed, baked or whipped ($16.33/kg vs $21.88/kg)"
     },
     {
      "category": "Dairy",
@@ -125,17 +125,17 @@
      "unitPrice": 7.8,
      "unit": "L",
      "active": false,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $39.00 (same)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $39.00 (same). Earlier: Invoiced $39.00 on 30 Sep 2026 (+4%)"
     },
     {
      "category": "Dairy",
      "name": "Egg Yolk Reduced Solids Frozen (Sunnyqueen)",
      "packSize": "10 kg",
-     "packPrice": 138.48,
-     "unitPrice": 13.848,
+     "packPrice": 128.74,
+     "unitPrice": 12.874,
      "unit": "kg",
      "active": true,
-     "notes": "Verified unchanged $138.48/10kg (5x2kg) through 7 Jun 2026"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $128.74 (was $138.48). Earlier: Verified unchanged $138.48/10kg (5x2kg) through 7 Jun 2026"
     },
     {
      "category": "Dairy",
@@ -145,7 +145,7 @@
      "unitPrice": 15.492,
      "unit": "L",
      "active": false,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $154.92 (was $162.29)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $154.92 (was $162.29). Earlier: Moved to Provedores 10kg bucket $149.50 on 5 Oct 2026 (chef call, cheaper even after the Bidfood rebate: $155.80 net). Bidfood price history: $154.92 -> $159.51 (1 Jul) -> $162.29 (3 Sep), both unnotified"
     },
     {
      "category": "Dairy",
@@ -182,7 +182,8 @@
      "packPrice": 3.95,
      "unitPrice": 6.5833,
      "unit": "L",
-     "active": true
+     "active": true,
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $3.95 (same)"
     },
     {
      "category": "Dairy",
@@ -192,7 +193,7 @@
      "unitPrice": 10.53,
      "unit": "kg",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $4.16 (same)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $4.16 (same). Earlier: DULCE DE LECHE ONLY: the can is what gets boiled. $4.16 gross, $3.99 after rebate, cheaper than the Provedores can at $4.10. For everything else use the Provedores 1.2kg tub at $8.83/kg"
     },
     {
      "category": "Dairy",
@@ -249,7 +250,7 @@
      "unitPrice": 7.155,
      "unit": "kg",
      "active": false,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $14.31 (same)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $14.31 (same). Earlier: Invoiced $14.31 on 15 Sep 2026 (+7.6%). Farmers Union Greek $12.67 on the tender sheet beats it"
     },
     {
      "category": "Pastry/Baking",
@@ -258,7 +259,7 @@
      "packPrice": 22.93,
      "unitPrice": 22.93,
      "unit": "each",
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $22.93 (was $25.05)",
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $22.93 (was $25.05). Earlier: No invoices in 120 days, not actively ordered. Flag for review.",
      "active": true
     },
     {
@@ -307,7 +308,7 @@
      "unitPrice": 5.855,
      "unit": "kg",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $58.55 (was $59.43)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $58.55 (was $59.43). Earlier: Pastry's only gluten free flour (Jess, 2 Oct 2026: products do not look right with any other). Bidfood code 77408, $59.43 on 11 invoices Jul to Sep"
     },
     {
      "category": "Pastry/Baking",
@@ -327,7 +328,7 @@
      "unitPrice": 5.3333,
      "unit": "kg",
      "active": false,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $80.00 (same)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $80.00 (same). Earlier: Dropped to $80.00 (7–11 Jun 2026, was $84.76 in Apr)"
     },
     {
      "category": "Pastry/Baking",
@@ -343,11 +344,11 @@
      "category": "Pastry/Baking",
      "name": "Paste Vanilla Bean Organic (Queen)",
      "packSize": "0.32 kg",
-     "packPrice": 30.18,
-     "unitPrice": 94.3125,
+     "packPrice": 29.49,
+     "unitPrice": 92.1562,
      "unit": "kg",
      "active": false,
-     "notes": "Not the backup: when Fermex is out, order Eustralis Prova 500g ($51.80/kg vs $94.31/kg here). Still bought 15 times Jul to Oct 2026"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $29.49 (was $30.18). Earlier: Not the backup: when Fermex is out, order Eustralis Prova 500g ($51.80/kg vs $94.31/kg here). Still bought 15 times Jul to Oct 2026"
     },
     {
      "category": "Pastry/Baking",
@@ -377,7 +378,7 @@
      "unitPrice": 1.636,
      "unit": "kg",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $40.90 (same)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $40.90 (same). Earlier: THE standard caster buy, $40.90 verified Sep 2026. Fermex charges $45 for the identical bag."
     },
     {
      "category": "Pastry/Baking",
@@ -424,7 +425,7 @@
      "unitPrice": 13.9,
      "unit": "kg",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $13.90 (same)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $13.90 (same). Earlier: Invoiced $13.90 on 15 Sep 2026 (down from $14.53)"
     },
     {
      "category": "Nuts",
@@ -444,7 +445,7 @@
      "unitPrice": 11.319,
      "unit": "kg",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $113.19 (was $115.31)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $113.19 (was $115.31). Earlier: Tender rise (+4.9%) landed on invoice 26 Aug, in Bidfood dispute email"
     },
     {
      "category": "Pantry",
@@ -468,11 +469,11 @@
      "category": "Pantry",
      "name": "Biscuits Arrowroot Egg Dairy Gluten Free (Leda)",
      "packSize": "1.64 kg",
-     "packPrice": 19.44,
-     "unitPrice": 11.85,
+     "packPrice": 18.88,
+     "unitPrice": 11.5086,
      "unit": "kg",
      "active": true,
-     "notes": "Carton of 8x205g invoiced $19.44 (Sep), old $2.43 was the per-packet price"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $18.88 (was $19.44). Earlier: Carton of 8x205g invoiced $19.44 (Sep), old $2.43 was the per-packet price"
     },
     {
      "category": "Pantry",
@@ -501,7 +502,7 @@
      "unitPrice": 13.37,
      "unit": "kg",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $13.37 (was $13.53)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $13.37 (was $13.53). Earlier: Invoiced $13.80 three times in Sep then $13.53 on 1 Oct 2026"
     },
     {
      "category": "Pantry",
@@ -511,7 +512,7 @@
      "unitPrice": 23.0,
      "unit": "kg",
      "active": false,
-     "notes": "Moved to Provedores Tatua 500g $11.20 on 5 Oct 2026 (chef call). Bidfood $11.50 is $11.04 after rebate, so 1.4% cheaper net, close to line ball"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $11.50 (same). Earlier: Moved to Provedores Tatua 500g $11.20 on 5 Oct 2026 (chef call). Bidfood $11.50 is $11.04 after rebate, so 1.4% cheaper net, close to line ball"
     },
     {
      "category": "Pantry",
@@ -537,10 +538,11 @@
      "category": "Pantry",
      "name": "Mango Purée (Suntrop)",
      "packSize": "1.00 kg",
-     "packPrice": 6.9,
-     "unitPrice": 6.9,
+     "packPrice": 7.06,
+     "unitPrice": 7.06,
      "unit": "kg",
-     "active": true
+     "active": true,
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $7.06 (was $6.90)"
     },
     {
      "category": "Pantry",
@@ -559,7 +561,7 @@
      "unitPrice": 11.6,
      "unit": "kg",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $11.60 (same)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $11.60 (same). Earlier: Invoiced $12.00 on 23 Apr 2026, +1.5% vs $11.82"
     },
     {
      "category": "Pantry",
@@ -594,10 +596,11 @@
      "category": "Pantry",
      "name": "Pepper Black Cracked (Catchoice)",
      "packSize": "0.75 kg",
-     "packPrice": 20.0,
-     "unitPrice": 26.6667,
+     "packPrice": 19.97,
+     "unitPrice": 26.6267,
      "unit": "kg",
-     "active": false
+     "active": false,
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $19.97 (was $20.00)"
     },
     {
      "category": "Pantry",
@@ -646,16 +649,17 @@
      "unitPrice": 26.55,
      "unit": "kg",
      "active": false,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $26.55 (was $27.00)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $26.55 (was $27.00). Earlier: Moved to Fermex Maldon Flakes 1.4kg @ $23.64/kg, 9% cheaper, chef-approved spec equivalent. 23 Nov 2026: kept off: the 14 Nov where-to-order sheet says Fermex Maldon."
     },
     {
      "category": "Pantry",
      "name": "Sauce Soy Tamari Gluten Free (Akari)",
      "packSize": "1.80 L",
-     "packPrice": 18.83,
-     "unitPrice": 10.46,
+     "packPrice": 18.35,
+     "unitPrice": 10.1934,
      "unit": "L",
-     "active": true
+     "active": true,
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $18.35 (was $18.83)"
     },
     {
      "category": "Pantry",
@@ -670,10 +674,11 @@
      "category": "Pantry",
      "name": "Seeds Sesame (Catchoice)",
      "packSize": "1.00 kg",
-     "packPrice": 8.98,
-     "unitPrice": 8.86,
+     "packPrice": 8.67,
+     "unitPrice": 8.5541,
      "unit": "kg",
-     "active": true
+     "active": true,
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $8.67 (was $8.98)"
     },
     {
      "category": "Pantry",
@@ -688,11 +693,11 @@
      "category": "Pantry",
      "name": "Stock Real Vegetable (Campbells)",
      "packSize": "1.00 L",
-     "packPrice": 4.01,
-     "unitPrice": 4.01,
+     "packPrice": 3.88,
+     "unitPrice": 3.88,
      "unit": "L",
      "active": true,
-     "notes": "Invoiced $4.01 10x (10 May – 8 Jun 2026), +4.2% vs $3.85"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $3.88 (was $4.01). Earlier: Invoiced $4.01 10x (10 May – 8 Jun 2026), +4.2% vs $3.85"
     },
     {
      "category": "Pantry",
@@ -752,7 +757,7 @@
      "unitPrice": 9.96,
      "unit": "L",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $9.96 (was $14.28)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $9.96 (was $14.28). Earlier: 13 Nov 2026: was $11.50 with no invoice or quote behind it; invoiced $15.08 Jul, $14.28 Nov."
     },
     {
      "category": "Oils",
@@ -762,7 +767,7 @@
      "unitPrice": 14.694,
      "unit": "L",
      "active": false,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $146.94 (was $150.47)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $146.94 (was $150.47). Earlier: ALWAYS order the 4L cans instead: $12.70/L vs $15.05/L. Burleigh still bought 10L boxes on 3 and 17 Sep 2026"
     },
     {
      "category": "Frozen",
@@ -771,7 +776,7 @@
      "packPrice": 30.08,
      "unitPrice": 3.008,
      "unit": "kg",
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $30.08 (was $30.72)",
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $30.08 (was $30.72). Earlier: 4 x 2.5kg case at $7.68/2.5kg pkt, real per-kg is $3.07",
      "active": true
     },
     {
@@ -791,7 +796,7 @@
      "unitPrice": 10.03,
      "unit": "kg",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $10.03 (same)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $10.03 (same). Earlier: 23 Nov 2026: switched on: the 14 Nov where-to-order sheet buys IQF blueberries here."
     },
     {
      "category": "Frozen",
@@ -811,7 +816,7 @@
      "unitPrice": 4.5,
      "unit": "kg",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $45.00 (was $45.80)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $45.00 (was $45.80). Earlier: The chip both venues actually buy: 27 cartons at $45.80, 24 Aug to 1 Oct 2026, both venues"
     },
     {
      "category": "Frozen",
@@ -846,11 +851,11 @@
      "category": "Frozen",
      "name": "Passionfruit Pulp (Catchoice)",
      "packSize": "1.00 kg",
-     "packPrice": 8.13,
-     "unitPrice": 8.13,
+     "packPrice": 7.84,
+     "unitPrice": 7.84,
      "unit": "kg",
      "active": true,
-     "notes": "Dropped to $8.13 from 25 May 2026 (was $8.34). Duplicate of 'Pulp Passionfruit (Catchoice)'"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $7.84 (was $8.13). Earlier: Dropped to $8.13 from 25 May 2026 (was $8.34). Duplicate of 'Pulp Passionfruit (Catchoice)'"
     },
     {
      "category": "Frozen",
@@ -890,7 +895,7 @@
      "unitPrice": 8.31,
      "unit": "kg",
      "active": false,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $8.31 (same)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $8.31 (same). Earlier: Invoiced $8.31 from 1 May 2026 (+3.7% vs $8.01)"
     },
     {
      "category": "Beverages",
@@ -900,17 +905,17 @@
      "unitPrice": 42.2428,
      "unit": "L",
      "active": true,
-     "notes": "Invoiced $29.57 on 2 Apr 2026 (was $29.87)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $29.87 (same). Earlier: Invoiced $29.57 on 2 Apr 2026 (was $29.87)"
     },
     {
      "category": "Beverages",
      "name": "De Bortoli King Valley Prosecco 11.5% (Debortoli)",
      "packSize": "0.75 L",
-     "packPrice": 11.52,
-     "unitPrice": 15.36,
+     "packPrice": 11.23,
+     "unitPrice": 14.9733,
      "unit": "L",
      "active": true,
-     "notes": "Invoiced $11.52 on 16 Sep 2026 (Burleigh, 6 btl), was $11.21 on 25 Aug. Tender sheet said $14.46. Paramount sells the same bottle at $10.71 (6pk $64.26)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $11.23 (was $11.52). Earlier: Invoiced $11.52 on 16 Sep 2026 (Burleigh, 6 btl), was $11.21 on 25 Aug. Tender sheet said $14.46. Paramount sells the same bottle at $10.71 (6pk $64.26)"
     },
     {
      "category": "Beverages",
@@ -949,7 +954,8 @@
      "packPrice": 40.28,
      "unitPrice": 3.3567,
      "unit": "L",
-     "active": true
+     "active": true,
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $40.28 (same)"
     },
     {
      "category": "Beverages",
@@ -959,16 +965,17 @@
      "unitPrice": 10.2619,
      "unit": "L",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $38.79 (was $40.00)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $38.79 (was $40.00). Earlier: Invoiced $41.51 2x (7–11 May 2026), +3.8% vs $40.00, pack size not printed on those lines, same SKU assumed"
     },
     {
      "category": "Beverages",
      "name": "Spring Water Square Bottle (Nupure)",
      "packSize": "14.4 L",
-     "packPrice": 14.71,
-     "unitPrice": 1.0215,
+     "packPrice": 14.01,
+     "unitPrice": 0.9729,
      "unit": "L",
-     "active": true
+     "active": true,
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $14.01 (was $14.71)"
     },
     {
      "category": "Beverages",
@@ -1101,7 +1108,7 @@
      "unitPrice": 0.0854,
      "unit": "unit",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $4.27 (was $4.49)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $4.27 (was $4.49). Earlier: 23 Nov 2026: switched on: the 14 Nov where-to-order sheet buys 8oz paper cups here."
     },
     {
      "category": "Packaging",
@@ -1176,7 +1183,7 @@
      "unitPrice": 0.34,
      "unit": "unit",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $4.22 (same)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $4.22 (same). Earlier: +3.4% Aug. Never order Simsons ($5.21). Provedores quoted $35.40/ctn in tender, in dispute email"
     },
     {
      "category": "Pantry",
@@ -1186,7 +1193,7 @@
      "unitPrice": 5.8287,
      "unit": "kg",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $4.28 (was $4.56)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $4.28 (was $4.56). Earlier: Standing buy, chefs ordering ~5-6 bottles/week"
     },
     {
      "category": "Dairy",
@@ -1196,7 +1203,7 @@
      "unitPrice": 14.69,
      "unit": "kg",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $29.38 (was $32.66)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $29.38 (was $32.66). Earlier: HOUSE DEFAULT cream cheese from Sep 2026: $16.33/kg vs spreadable $21.88/kg. Fermex lists $30, confirm and prefer if honoured. NOT YET ORDERED as of 1 Oct 2026: Burleigh took 18 tubs of spreadable on 27 Sep alone"
     },
     {
      "category": "Oils",
@@ -1206,7 +1213,7 @@
      "unitPrice": 12.1875,
      "unit": "L",
      "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $48.75 (was $50.79)"
+     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec: $48.75 (was $50.79). Earlier: Always the 4L: $12.70/L vs $15.05/L for the 10L box"
     },
     {
      "category": "Oils",
@@ -1230,36 +1237,6 @@
     },
     {
      "category": "Dairy",
-     "name": "Creme Fraiche (Tatua) 500 Gr",
-     "packSize": "500 Gr",
-     "packPrice": 11.5,
-     "unitPrice": 23.0,
-     "unit": "kg",
-     "active": false,
-     "notes": "Order from Provedores (chef call 5 Oct 2026); Bidfood quoted for comparison. Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 191544"
-    },
-    {
-     "category": "Beverages",
-     "name": "Spring Water Square Bottle (Nupure) 24 X 600Ml",
-     "packSize": "24 X 600Ml",
-     "packPrice": 14.01,
-     "unitPrice": 0.9729,
-     "unit": "L",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 130525"
-    },
-    {
-     "category": "Dairy",
-     "name": "Milk Buttermilk (D-Farmers) 600 Ml",
-     "packSize": "600 Ml",
-     "packPrice": 3.95,
-     "unitPrice": 6.5833,
-     "unit": "L",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 48579"
-    },
-    {
-     "category": "Dairy",
      "name": "Cheese Mascarpone (Tatua) 1 Kg",
      "packSize": "1 Kg",
      "packPrice": 15.92,
@@ -1267,56 +1244,6 @@
      "unit": "kg",
      "active": true,
      "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 191545"
-    },
-    {
-     "category": "Beverages",
-     "name": "Mineral Water Sparkling Glass (Santavittoria) 24 X 500Ml",
-     "packSize": "24 X 500Ml",
-     "packPrice": 40.28,
-     "unitPrice": 3.3567,
-     "unit": "L",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 91249"
-    },
-    {
-     "category": "Frozen",
-     "name": "Egg Yolk Reduced Solids Frozen (Sunnyqueen) 5 X 2Kg",
-     "packSize": "5 X 2Kg",
-     "packPrice": 128.74,
-     "unitPrice": 12.874,
-     "unit": "kg",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 154900"
-    },
-    {
-     "category": "Pastry/Baking",
-     "name": "Biscuits Arrowroot Egg Dairy Gluten Free (Leda) 8 x 205 g ctn",
-     "packSize": "8 x 205 g ctn",
-     "packPrice": 18.88,
-     "unitPrice": 18.88,
-     "unit": "each",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 160838"
-    },
-    {
-     "category": "Pantry",
-     "name": "Stock Real Vegetable (Campbells) 1 Lt",
-     "packSize": "1 Lt",
-     "packPrice": 3.88,
-     "unitPrice": 3.88,
-     "unit": "L",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 117125"
-    },
-    {
-     "category": "Pantry",
-     "name": "Pulp Passionfruit (Catchoice) 1 Kg",
-     "packSize": "1 Kg",
-     "packPrice": 7.84,
-     "unitPrice": 7.84,
-     "unit": "kg",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 72254"
     },
     {
      "category": "Packaging",
@@ -1327,16 +1254,6 @@
      "unit": "each",
      "active": true,
      "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 99492"
-    },
-    {
-     "category": "Pantry",
-     "name": "Puree Mango (Suntrop) 1 Kg",
-     "packSize": "1 Kg",
-     "packPrice": 7.06,
-     "unitPrice": 7.06,
-     "unit": "kg",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 21753"
     },
     {
      "category": "Beverages",
@@ -1357,16 +1274,6 @@
      "unit": "kg",
      "active": true,
      "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 81034"
-    },
-    {
-     "category": "Pantry",
-     "name": "Pepper Black Cracked (Catchoice) 750 Gr",
-     "packSize": "750 Gr",
-     "packPrice": 19.97,
-     "unitPrice": 26.6267,
-     "unit": "kg",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 55769"
     },
     {
      "category": "Pantry",
@@ -1409,16 +1316,6 @@
      "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 224780"
     },
     {
-     "category": "Pastry/Baking",
-     "name": "Paste Vanilla Bean Organic (Queen) 320 Gr",
-     "packSize": "320 Gr",
-     "packPrice": 29.49,
-     "unitPrice": 92.1562,
-     "unit": "kg",
-     "active": false,
-     "notes": "Vanilla paste comes from Fermex (Eustralis Prova is the backup); Bidfood quoted for comparison. Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 53772"
-    },
-    {
      "category": "Cleaning",
      "name": "Detergent Dishwasher Auto Glacier (Ths) 20 Lt",
      "packSize": "20 Lt",
@@ -1427,36 +1324,6 @@
      "unit": "L",
      "active": true,
      "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 189264"
-    },
-    {
-     "category": "Beverages",
-     "name": "De Bortoli King Valley Prosecco 11.5% (Debortoli) 750 Ml",
-     "packSize": "750 Ml",
-     "packPrice": 11.23,
-     "unitPrice": 14.9733,
-     "unit": "L",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 181196"
-    },
-    {
-     "category": "Pantry",
-     "name": "Sauce Soy Tamari Gluten Free (Akari) 1.8 Lt",
-     "packSize": "1.8 Lt",
-     "packPrice": 18.35,
-     "unitPrice": 10.1944,
-     "unit": "L",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 164039"
-    },
-    {
-     "category": "Beverages",
-     "name": "Aperol Aperitif 11% (Aperol) 700 Ml",
-     "packSize": "700 Ml",
-     "packPrice": 29.87,
-     "unitPrice": 42.6714,
-     "unit": "L",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 178935"
     },
     {
      "category": "Pantry",
@@ -1597,16 +1464,6 @@
      "unit": "kg",
      "active": true,
      "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 14224"
-    },
-    {
-     "category": "Nuts",
-     "name": "Seeds Sesame (Catchoice) 1 Kg",
-     "packSize": "1 Kg",
-     "packPrice": 8.67,
-     "unitPrice": 8.67,
-     "unit": "kg",
-     "active": true,
-     "notes": "Bidfood quote 2167285 (Alan Morrison, 4 Dec 2026), held to 31 Dec. Bidfood code 55784"
     },
     {
      "category": "Pantry",
@@ -2033,7 +1890,7 @@
      "packPrice": 32.55,
      "unitPrice": 2.17,
      "unit": "kg",
-     "notes": "Patrick Hansen (Fermex) 4 Dec 2026: $32.55 confirmed, matched to a previous supplier in Aug; cheaper a kg than the 25kg bag ($63.20 = $2.53/kg), so order the 15kg",
+     "notes": "Patrick Hansen (Fermex) 4 Dec 2026: $32.55 confirmed, matched to a previous supplier in Aug; cheaper a kg than the 25kg bag ($63.20 = $2.53/kg), so order the 15kg. Earlier: Not yet purchased from Fermex as of 11 Jun 2026, still buying Provedores @ $2.39/kg; verify price on first invoice",
      "code": "SUGB15",
      "active": true
     },
@@ -2141,7 +1998,7 @@
      "packPrice": 195.0,
      "unitPrice": 65.0,
      "unit": "kg",
-     "notes": "Patrick Hansen (Fermex) 4 Dec 2026: $195, down $10 from $205 for future orders; December stock was bought at the higher cost. Was $143 on 26 Aug",
+     "notes": "Patrick Hansen (Fermex) 4 Dec 2026: $195, down $10 from $205 for future orders; December stock was bought at the higher cost. Was $143 on 26 Aug. Earlier: Invoiced $143 on 25 Aug 2026 (4 bags), down from $150",
      "code": "PISTRAW",
      "active": true
     },
@@ -2152,7 +2009,7 @@
      "packPrice": 815.0,
      "unitPrice": 59.8824,
      "unit": "kg",
-     "notes": "Patrick Hansen (Fermex) 4 Dec 2026: the 13.61kg option is $815 ($59.88/kg); invoiced 1 Dec as Pistachio Halves/Piece 13.61kg",
+     "notes": "Patrick Hansen (Fermex) 4 Dec 2026: the 13.61kg option is $815 ($59.88/kg); invoiced 1 Dec as Pistachio Halves/Piece 13.61kg. Earlier: S30989: −7.2% vs $695 prior; wins vs Bidfood post-rebate",
      "code": "PISTRAW13.6",
      "active": true
     },
