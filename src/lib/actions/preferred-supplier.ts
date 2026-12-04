@@ -18,7 +18,9 @@ export async function searchPreferred(query: string): Promise<RankedRow[]> {
   if (words.length === 0 || words.join("").length < 2) return []
 
   const rows = await db.approvedSupplierItem.findMany({
-    where: { AND: words.map((w) => ({ name: { contains: w, mode: "insensitive" as const } })) },
+    // Order-form rows only: active there means "we chose this supplier".
+    // The invoice-priced department-ordering rows are what we bought, not a choice.
+    where: { priceSource: "FORM", AND: words.map((w) => ({ name: { contains: w, mode: "insensitive" as const } })) },
     include: { supplier: { select: { name: true } } },
     orderBy: [{ active: "desc" }, { name: "asc" }],
     take: 60,

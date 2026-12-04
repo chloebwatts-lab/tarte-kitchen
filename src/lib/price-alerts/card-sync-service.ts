@@ -82,7 +82,9 @@ export async function planCostCardSync(now: Date = new Date()): Promise<CardSync
     await db.approvedSupplierItem.findMany({
       // Active order-form lines only: an inactive one is a product the
       // chefs moved away from, and its price may not have been kept up.
-      where: { packPrice: { gt: 0 }, active: true },
+      // Not the invoice-priced department-ordering rows (priceSource
+      // INVOICE): they are the latest invoice, not a quote.
+      where: { packPrice: { gt: 0 }, active: true, priceSource: "FORM" },
       select: { id: true, name: true, packPrice: true, unit: true, unitPrice: true, supplier: { select: { name: true } } },
     })
   ).map((q) => ({

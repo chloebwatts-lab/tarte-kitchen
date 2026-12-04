@@ -50,6 +50,8 @@ export async function loadAuditLines(from: Date, to: Date): Promise<AuditLine[]>
 
 export async function loadFormDrift(): Promise<FormDrift[]> {
   const forms = await db.approvedSupplierItem.findMany({
+    // Order forms only, not the invoice-priced department-ordering rows.
+    where: { priceSource: "FORM" },
     select: { id: true, name: true, active: true, supplier: { select: { name: true } } },
   })
   return formDrift(forms.map((f) => ({ id: f.id, name: f.name, active: f.active, supplier: f.supplier.name })))

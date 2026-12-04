@@ -107,7 +107,8 @@ export async function getSupplierVariance(params?: {
         lineItems: true,
       },
     }),
-    db.approvedSupplierItem.findMany({ where: { active: true }, include: { supplier: true } }),
+    // Order-form prices only: an invoice-priced row is the invoice itself.
+    db.approvedSupplierItem.findMany({ where: { active: true, priceSource: "FORM" }, include: { supplier: true } }),
   ])
 
   const approvedBySupplier = new Map<string, typeof approvedItems>()

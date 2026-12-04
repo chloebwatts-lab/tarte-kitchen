@@ -60,6 +60,8 @@ export async function loadDearerBuys(weekStart: Date, weekEnd: Date): Promise<De
 
   const forms: FormRow[] = (
     await db.approvedSupplierItem.findMany({
+      // Order forms only, not the invoice-priced department-ordering rows.
+      where: { priceSource: "FORM" },
       select: {
         id: true, name: true, packSize: true, packPrice: true, unitPrice: true, unit: true,
         category: true, notes: true, active: true, supplier: { select: { name: true } },
