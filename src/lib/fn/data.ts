@@ -11,7 +11,7 @@ import { isManagerRole } from "@/lib/person-auth"
 import { invoiceState, type FlagFix, type InvoiceState } from "./flags"
 import { ENQUIRY_STATUS_WORDS, nbiGroups, type NbiRow } from "./match"
 import { allergyAllocations, clashes, diffPlan, planOrder, type GuestDiet, type OrderLine, type Ratio } from "./plan"
-import { addDays, brisbaneDay, brisbaneIso, guideStyleOf, newId, statusTag, validDay, type StatusTag } from "./shared"
+import { addDays, brisbaneDay, brisbaneIso, guideStyleOf, helloThreadLink, newId, statusTag, validDay, type StatusTag } from "./shared"
 import { Prisma } from "@/generated/prisma/client"
 
 export interface Me {
@@ -245,6 +245,8 @@ export interface FlagView {
   resolvedBy: string
   resolvedAt: string
   resolvedNote: string
+  /** The function's hello@ thread, for "Open email" (managers only). */
+  link?: string
 }
 
 function toFlag(f: Awaited<ReturnType<typeof db.fnFlag.findMany>>[number]): FlagView {
@@ -342,7 +344,10 @@ export async function getFunction(id: string) {
   ])
   const invoices = me.manager ? await readInvoices({ functionId: id }, new Map([[id, { name: f.name, date: f.date }]])) : []
   const roster = me.manager && f.date >= today ? await rosterFor(f.venue, f.date, f.arrive || f.start, f.finish) : []
-  const setups = await db.fnSetup.findMany({ where: { style: guideStyleOf(f.style) || "High Tea" }, orderBy: { createdAt: "asc" } })
+  // The style's own photos, else brunch photos for a brunch, else high tea.
+  const styles = [guideStyleOf(f.style), /brunch/i.test(f.style) ? "Brunch" : "", "High Tea"].filter(Boolean)
+  const allSetups = await db.fnSetup.findMany({ where: { style: { in: styles } }, orderBy: { createdAt: "asc" } })
+  const setups = allSetups.filter((s) => s.style === styles.find((st) => allSetups.some((x) => x.style === st)))
   return {
     me,
     today,
@@ -490,7 +495,7 @@ export async function getReview() {
     if (f && (f.status === "hidden")) continue
     const key = fl.functionId || "general"
     const g = groups.get(key) ?? { fn: f ? { id: f.id, name: f.name, date: f.date, status: f.status, start: f.start, pax: f.pax, venue: f.venue } : null, flags: [] }
-    g.flags.push(toFlag(fl))
+    g.flags.push({ ...toFlag(fl), link: me.manager && f ? helloThreadLink(f.threads[f.threads.length - 1] ?? "") : "" })
     groups.set(key, g)
   }
   const list = [...groups.values()].sort((a, b) => (a.fn?.date || "9999").localeCompare(b.fn?.date || "9999"))

@@ -129,7 +129,13 @@ export function likelyPm(start: string, finish: string): string {
 
 export function plain(v: unknown, max = 500): string {
   if (typeof v !== "string") return ""
-  return v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, max)
+  // House rule: no em or en dashes anywhere (Georgia's data had them: "Cake — Signature").
+  return v
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+    .replace(/\s+[—–]\s+/g, ", ")
+    .replace(/[—–]/g, "-")
+    .trim()
+    .slice(0, max)
 }
 
 export function num(v: unknown): number | null {

@@ -86,7 +86,7 @@ export function FnPage({ title, sub, back, backLabel, children, narrow, actions 
               <span style={{ fontSize: 10, letterSpacing: ".2em", color: "#fff" }}>KITCHEN</span>
             </span>
           )}
-          <span style={{ display: "flex", gap: 8 }}>{actions}</span>
+          <span style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>{actions}</span>
         </div>
         <div>
           <h1 className="fx-h1">{title}</h1>

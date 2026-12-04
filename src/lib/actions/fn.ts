@@ -387,11 +387,13 @@ export async function removeRole(roleId: string): Promise<Result> {
 
 // ---- enquiries -----------------------------------------------------------------
 
-export async function saveEnquiry(enquiryId: string | null, e: { name: string; eventType?: string; pax?: number | null; date?: string; dateText?: string; space?: string; status?: string; notes?: string }): Promise<Result> {
+export async function saveEnquiry(enquiryId: string | null, e: { name?: string; eventType?: string; pax?: number | null; date?: string; dateText?: string; space?: string; status?: string; notes?: string }): Promise<Result> {
   const m = await me()
   if (typeof m === "string") return { ok: false, error: m }
-  const data: Record<string, unknown> = { name: plain(e.name, 200) }
-  if (!data.name) return { ok: false, error: "Give it a name." }
+  // Only what was passed is changed and becomes the person's: a status tap does not lock the name.
+  const data: Record<string, unknown> = {}
+  if (typeof e.name === "string") data.name = plain(e.name, 200)
+  if ((!enquiryId || typeof e.name === "string") && !data.name) return { ok: false, error: "Give it a name." }
   if (typeof e.eventType === "string") data.eventType = plain(e.eventType, 120)
   if (e.pax === null || typeof e.pax === "number") data.pax = e.pax == null ? null : Math.max(0, Math.round(e.pax))
   if (typeof e.date === "string") data.date = validDay(e.date)
@@ -409,7 +411,7 @@ export async function saveEnquiry(enquiryId: string | null, e: { name: string; e
     id = newId("enq")
     await db.fnEnquiry.create({ data: { id, ...(data as { name: string }), source: "manual", manual: Object.keys(data), receivedAt: at, updatedAt: at, updatedBy: m.name } })
   }
-  await log("", enquiryId ? "Enquiry changed" : "Enquiry added", `${data.name}: ${Object.keys(data).join(", ")}`, m, id ?? "")
+  await log("", enquiryId ? "Enquiry changed" : "Enquiry added", `${data.name ?? enquiryId}: ${Object.entries(data).map(([k, v]) => `${k} ${String(v ?? "")}`).join(", ")}`, m, id ?? "")
   refresh()
   return { ok: true, id: id ?? undefined }
 }
