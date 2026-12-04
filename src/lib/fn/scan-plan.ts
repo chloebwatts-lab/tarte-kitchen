@@ -120,7 +120,7 @@ export function rowFromInbox(b: InboxBooking, inv: InboxInvoiceRow): Omit<NewInv
   if (kind === "balance") {
     // As the inbox's balance PDF: that invoice's own total less what came in for the deposit
     // (or less the deposit asked for, before any money is seen).
-    const less = b.saveTheDate ? 0 : b.paid > 0 ? Math.min(b.paid, b.deposit) : b.deposit
+    const less = b.saveTheDate ? 0 : b.deposit
     const amount = Math.max(0, Math.round((inv.amount - less) * 100) / 100)
     const byMoney = b.paid > 0 && inv.amount > 0 && b.paid >= inv.amount - 0.005
     const paid = byMoney || state === "paid"

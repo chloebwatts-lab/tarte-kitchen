@@ -327,7 +327,7 @@ export async function rosterFor(venue: string, date: string, start: string, fini
     .map((r) => ({ name: r.employeeName, area: r.area ?? "", start: t(r.shiftStart), end: t(r.shiftEnd) }))
 }
 
-const MONEY_FLAGS = new Set(["payment", "overdue", "invoice", "says_paid", "no_invoice"])
+const MONEY_FLAGS = new Set(["payment", "overdue", "invoice", "says_paid", "no_invoice", "new"])
 
 export async function getFunction(id: string) {
   const me = await requireMe()
@@ -369,7 +369,7 @@ export async function getFunction(id: string) {
     numbers: { lines: items.filter((i) => i.included).length, pieces: items.filter((i) => i.included).reduce((s, i) => s + (i.override ?? i.computed), 0) },
     // Customer emails stay with managers; staff see the function, not the conversation.
     emails: me.manager ? emails.map((e) => ({ ...e, createdAt: e.createdAt.toISOString() })) : [],
-    logs: logs.filter((l) => me.manager || !/^Invoice/.test(l.action)).map((l) => ({ ...l, createdAt: l.createdAt.toISOString() })),
+    logs: logs.filter((l) => me.manager || !/^(Invoice|Flag)/.test(l.action)).map((l) => ({ ...l, createdAt: l.createdAt.toISOString() })),
     invoices,
     roster,
     setups: setups.map((s) => ({ id: s.id, image: s.image, caption: s.caption, style: s.style })),
