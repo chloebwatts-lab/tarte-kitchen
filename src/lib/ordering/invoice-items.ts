@@ -36,6 +36,8 @@ export const INVOICE_ITEM_SUPPLIERS: Record<string, string> = {
   "Marrow Meats": "Meat",
   "Son Of A Bunn": "Meat",
   "Knotsbury Farm": "Eggs",
+  // Still used now and then at Currumbin, and at Burleigh (Chloe, 4 Dec 2026)
+  "Gold Coast Eggs": "Eggs",
   "Pixel Bread": "Bread",
   Breadtop: "Bread",
   Panya: "Bread",
