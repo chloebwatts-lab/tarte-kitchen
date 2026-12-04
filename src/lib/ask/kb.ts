@@ -28,6 +28,8 @@ export interface AskItem {
   open?: string
   /** Who tapped Mark confirmed in the app. Not in Georgia's file. */
   by?: string
+  /** Staff may see it on /kitchen/ask. Not in Georgia's file. */
+  staff?: boolean
 }
 
 export interface AskContact {
@@ -223,12 +225,16 @@ export interface AnswerInput {
   venue: string
   cat: string
   open: string
+  /** Staff may see it too (still never while waiting on an owner or with an open note). */
+  staff: boolean
 }
+
+type TextKey = Exclude<keyof AnswerInput, "staff">
 
 export type CheckAnswer = { ok: true; value: AnswerInput } | { ok: false; error: string }
 
-const LIMITS: Record<keyof AnswerInput, number> = { q: 600, a: 6000, kw: 2000, who: 120, st: 40, venue: 40, cat: 120, open: 2000 }
-const LABELS: Record<keyof AnswerInput, string> = {
+const LIMITS: Record<TextKey, number> = { q: 600, a: 6000, kw: 2000, who: 120, st: 40, venue: 40, cat: 120, open: 2000 }
+const LABELS: Record<TextKey, string> = {
   q: "The question", a: "The answer", kw: "Search words", who: "Who to ask", st: "Status", venue: "Venue", cat: "Topic", open: "The open note",
 }
 
@@ -240,8 +246,9 @@ const LABELS: Record<keyof AnswerInput, string> = {
 export function checkAnswerInput(raw: unknown): CheckAnswer {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "Nothing to save." }
   const o = raw as Record<string, unknown>
-  const v = {} as AnswerInput
-  for (const k of Object.keys(LIMITS) as (keyof AnswerInput)[]) {
+  // Managers only unless it says otherwise, in so many words.
+  const v = { staff: o.staff === true } as AnswerInput
+  for (const k of Object.keys(LIMITS) as TextKey[]) {
     const x = o[k] ?? ""
     if (typeof x !== "string") return { ok: false, error: `${LABELS[k]} is not text.` }
     const t = x.replace(/\r\n?/g, "\n").trim()
@@ -290,11 +297,14 @@ export function stampFor(st: string, prev: { rev: string } | null, by: string, n
   return { rev: prev?.rev ?? "", confirmedBy: "" }
 }
 
-/** A stored answer row as the page and data.js shape it. */
-export function rowToItem(r: {
+export interface AnswerRow {
   id: string; src: string; cat: string; venue: string; q: string; kw: string; a: string; who: string; st: string; rev: string; open: string; confirmedBy: string
-}): AskItem {
-  const it: AskItem = { id: r.id, src: r.src, cat: r.cat, venue: r.venue, q: r.q, kw: r.kw, a: r.a, who: r.who, st: r.st, rev: r.rev }
+  staff?: boolean
+}
+
+/** A stored answer row as the page and data.js shape it. */
+export function rowToItem(r: AnswerRow): AskItem {
+  const it: AskItem = { id: r.id, src: r.src, cat: r.cat, venue: r.venue, q: r.q, kw: r.kw, a: r.a, who: r.who, st: r.st, rev: r.rev, staff: r.staff === true }
   if (r.open) it.open = r.open
   if (r.confirmedBy) it.by = r.confirmedBy
   return it
@@ -303,11 +313,45 @@ export function rowToItem(r: {
 /** Same answers, same order, same text. Key order does not matter (jsonb sorts keys). */
 export function sameItems(a: AskItem[], b: AskItem[]): boolean {
   const flat = (xs: AskItem[]) =>
-    JSON.stringify(xs.map((x) => [x.id, x.src, x.cat, x.venue, x.q, x.kw, x.a, x.who, x.st, x.rev, x.open ?? "", x.by ?? ""]))
+    JSON.stringify(xs.map((x) => [x.id, x.src, x.cat, x.venue, x.q, x.kw, x.a, x.who, x.st, x.rev, x.open ?? "", x.by ?? "", x.staff === true]))
   return flat(a) === flat(b)
 }
 
-/** Answers waiting on an owner, in file order: one status, or every one not yet confirmed. */
-export function toCheck(items: AskItem[], st: AskStatus | "Not confirmed"): AskItem[] {
+export type CheckFilter = AskStatus | "Not confirmed" | "Hidden"
+
+/** The owners' To check list, in file order: one status, every one not yet confirmed, or the ones staff cannot see. */
+export function toCheck(items: AskItem[], st: CheckFilter): AskItem[] {
+  if (st === "Hidden") return items.filter((it) => it.staff !== true)
   return items.filter((it) => (st === "Not confirmed" ? it.st !== "Verified" : it.st === st))
+}
+
+// --- the all-staff page (Chloe, 4 Dec 2026) ------------------------------
+
+/**
+ * May this answer be shown to everyone signed in to Staff tools? Only when
+ * an owner has let staff see it, it is not waiting on an owner, and it has
+ * no open note (those often name the clash or the person). Anything else,
+ * including a missing flag, stays managers only.
+ */
+export function staffVisible(it: Pick<AskItem, "staff" | "st" | "open">): boolean {
+  return it.staff === true && it.st !== "Needs owner check" && !(it.open ?? "").trim()
+}
+
+/**
+ * What the staff page is sent: only answers staff may see, with nothing
+ * owner-only on them (no open note, no staff flag), no Who to ask list,
+ * and only the names behind the "who" lines those answers use.
+ */
+export function staffKb(items: AskItem[], people: Record<string, string>, built: string): AskKbData {
+  const shown: AskItem[] = []
+  for (const it of items) {
+    if (!staffVisible(it)) continue
+    const out: AskItem = { id: it.id, src: it.src, cat: it.cat, venue: it.venue, q: it.q, kw: it.kw, a: it.a, who: it.who, st: it.st, rev: it.rev }
+    if (it.by) out.by = it.by
+    shown.push(out)
+  }
+  const used = new Set(shown.map((it) => it.who))
+  const names: Record<string, string> = {}
+  for (const [k, v] of Object.entries(people)) if (used.has(k)) names[k] = v
+  return { built, items: shown, contacts: [], people: names }
 }

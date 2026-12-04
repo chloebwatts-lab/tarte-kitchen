@@ -91,13 +91,19 @@ async function saveCopyOfLive(tx: Tx, by: string, why: string, at: Date): Promis
   await tx.askKb.create({ data: { data: data as unknown as object, built, itemCount: items.length, uploadedBy: `${by} (${why})`, createdAt: at } })
 }
 
-/** Every answer replaced by these, in this order. */
+/**
+ * Every answer replaced by these, in this order. A data.js from build.py has
+ * no staff flag, so an answer already here keeps the one it had and a new
+ * one starts managers only.
+ */
 async function replaceLive(tx: Tx, items: AskItem[], by: string): Promise<void> {
+  const before = new Map((await tx.askAnswer.findMany({ select: { id: true, staff: true } })).map((r) => [r.id, r.staff]))
   await tx.askAnswer.deleteMany({})
   await tx.askAnswer.createMany({
     data: items.map((it, i) => ({
       id: it.id, src: it.src ?? "", cat: it.cat || "General", venue: it.venue || "Both", q: it.q ?? "", kw: it.kw ?? "", a: it.a ?? "",
       who: it.who ?? "", st: it.st || "Draft", rev: it.rev ?? "", open: it.open ?? "", confirmedBy: it.by ?? "", updatedBy: by, sort: i + 1,
+      staff: typeof it.staff === "boolean" ? it.staff : (before.get(it.id) ?? false),
     })),
   })
 }
@@ -171,7 +177,7 @@ export async function restorePreviousAskAnswers(): Promise<{ ok: boolean; error?
 
 export type SaveResult = { ok: true; item: AskItem } | { ok: false; error: string }
 
-const LOG_FIELDS = { id: true, src: true, cat: true, venue: true, q: true, kw: true, a: true, who: true, st: true, rev: true, open: true, confirmedBy: true, updatedBy: true, updatedAt: true } as const
+const LOG_FIELDS = { id: true, src: true, cat: true, venue: true, q: true, kw: true, a: true, who: true, st: true, rev: true, open: true, confirmedBy: true, staff: true, updatedBy: true, updatedAt: true } as const
 
 /**
  * Saves one answer. `id` null adds a new question (next M number, last in

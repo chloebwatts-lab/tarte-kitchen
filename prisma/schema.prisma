@@ -4023,6 +4023,10 @@ model AskAnswer {
   updatedBy   String   @default("")
   /// Order in Browse topics (Georgia's file order; new questions go last).
   sort        Int      @default(0)
+  /// Shown on the all-staff page (/kitchen/ask) too (Chloe, 4 Dec 2026). Even
+  /// then, never while Needs owner check or with an open note. New answers
+  /// start managers only.
+  staff       Boolean  @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

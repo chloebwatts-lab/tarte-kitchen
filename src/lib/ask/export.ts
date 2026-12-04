@@ -33,13 +33,14 @@ export function answerSheet(items: ExportAnswer[]): Sheet {
       { header: "Checked", width: 11 },
       { header: "Confirmed by", width: 16 },
       { header: "Open note", width: 40 },
+      { header: "Staff see it", width: 11 },
       { header: "Search words", width: 40 },
       { header: "From", width: 10 },
       { header: "Last changed by", width: 18 },
       { header: "Last changed", width: 12 },
     ],
     rows: items.map((it) => [
-      it.id, it.cat, it.venue, it.q, it.a, it.who, it.st, STATUS_WORD[it.st] ?? it.st, it.rev, it.by ?? "", it.open ?? "", it.kw, it.src,
+      it.id, it.cat, it.venue, it.q, it.a, it.who, it.st, STATUS_WORD[it.st] ?? it.st, it.rev, it.by ?? "", it.open ?? "", it.staff === true ? "Yes" : "No", it.kw, it.src,
       it.updatedBy, it.updatedAt,
     ]),
   }

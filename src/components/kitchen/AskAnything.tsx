@@ -11,6 +11,7 @@ import {
   type AskItem,
   type AskKbData,
   type AskStatus,
+  type CheckFilter,
   type LeftOut,
 } from "@/lib/ask/kb"
 import { ALLERGY_REMINDER, SECRET_REMINDER, VENUES, ask, buildIndex, norm, reminders, stem, type VenueFilter } from "@/lib/ask/search"
@@ -34,7 +35,12 @@ const VENUE_KEY = "tarte-ama-venue"
 
 type Tab = "ask" | "topics" | "who" | "check"
 
-const CHECK_FILTERS: [AskStatus, string][] = [["Needs owner check", "Needs owner check"], ["Draft", "Draft"], ["Verified", "Confirmed"]]
+const CHECK_FILTERS: [CheckFilter, string][] = [
+  ["Needs owner check", "Needs owner check"],
+  ["Draft", "Draft"],
+  ["Verified", "Confirmed"],
+  ["Hidden", "Hidden from staff"],
+]
 
 const btnPrimary = "min-h-[44px] rounded-lg px-4 text-[15px] font-semibold text-white disabled:opacity-60"
 const btnPlain = "min-h-[44px] rounded-lg border border-[var(--tk-line)] bg-[var(--tk-card)] px-4 text-[15px] text-[var(--tk-charcoal)] disabled:opacity-60"
@@ -48,7 +54,7 @@ interface Editing {
 }
 
 const draftOf = (it: AskItem): AnswerInput => ({
-  q: it.q, a: it.a, kw: it.kw, who: it.who, st: it.st, venue: it.venue, cat: it.cat, open: it.open ?? "",
+  q: it.q, a: it.a, kw: it.kw, who: it.who, st: it.st, venue: it.venue, cat: it.cat, open: it.open ?? "", staff: it.staff === true,
 })
 
 const LINK = /\b((?:kitchen|shifts)\.tarte\.com\.au[^\s,;)]*|tarte\.com\.au\/[^\s,;)]*)|\b([a-z]+@tarte\.com\.au)\b|\b([QM]\d{3})\b/g
@@ -105,6 +111,7 @@ export function AskAnything({
   kb: served,
   owner,
   editable = false,
+  staffView = false,
   uploadedBy,
   uploadedAt,
   previousBuilt,
@@ -113,11 +120,16 @@ export function AskAnything({
   owner: boolean
   /** The answers are the in-app rows, so owners can change them here. */
   editable?: boolean
+  /**
+   * The all-staff page (/kitchen/ask): read only, no Who to ask list, no
+   * owner tools. The server has already left out anything staff may not see.
+   */
+  staffView?: boolean
   uploadedBy: string
   uploadedAt: string | null
   previousBuilt: string | null
 }) {
-  const canEdit = owner && editable
+  const canEdit = owner && editable && !staffView
   // Saved answers show at once, before the page has reloaded the list. A new
   // list from the server replaces them (they are keyed to the list they
   // were made on).
@@ -142,7 +154,7 @@ export function AskAnything({
   const [cat, setCat] = useState<string | null>(null)
   const [toast, setToast] = useState("")
   const [editing, setEditing] = useState<Editing | null>(null)
-  const [checkSt, setCheckSt] = useState<AskStatus>("Needs owner check")
+  const [checkSt, setCheckSt] = useState<CheckFilter>("Needs owner check")
   const [checkId, setCheckId] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -231,7 +243,8 @@ export function AskAnything({
     setEditing({
       id: it?.id ?? null,
       from,
-      draft: it ? draftOf(it) : { q: "", a: "", kw: "", who: "", st: "Verified", venue: "Both", cat: "", open: "", ...fresh },
+      // New answers start managers only (Chloe, 4 Dec 2026).
+      draft: it ? draftOf(it) : { q: "", a: "", kw: "", who: "", st: "Verified", venue: "Both", cat: "", open: "", staff: false, ...fresh },
     })
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
@@ -307,7 +320,7 @@ export function AskAnything({
         </div>
       )
     }
-    if (it.open && it.st !== "Needs owner check") {
+    if (it.open && it.st !== "Needs owner check" && !staffView) {
       return (
         <div className="mb-3 rounded-[10px] border px-3 py-2 text-[14px]" style={{ background: HOLD_SOFT, color: HOLD, borderColor: HOLD }}>
           ⚠ Known clash, waiting on Chloe or Shawna: {it.open} Check with {nameOf(it.who)} before quoting this to a customer.
@@ -354,6 +367,9 @@ export function AskAnything({
           {[it.cat, it.venue === "Both" ? "All venues" : it.venue, it.id].map((t) => (
             <span key={t} className="rounded-md bg-[var(--tk-bg)] px-2 py-0.5 text-[12px] text-[var(--tk-ink-mute)]">{t}</span>
           ))}
+          {canEdit && it.staff !== true ? (
+            <span className="rounded-md border px-2 py-0.5 text-[12px]" style={{ borderColor: HOLD, color: HOLD }}>Managers only</span>
+          ) : null}
           <span className="flex-1" />
           <button type="button" onClick={() => copy(it.a)} className="min-h-[36px] rounded-lg border border-[var(--tk-line)] bg-[var(--tk-card)] px-3 text-[14px] text-[var(--tk-charcoal)]">
             Copy answer
@@ -392,12 +408,14 @@ export function AskAnything({
     <div className="mx-auto max-w-[760px] pb-10">
       {!kb ? (
         <div className="rounded-[14px] border border-[var(--tk-line)] bg-[var(--tk-card)] p-6 text-center text-[16px] text-[var(--tk-ink-soft)]">
-          No answers are loaded yet. {owner ? "Use Update answers below to load data.js." : "Chloe or Shawna needs to load them on this page."}
+          {staffView
+            ? "Nothing here yet. Ask the manager on duty."
+            : `No answers are loaded yet. ${owner ? "Use Update answers below to load data.js." : "Chloe or Shawna needs to load them on this page."}`}
         </div>
       ) : (
         <>
           <div className="mb-4 flex gap-1 overflow-x-auto border-b border-[var(--tk-line)] [scrollbar-width:none]" role="tablist">
-            {([["ask", "Ask"], ["topics", "Browse topics"], ["who", "Who to ask"], ...(canEdit ? [["check", `To check (${counts.draft + counts.hold})`]] : [])] as [Tab, string][]).map(([t, label]) => (
+            {([["ask", "Ask"], ["topics", "Browse topics"], ...(staffView ? [] : [["who", "Who to ask"]]), ...(canEdit ? [["check", `To check (${counts.draft + counts.hold})`]] : [])] as [Tab, string][]).map(([t, label]) => (
               <button
                 key={t}
                 type="button"
@@ -491,10 +509,16 @@ export function AskAnything({
                     <article className="mb-3 rounded-[14px] border bg-[var(--tk-card)] p-[18px] shadow-sm" style={{ borderColor: "var(--tk-sage)" }}>
                       <div className="mb-1.5 text-[11px] uppercase tracking-[0.08em] text-[var(--tk-ink-mute)]">No clear answer</div>
                       <h2 className="mb-2.5 text-[18px] font-semibold leading-snug text-[var(--tk-charcoal)]">I couldn&apos;t find a definite answer to that.</h2>
-                      <p className="text-[17px] leading-relaxed text-[var(--tk-ink)]">
-                        Ask <strong>{nameOf(result.who)}</strong>
-                        {nameOf(result.who).toLowerCase() !== result.who.toLowerCase() ? ` (${result.who})` : ""}. If it&apos;s a customer email, reply that you&apos;re checking and will get back to them today. Then let Shawna know the question so it can be added here.
-                      </p>
+                      {staffView ? (
+                        <p className="text-[17px] leading-relaxed text-[var(--tk-ink)]">
+                          Ask the <strong>manager on duty</strong>. If it&apos;s a customer asking, tell them you&apos;re checking and will get back to them today.
+                        </p>
+                      ) : (
+                        <p className="text-[17px] leading-relaxed text-[var(--tk-ink)]">
+                          Ask <strong>{nameOf(result.who)}</strong>
+                          {nameOf(result.who).toLowerCase() !== result.who.toLowerCase() ? ` (${result.who})` : ""}. If it&apos;s a customer email, reply that you&apos;re checking and will get back to them today. Then let Shawna know the question so it can be added here.
+                        </p>
+                      )}
                       {canEdit && (
                         <div className="mt-3 border-t border-[var(--tk-line)] pt-3">
                           <button
@@ -567,7 +591,8 @@ export function AskAnything({
             <section>
               <div className="mb-3 flex flex-wrap gap-1.5" aria-label="Status">
                 {CHECK_FILTERS.map(([st, label]) => {
-                  const n = st === "Verified" ? counts.verified : st === "Draft" ? counts.draft : counts.hold
+                  const n =
+                    st === "Verified" ? counts.verified : st === "Draft" ? counts.draft : st === "Hidden" ? toCheck(kb.items, "Hidden").length : counts.hold
                   return (
                     <button
                       key={st}
@@ -613,7 +638,9 @@ export function AskAnything({
                 return (
                   <>
                     <p className="mx-0.5 mb-3 text-[14px] text-[var(--tk-ink-soft)]">
-                      {checkSt === "Verified"
+                      {checkSt === "Hidden"
+                        ? "Managers only: staff never see these on their Ask me anything. Tap one, then Edit and switch on Staff can see this if everyone may know it."
+                        : checkSt === "Verified"
                         ? "Answers already confirmed. Tap one to read or change it."
                         : "Tap one to read it, then Mark confirmed if it is right, or Edit to fix it first. The next one opens by itself."}
                     </p>
@@ -626,7 +653,7 @@ export function AskAnything({
             </section>
           )}
 
-          {!editing && tab === "who" && (
+          {!editing && tab === "who" && !staffView && (
             <section>
               <div className="mx-0.5 mb-1.5 mt-2 text-[13px] font-semibold text-[var(--tk-ink-soft)]">People and inboxes</div>
               {kb.contacts.map((c, i) => (
@@ -641,7 +668,9 @@ export function AskAnything({
           )}
 
           <div className="mt-9 border-t border-[var(--tk-line)] pt-3.5 text-[13px] text-[var(--tk-ink-mute)]">
-            {kb.items.length} answers from the Functions and Manager knowledge bases, updated {kb.built}. {counts.verified} confirmed by management, {counts.draft} not yet confirmed, {counts.hold} waiting on Chloe or Shawna. Never put passwords, codes, bank details or customer details in here.
+            {staffView
+              ? `${kb.items.length} answers, updated ${kb.built}. ${counts.verified} confirmed by management, ${counts.draft} not yet confirmed. Never put passwords, codes, bank details or customer details in here.`
+              : `${kb.items.length} answers from the Functions and Manager knowledge bases, updated ${kb.built}. ${counts.verified} confirmed by management, ${counts.draft} not yet confirmed, ${counts.hold} waiting on Chloe or Shawna. Never put passwords, codes, bank details or customer details in here.`}
           </div>
         </>
       )}
@@ -882,6 +911,20 @@ function AnswerEditor({
           ))}
         </div>
       </div>
+      <label className="mb-3.5 flex min-h-[44px] cursor-pointer items-start gap-3 rounded-[10px] border border-[var(--tk-line)] px-3 py-2.5">
+        <input
+          type="checkbox"
+          checked={d.staff}
+          onChange={(e) => setD((p) => ({ ...p, staff: e.target.checked }))}
+          className="mt-1 h-5 w-5 shrink-0 accent-[var(--tk-charcoal)]"
+        />
+        <span>
+          <span className="block text-[15px] font-semibold text-[var(--tk-charcoal)]">Staff can see this</span>
+          <span className="block text-[13px] text-[var(--tk-ink-mute)]">
+            Off: managers only. On: everyone on Staff tools can find it, except while it needs an owner check or has a still open note.
+          </span>
+        </span>
+      </label>
       <div className="grid gap-x-3 sm:grid-cols-2">
         <Field label="Venue">
           <select value={d.venue} onChange={set("venue")} className={inputCls}>

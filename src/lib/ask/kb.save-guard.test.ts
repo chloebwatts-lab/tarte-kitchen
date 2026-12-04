@@ -11,9 +11,10 @@ const input = (o: Record<string, unknown> = {}) => ({
   st: "Draft", venue: "Both", cat: "Hours & customer basics", open: "", ...o,
 })
 
-const EDITABLE = ["a", "cat", "kw", "open", "q", "st", "venue", "who"]
+// "staff" joined on 4 Dec 2026 (the all-staff page): an owner's switch, not text.
+const EDITABLE = ["a", "cat", "kw", "open", "q", "st", "staff", "venue", "who"]
 
-test("a save can only change the eight editable fields, whatever else is sent", () => {
+test("a save can only change the nine editable fields, whatever else is sent", () => {
   // saveAskAnswer spreads the checked value straight into the row, so nothing
   // else (id, who confirmed it, the checked date, the order) may get through.
   const r = checkAnswerInput(input({

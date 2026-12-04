@@ -86,6 +86,16 @@ export const TOOL_GROUPS: ToolGroup[] = [
     ],
   },
   {
+    // Chloe, 4 Dec 2026: the answers everyone may know. The managers' fuller
+    // copy stays under Managers; /kitchen/ask only gets what staff may see.
+    slug: "ask",
+    title: "Ask me anything",
+    sub: "Type a question about Tarte. The answer, or who to ask",
+    icon: MessageCircleQuestion,
+    href: "/kitchen/ask",
+    tools: [],
+  },
+  {
     slug: "managers",
     title: "Managers",
     sub: "Line-up, morning board, jobs board. Password.",
