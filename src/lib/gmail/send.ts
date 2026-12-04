@@ -47,6 +47,8 @@ async function afterSend(res: Response, subject: string, privateCopy?: boolean):
  */
 export async function sendEmail(params: {
   to: string | string[]
+  /** Copied in (supplier orders: Marrow Meats asked for a cc). */
+  cc?: string | string[]
   subject: string
   body: string
   /** Profit or earnings content: trash the accounts@ Sent copy after
@@ -63,8 +65,12 @@ export async function sendEmail(params: {
   const toList = stripHeaderNewlines(
     Array.isArray(params.to) ? params.to.join(", ") : params.to
   )
+  const ccList = params.cc
+    ? stripHeaderNewlines(Array.isArray(params.cc) ? params.cc.join(", ") : params.cc).trim()
+    : ""
   const raw = [
     `To: ${toList}`,
+    ...(ccList ? [`Cc: ${ccList}`] : []),
     `From: ${connection.email}`,
     `Subject: ${stripHeaderNewlines(params.subject)}`,
     `MIME-Version: 1.0`,

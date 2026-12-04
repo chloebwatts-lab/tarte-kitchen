@@ -112,3 +112,17 @@ test("per kg / per litre from the unit or the description, else the count unit",
   assert.deepEqual(packAndUnitPrice("Avocados", "tray", 51.2), { packSize: "tray", unit: "tray", unitPrice: null })
   assert.deepEqual(packAndUnitPrice("Herbs - Dill", "bun", 5.26), { packSize: "bunch", unit: "bunch", unitPrice: null })
 })
+
+test("an invoice item keeps the supplier's product code; GCPF cheese lands on Kitchen as dairy", () => {
+  const items = buildInvoiceItems(
+    [
+      line({ supplierName: "The Fish Factory", description: "Salmon Fillet Skin On Atlantic", productCode: " FFFSALONH ", unit: "kg", invoiceDate: d("2026-12-02") }),
+      line({ supplierName: "Gold Coast Premium Foods", description: "Haloumi Cheese", unit: "kg", invoiceDate: d("2026-12-01") }),
+      line({ supplierName: "Gold Coast Premium Foods", description: "Freight", unit: "ea", invoiceDate: d("2026-12-01") }),
+    ],
+    NOW
+  )
+  assert.equal(items.find((i) => i.supplierName === "The Fish Factory")?.supplierCode, "FFFSALONH")
+  const gcpf = items.filter((i) => i.supplierName === "Gold Coast Premium Foods")
+  assert.deepEqual(gcpf.map((i) => [i.name, i.category, i.supplierCode]), [["Haloumi Cheese", "Dairy", null]])
+})

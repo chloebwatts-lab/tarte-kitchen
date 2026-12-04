@@ -36,6 +36,10 @@ const COVERED = [
   "CakePushSub.auth",
   "CakePushSub.endpoint",
   "CakePushSub.p256dh",
+  // one-stop ordering reminders, 4 Dec 2026 (20261204180000_supplier_order_emails)
+  "OrderPushSub.auth",
+  "OrderPushSub.endpoint",
+  "OrderPushSub.p256dh",
   "ConfidentialityDeed.guardianSignatureImg",
   "ConfidentialityDeed.signatureImg",
   "ConfidentialityDeed.textHash",

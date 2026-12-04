@@ -44,6 +44,8 @@ export const INVOICE_ITEM_SUPPLIERS: Record<string, string> = {
   "Parallel Roasters": "Coffee",
   // Barista milk: Coffee & bar orders it ("2L CAPO" never says milk, so Dairy sent it to Kitchen)
   EasyVend: "Beverages",
+  // Haloumi, burrata, mozzarella, prosciutto: emailed orders from 4 Dec 2026
+  "Gold Coast Premium Foods": "Dairy",
 }
 
 export interface InvoiceItemLine {
@@ -63,6 +65,8 @@ export interface InvoiceItemSpec {
   supplierId: string
   supplierName: string
   invoiceKey: string
+  /** The supplier's product code when the invoice prints one. */
+  supplierCode: string | null
   name: string
   /** What one "pack" on the order is: the billed unit ("kg", "each", "bunch"). */
   packSize: string
@@ -190,6 +194,7 @@ export function buildInvoiceItems(lines: InvoiceItemLine[], now: Date, categorie
       supplierId: latest.supplierId,
       supplierName: latest.supplierName,
       invoiceKey: k.slice(k.indexOf("|") + 1),
+      supplierCode: latest.productCode?.trim() || null,
       name: cleanDescription(latest.description),
       packSize: pu.packSize,
       packPrice: Math.round(price * 100) / 100,

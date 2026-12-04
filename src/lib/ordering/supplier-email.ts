@@ -1,0 +1,86 @@
+/**
+ * The order email a supplier gets from the department order sheet. Pure.
+ *
+ * What the suppliers asked for (4 Dec 2026 replies in accounts@):
+ *  - Bidfood: our account number, their product codes and quantities on
+ *    every order (Sales.goldcoast@bidfood.com.au keys them by hand).
+ *  - The Fish Factory: account code TARTE and the delivery date in the
+ *    subject or body.
+ * So every order carries, in the subject and at the top: venue, account
+ * (when we have one), delivery date and delivery address; then one line per
+ * item with the supplier's code, quantity and pack. No prices: the supplier
+ * charges its own, and an order is not the place to argue one.
+ */
+import { fmtDay, fmtDayLong } from "./schedule"
+import { fmtQty } from "./channels"
+
+export interface OrderEmailLine {
+  code: string | null
+  name: string
+  packSize: string | null
+  quantity: number
+  note?: string | null
+}
+
+export interface OrderEmailInput {
+  supplierName: string
+  /** "Tarte Beach House". */
+  venueName: string
+  address: string
+  account: string | null
+  /** yyyy-mm-dd, Brisbane. */
+  deliveryDate: string
+  lines: OrderEmailLine[]
+  /** Free text for the end, e.g. a section's order notes. */
+  notes?: string | null
+}
+
+/** Units the order quantity is counted in directly: "2.5 kg", "6 bunch". */
+const UNIT_WORDS = new Set(["kg", "g", "l", "ml", "each", "bunch", "punnet", "tray", "box", "carton", "bag", "case", "pack", "bottle", "tin", "jar", "drum", "piece", "dozen"])
+
+/** "2 x 5 kg", "2.5 kg", "6 bunch", "3". */
+export function qtyText(quantity: number, packSize: string | null): string {
+  const q = fmtQty(quantity)
+  const p = (packSize ?? "").trim()
+  if (!p) return q
+  if (p.toLowerCase() === "each") return q
+  if (UNIT_WORDS.has(p.toLowerCase())) return `${q} ${p}`
+  return `${q} x ${p}`
+}
+
+export function supplierOrderEmail(input: OrderEmailInput): { subject: string; body: string } {
+  const acct = input.account?.trim() || null
+  const subject = [`Order: ${input.venueName}`, acct ? `account ${acct}` : null, `delivery ${fmtDay(input.deliveryDate)}`]
+    .filter(Boolean)
+    .join(", ")
+
+  const rows = input.lines.map((l) => {
+    const code = l.code?.trim() ? `[${l.code.trim()}] ` : ""
+    const note = l.note?.trim() ? ` (${l.note.trim().replace(/\s+/g, " ").slice(0, 160)})` : ""
+    return `${qtyText(l.quantity, l.packSize)}  ${code}${l.name}${note}`
+  })
+
+  const body = [
+    `Hi ${input.supplierName},`,
+    ``,
+    `Please deliver the order below.`,
+    ``,
+    `Venue: ${input.venueName}`,
+    acct ? `Account: ${acct}` : null,
+    `Delivery date: ${fmtDayLong(input.deliveryDate)}`,
+    `Deliver to: ${input.address}`,
+    ``,
+    ...rows,
+    ``,
+    input.notes?.trim() ? `Notes: ${input.notes.trim()}` : null,
+    input.notes?.trim() ? `` : null,
+    `If anything is unavailable or will be short, please reply to this email.`,
+    ``,
+    `Thanks,`,
+    input.venueName,
+  ]
+    .filter((x) => x !== null)
+    .join("\n")
+
+  return { subject, body }
+}

@@ -7,6 +7,8 @@ import { getDeptOrderHub } from "@/lib/actions/dept-orders"
 import { KitchenBreadcrumb } from "@/components/kitchen/KitchenBreadcrumb"
 import { KitchenVenuePicker } from "@/components/kitchen-venue-picker"
 import { VENUE_LABEL } from "@/lib/venues"
+import { OrderReminders } from "@/components/kitchen/OrderReminders"
+import { pushPublicKey } from "@/lib/gm/push"
 import {
   DEPT_BLURB,
   DEPT_COLOR,
@@ -133,6 +135,7 @@ export default async function DeptOrderHubPage({
           <Send className="mr-1.5 inline h-3.5 w-3.5" />
           End of day
         </div>
+        {venue === "BEACH_HOUSE" || venue === "BURLEIGH" ? <OrderReminders venue={venue} pushKey={pushPublicKey()} /> : null}
         <Link
           href={`/kitchen/order/sheet?venue=${venue}`}
           className="group flex min-h-[88px] items-center gap-5 rounded-[16px] border border-[var(--tk-line)] bg-white px-5 py-4 transition active:scale-[0.997]"

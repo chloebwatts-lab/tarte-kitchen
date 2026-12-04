@@ -1,6 +1,6 @@
 "use server"
 
-import { assertPage, assertTier, getTier } from "@/lib/tier-auth"
+import { assertPage, assertTier, getTier, hasTier } from "@/lib/tier-auth"
 import { getPerson } from "@/lib/person-session"
 import { mayEditPar, parsePar } from "@/lib/dept-par"
 
@@ -9,7 +9,6 @@ import { revalidatePath } from "next/cache"
 import Decimal from "decimal.js"
 import type { OrderDept, Venue } from "@/generated/prisma/client"
 import { ORDER_DEPTS, DEPT_LABEL, deptForItem } from "@/lib/departments"
-import { sendOrderEmail } from "@/lib/actions/orders"
 import { orderEmailSnapshot } from "@/lib/orders/order-email"
 import { findOrCreateTodayDraftOrder } from "@/lib/actions/order-checklist"
 import { isManagerAuthed } from "@/lib/manager-auth"
@@ -24,6 +23,8 @@ import {
   supplierOrderDryRunForced,
 } from "@/lib/ordering/channels"
 import { VENUE_LABEL } from "@/lib/venues"
+import { dispatchSupplierOrders, getSendingState, loadEmailSuppliers, pendingLines, raiseAndSend, sendOrderPush, setSendingState } from "@/lib/ordering/dispatch"
+import { batchState, cutoffText, fmtDay, fmtTime, nextDelivery, parseHm } from "@/lib/ordering/schedule"
 
 // ------------------------------------------------------------------
 // Department ordering.
@@ -141,6 +142,8 @@ export type DeptForm = {
 
 export type EodSupplierLine = {
   approvedItemId: string
+  /** The supplier's product code (printed on emailed orders). */
+  code: string | null
   name: string
   packSize: string | null
   packPrice: number
@@ -167,6 +170,19 @@ export type EodSupplierOrder = {
   placeHow: string
   /** The order as text, to paste into an app, a text or an email. */
   orderText: string
+  /** Email suppliers set up at this venue: how and when the order goes. */
+  auto: {
+    mode: "ON_APPROVE" | "BATCH"
+    cutoff: string
+    status: string
+    /** The email for the next delivery has gone (or its cut-off passed). */
+    late: boolean
+    deliveryDate: string
+    cc: string | null
+    account: string | null
+    /** Lines on the order with no supplier product code. */
+    missingCodes: number
+  } | null
 }
 
 export type EodSheet = {
@@ -181,6 +197,8 @@ export type EodSheet = {
   tradePct: number | null
   suppliersInfo: Record<string, OrderSupplierInfo>
   money: OrderMoney | null
+  /** Supplier emails: live = sent for real; off = test mode, nothing goes. */
+  sending: { live: boolean; forcedOff: boolean }
 }
 
 // ─── Shared loaders ─────────────────────────────────────────────────────────
@@ -556,7 +574,7 @@ export async function approveDeptRequest(params: {
   dept: OrderDept
   approvedBy: string
   notes?: string | null
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; error?: string; sentTo?: string[]; failed?: string[]; waiting?: string[] }> {
   await assertTier("STAFF") // every chef orders for their section (Chloe, 12 Oct 2026)
   const name = params.approvedBy.trim()
   if (!name) return { ok: false, error: "Put your name in first" }
@@ -572,9 +590,26 @@ export async function approveDeptRequest(params: {
     },
   })
 
+  // One-stop ordering: suppliers that take email get their order now
+  // (only once an owner has switched sending on; until then nothing goes).
+  let sentTo: string[] | undefined
+  let failed: string[] | undefined
+  let waiting: string[] | undefined
+  try {
+    const sending = await getSendingState()
+    if (sending.live) {
+      const r = await dispatchSupplierOrders({ trigger: "approve", venue: params.venue, by: name })
+      sentTo = r.results.filter((x) => x.outcome === "sent").map((x) => x.supplier)
+      failed = r.results.filter((x) => x.outcome === "failed").map((x) => x.supplier)
+      waiting = r.waiting.map((w) => `${w.supplier} (${w.reason})`)
+    }
+  } catch (e) {
+    console.error("[dept-orders] dispatch on approve failed", e)
+  }
+
   revalidatePath("/kitchen/order")
   revalidatePath("/kitchen/order/sheet")
-  return { ok: true }
+  return { ok: true, sentTo, failed, waiting }
 }
 
 export async function reopenDeptRequest(params: {
@@ -627,8 +662,57 @@ export async function getEodSheet(venue: Venue): Promise<EodSheet> {
     rowIds: [],
     withMoney: manager,
   })
+  const [sending, emailSuppliers] = await Promise.all([getSendingState(), loadEmailSuppliers()])
+  const now = new Date()
+  const sentBatches = new Map<string, Set<string>>()
+  for (const o of await db.purchaseOrder.findMany({
+    where: { venue, placedVia: "EMAIL", status: "SUBMITTED", expectedDate: { gte: todayAest() } },
+    select: { supplierId: true, expectedDate: true },
+  })) {
+    const set = sentBatches.get(o.supplierId) ?? new Set<string>()
+    if (o.expectedDate) set.add(o.expectedDate.toISOString().slice(0, 10))
+    sentBatches.set(o.supplierId, set)
+  }
+  const withAuto = sheet.suppliers.map((sup) => {
+    if (sup.sent) return sup
+    const es = emailSuppliers.find((x) => x.id === sup.supplierId)
+    const cfg = es?.venues[venue]
+    if (!es || !cfg) return sup
+    const sched = cfg.schedule
+    let status: string
+    let late = false
+    let deliveryDate: string
+    if (sched.sendMode === "BATCH") {
+      const st = batchState(sched, now, sentBatches.get(es.id) ?? new Set())
+      deliveryDate = st.delivery.date
+      if (st.state === "gone") {
+        late = true
+        status = `The ${es.name} email for ${fmtDay(st.delivery.date)} has gone. Add anything else on ${es.name}'s website by 8pm, or it goes on the next ${es.name} order (${fmtDay(st.next.date)}).`
+      } else {
+        status = `Goes to ${es.name} at ${fmtTime(sched.batchAt)} for delivery ${fmtDay(st.delivery.date)}.`
+      }
+    } else {
+      deliveryDate = nextDelivery(sched, now).date
+      status = `Emailed as soon as a section approves, for delivery ${fmtDay(deliveryDate)}.`
+    }
+    return {
+      ...sup,
+      auto: {
+        mode: sched.sendMode,
+        cutoff: cutoffText(sched),
+        status,
+        late,
+        deliveryDate,
+        cc: es.cc,
+        account: cfg.account,
+        missingCodes: sup.lines.filter((l) => !l.code?.trim()).length,
+      },
+    }
+  })
   const withInsights: EodSheet = {
     ...sheet,
+    suppliers: withAuto,
+    sending: { live: sending.live, forcedOff: sending.forcedOff },
     tradePct: insights?.tradePct ?? null,
     suppliersInfo: supplierInfo(insights),
     money: manager && insights?.money ? { ...insights.money, todayIdx: insights.todayIdx, otherSections: {} } : null,
@@ -697,6 +781,7 @@ async function buildEodSheet(venue: Venue): Promise<EodSheet> {
         sup.lines.get(item.id) ??
         {
           approvedItemId: item.id,
+          code: item.supplierCode,
           name: item.name,
           packSize: item.packSize,
           packPrice: Number(item.packPrice),
@@ -787,6 +872,7 @@ async function buildEodSheet(venue: Venue): Promise<EodSheet> {
         sent: null,
         emailTo: emailOrderTarget(channel),
         placeHow: placeInstruction(channel),
+        auto: null,
         orderText: orderText({
           supplierName,
           venueLabel: VENUE_LABEL[venue].replace(/\s*\(.*\)$/, ""),
@@ -818,6 +904,7 @@ async function buildEodSheet(venue: Venue): Promise<EodSheet> {
       emailTo: null,
       placeHow: placeInstruction({ orderChannel: o.supplier.orderChannel, orderNote: o.supplier.orderNote }),
       orderText: "",
+      auto: null,
     })
   }
 
@@ -834,6 +921,7 @@ async function buildEodSheet(venue: Venue): Promise<EodSheet> {
     tradePct: null,
     suppliersInfo: {},
     money: null,
+    sending: { live: false, forcedOff: false },
   }
 }
 
@@ -898,12 +986,35 @@ export async function sendSupplierOrder(params: {
   })
   const placedVia = mode === "email" ? "EMAIL" : placedViaFor(channel?.orderChannel ?? null)
 
+  if (mode === "email") {
+    // The same order email the automatic sends use (account, codes, date,
+    // address), behind the same switch: until sending is on, a dry run.
+    const es = (await loadEmailSuppliers()).find((x) => x.id === params.supplierId)
+    const cfg = es?.venues[params.venue]
+    if (!es || !cfg) {
+      return { ok: false, error: `${supplier.supplierName} isn't set up for email orders at this venue yet. Place it yourself, then tap Placed.` }
+    }
+    const sending = await getSendingState()
+    const live = sending.live && !params.dryRun
+    const lines = (await pendingLines({ venue: params.venue, supplierId: es.id, now: new Date(), approvedSince: null, onlyToday: true })).filter((l) =>
+      supplier.lines.some((sl) => sl.approvedItemId === l.approvedItemId)
+    )
+    if (lines.length === 0) return { ok: false, error: "Nothing to send for that supplier" }
+    const r = await raiseAndSend({ supplier: es, venue: params.venue, lines, delivery: nextDelivery(cfg.schedule, new Date()), by, live, now: new Date() })
+    revalidatePath("/kitchen/order")
+    revalidatePath("/kitchen/order/sheet")
+    revalidatePath("/orders")
+    if (r.outcome === "dry") return { ok: true, dryRun: true, emailed: false, to: r.to, preview: `To: ${r.to}${r.cc ? `\nCc: ${r.cc}` : ""}\nSubject: ${r.subject}\n\n${r.body}`, placedVia }
+    if (r.outcome === "skipped") return { ok: false, error: "Those lines have just gone on another order" }
+    return { ok: true, emailed: r.outcome === "sent", to: r.to, placedVia }
+  }
+
   if (params.dryRun || supplierOrderDryRunForced()) {
     return {
       ok: true,
       dryRun: true,
       emailed: false,
-      to: mode === "email" ? supplier.emailTo : null,
+      to: null,
       preview: supplier.orderText,
       placedVia,
     }
@@ -923,11 +1034,28 @@ export async function sendSupplierOrder(params: {
   if (lineRows.length === 0)
     return { ok: false, error: "Nothing to send for that supplier" }
 
+  // Claim the lines BEFORE anything else, and only lines nothing else has
+  // taken: the 15-minute supplier email run (dispatch.ts) may have just
+  // emailed some of them (Bidfood at 3:30pm). If something falls over after
+  // this, the order is left to finish in admin rather than the lines being
+  // free to go out twice. A duplicate delivery costs money; an order
+  // needing one more click doesn't.
+  await db.deptOrderLine.updateMany({
+    where: { id: { in: lineRows.map((l) => l.id) }, orderedAt: null },
+    data: { purchaseOrderId: orderId, orderedAt: new Date() },
+  })
+  const claimedIds = new Set(
+    (await db.deptOrderLine.findMany({ where: { id: { in: lineRows.map((l) => l.id) }, purchaseOrderId: orderId }, select: { id: true } })).map((r) => r.id)
+  )
+  const mineRows = lineRows.filter((l) => claimedIds.has(l.id))
+  if (mineRows.length === 0)
+    return { ok: false, error: "Those lines have just gone on another order. Refresh the sheet." }
+
   // Merge to one PO line per item, then upsert by the same description
   // format the admin order form writes, so a line the orderer already
   // ticked in admin is updated rather than duplicated.
   const merged = new Map<string, { item: (typeof lineRows)[number]["item"]; qty: number }>()
-  for (const l of lineRows) {
+  for (const l of mineRows) {
     const cur = merged.get(l.approvedItemId)
     if (cur) cur.qty += Number(l.quantity)
     else merged.set(l.approvedItemId, { item: l.item, qty: Number(l.quantity) })
@@ -965,36 +1093,15 @@ export async function sendSupplierOrder(params: {
     },
   })
 
-  // Stamp the department lines BEFORE submitting. If something falls over
-  // between the two, this order is left to finish in admin, where the other
-  // order leaves the lines unstamped and free to go out on a second order.
-  // A duplicate delivery costs money; an order needing one more click doesn't.
-  await db.deptOrderLine.updateMany({
-    where: { id: { in: lineRows.map((l) => l.id) } },
-    data: { purchaseOrderId: orderId, orderedAt: new Date() },
-  })
-
-  // Submit in ONE write, with the order address (never the invoice sender
-  // that the admin submit copies from Supplier.email) and how it went. A
-  // placed order has no address, so nothing can ever email it.
-  await submitDeptOrder({ orderId, by, emailTo: mode === "email" ? supplier.emailTo : null, placedVia })
-
-  let emailed = false
-  let to: string | null = null
-  if (mode === "email") {
-    try {
-      const res = await sendOrderEmail({ orderId })
-      emailed = true
-      to = res.to
-    } catch {
-      emailed = false
-    }
-  }
+  // Placed by hand: submitted in ONE write with no address, so nothing can
+  // ever email it (the admin submit would copy Supplier.email, the invoice
+  // sender).
+  await submitDeptOrder({ orderId, by, emailTo: null, placedVia })
 
   revalidatePath("/kitchen/order")
   revalidatePath("/kitchen/order/sheet")
   revalidatePath("/orders")
-  return { ok: true, emailed, to, placedVia }
+  return { ok: true, emailed: false, to: null, placedVia }
 }
 
 /**
@@ -1035,15 +1142,48 @@ export type SupplierChannelRow = {
   orderChannel: string | null
   orderEmail: string | null
   orderNote: string | null
+  orderCc: string | null
+  /** "HH:MM" AEST. */
+  orderCutoff: string | null
+  cutoffSameDay: boolean
+  orderSendMode: string | null
+  orderBatchAt: string | null
+  /** Plain summary of the per-venue account numbers and delivery days. */
+  venuesText: string
   /** Where the invoices come from: shown so nobody mistakes it for the order address. */
   invoiceEmail: string | null
+}
+
+const ISO_DAY = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+function venuesSummary(v: unknown): string {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return ""
+  return Object.entries(v as Record<string, { account?: string | null; deliveryDays?: number[] }>)
+    .map(([venue, c]) => {
+      const days = (c?.deliveryDays ?? []).map((d) => ISO_DAY[d] ?? "").filter(Boolean).join(" ")
+      return `${VENUE_LABEL[venue as Venue]?.replace(/\s*\(.*\)$/, "") ?? venue}: ${c?.account ? `account ${c.account}` : "no account no."}${days ? `, delivers ${days}` : ""}`
+    })
+    .join(" · ")
 }
 
 export async function listSupplierChannels(): Promise<SupplierChannelRow[]> {
   await assertTier("SENIOR")
   const rows = await db.supplier.findMany({
-    where: { approvedItems: { some: { active: true } } },
-    select: { id: true, name: true, orderChannel: true, orderEmail: true, orderNote: true, email: true },
+    where: { OR: [{ approvedItems: { some: { active: true } } }, { orderChannel: "EMAIL" }] },
+    select: {
+      id: true,
+      name: true,
+      orderChannel: true,
+      orderEmail: true,
+      orderNote: true,
+      orderCc: true,
+      orderCutoff: true,
+      cutoffSameDay: true,
+      orderSendMode: true,
+      orderBatchAt: true,
+      orderVenues: true,
+      email: true,
+    },
     orderBy: { name: "asc" },
   })
   return rows.map((r) => ({
@@ -1052,6 +1192,12 @@ export async function listSupplierChannels(): Promise<SupplierChannelRow[]> {
     orderChannel: r.orderChannel,
     orderEmail: r.orderEmail,
     orderNote: r.orderNote,
+    orderCc: r.orderCc,
+    orderCutoff: r.orderCutoff,
+    cutoffSameDay: r.cutoffSameDay,
+    orderSendMode: r.orderSendMode,
+    orderBatchAt: r.orderBatchAt,
+    venuesText: venuesSummary(r.orderVenues),
     invoiceEmail: r.email,
   }))
 }
@@ -1061,22 +1207,88 @@ export async function setSupplierChannel(params: {
   orderChannel: string | null
   orderEmail: string | null
   orderNote: string | null
+  orderCc?: string | null
+  orderCutoff?: string | null
+  cutoffSameDay?: boolean
+  orderSendMode?: string | null
+  orderBatchAt?: string | null
 }): Promise<{ ok: boolean; error?: string }> {
   await assertTier("SENIOR")
   const channel = params.orderChannel && isOrderChannel(params.orderChannel) ? params.orderChannel : null
   const email = params.orderEmail?.trim() || null
   if (email && !isEmailAddress(email)) return { ok: false, error: "That order email doesn't look right" }
   if (channel === "EMAIL" && !email) return { ok: false, error: "Email ordering needs the order address" }
+  const cc = params.orderCc?.trim() || null
+  if (cc && !isEmailAddress(cc)) return { ok: false, error: "That cc address doesn't look right" }
+  const hm = (v: string | null | undefined) => {
+    const t = v?.trim() || null
+    if (t && parseHm(t) == null) throw new Error("bad time")
+    return t
+  }
+  let cutoff: string | null
+  let batchAt: string | null
+  try {
+    cutoff = hm(params.orderCutoff)
+    batchAt = hm(params.orderBatchAt)
+  } catch {
+    return { ok: false, error: "Times are 24-hour, like 16:00 or 11:30" }
+  }
+  const mode = params.orderSendMode === "BATCH" ? "BATCH" : params.orderSendMode === "ON_APPROVE" ? "ON_APPROVE" : null
+  if (mode === "BATCH" && !batchAt) return { ok: false, error: "A once-a-day send needs its time" }
   await db.supplier.update({
     where: { id: params.supplierId },
     data: {
       orderChannel: channel,
       orderEmail: email,
       orderNote: params.orderNote?.trim().slice(0, 200) || null,
+      ...(params.orderCc !== undefined ? { orderCc: cc } : {}),
+      ...(params.orderCutoff !== undefined ? { orderCutoff: cutoff } : {}),
+      ...(params.cutoffSameDay !== undefined ? { cutoffSameDay: !!params.cutoffSameDay } : {}),
+      ...(params.orderSendMode !== undefined ? { orderSendMode: mode } : {}),
+      ...(params.orderBatchAt !== undefined ? { orderBatchAt: batchAt } : {}),
     },
   })
   revalidatePath("/order-departments")
   revalidatePath("/kitchen/order/sheet")
+  return { ok: true }
+}
+
+// ─── Admin: the supplier email switch ───────────────────────────────────────
+
+export async function getSupplierSending(): Promise<{ live: boolean; since: string | null; forcedOff: boolean }> {
+  await assertTier("SENIOR")
+  const st = await getSendingState()
+  return { live: st.live, since: st.since?.toISOString() ?? null, forcedOff: st.forcedOff }
+}
+
+/**
+ * Switch supplier emails on or off. Off (test) by default: nothing is sent
+ * until an owner turns this on. Switching on only ever sends sections
+ * approved from that moment.
+ */
+export async function setSupplierSending(params: { live: boolean }): Promise<{ ok: boolean; error?: string }> {
+  await assertTier("SENIOR")
+  // Owners only: this is what lets the app email suppliers for real.
+  if (!(await hasTier("OWNER"))) return { ok: false, error: "Only an owner can switch supplier emails on or off." }
+  await setSendingState(params.live)
+  revalidatePath("/order-departments")
+  revalidatePath("/kitchen/order/sheet")
+  return { ok: true }
+}
+
+// ─── Ordering reminders on this device ──────────────────────────────────────
+
+export async function saveOrderPush(params: { venue: Venue; endpoint: string; p256dh: string; auth: string; label?: string; person?: string }): Promise<{ ok: boolean; error?: string }> {
+  await assertTier("STAFF")
+  if (!/^https:\/\//.test(params.endpoint) || !params.p256dh || !params.auth) return { ok: false, error: "That device did not give a push address." }
+  const label = params.label?.trim().slice(0, 40) || null
+  const person = params.person?.trim().slice(0, 60) || null
+  await db.orderPushSub.upsert({
+    where: { endpoint: params.endpoint },
+    create: { endpoint: params.endpoint, p256dh: params.p256dh, auth: params.auth, venue: params.venue, label, person },
+    update: { p256dh: params.p256dh, auth: params.auth, venue: params.venue, label, person },
+  })
+  await sendOrderPush(params.venue, "Ordering reminders are on", "You'll get a nudge at 2:30pm when nothing is approved for tomorrow's Bidfood order.", params.endpoint).catch(() => undefined)
   return { ok: true }
 }
 

@@ -180,6 +180,13 @@ export function DeptOrderSheet({ initialSheet, dryRun = false }: { initialSheet:
         </div>
       ) : null}
 
+      {!sheet.sending.live && sheet.suppliers.some((s) => s.auto && !s.sent) ? (
+        <div className="rounded-[16px] bg-[var(--tk-bg)] px-5 py-3 text-[14px] leading-snug text-[var(--tk-charcoal)]">
+          Supplier emails are in test mode. Nothing is emailed to a supplier yet: place
+          orders the usual way and tap Placed. Send shows the email that would go.
+        </div>
+      ) : null}
+
       {budget && budget.leftAfter != null ? (
         <div
           className="rounded-[18px] px-5 py-4"
@@ -320,6 +327,15 @@ export function DeptOrderSheet({ initialSheet, dryRun = false }: { initialSheet:
                         : ""}
                     </span>
                   )}
+                  {supplier.auto ? (
+                    <span
+                      className="basis-full text-[13px] font-medium leading-snug"
+                      style={{ color: supplier.auto.late ? "#8a6d1f" : "var(--tk-charcoal)" }}
+                    >
+                      {supplier.auto.status}
+                      {supplier.auto.cutoff ? ` ${supplier.auto.cutoff}.` : ""}
+                    </span>
+                  ) : null}
                   {(() => {
                     const info = sheet.suppliersInfo[supplier.supplierId]
                     const bits = [
@@ -406,9 +422,16 @@ export function DeptOrderSheet({ initialSheet, dryRun = false }: { initialSheet:
                 <div className="flex flex-wrap items-center justify-between gap-3 bg-[var(--tk-bg)] px-5 py-4">
                   <div className="min-w-0 text-[13px] text-[var(--tk-ink-soft)]">
                     {supplier.emailTo ? (
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className="inline-flex flex-wrap items-center gap-1.5">
                         <Mail className="h-3.5 w-3.5" />
                         Emails to {supplier.emailTo}
+                        {supplier.auto?.cc ? `, cc ${supplier.auto.cc}` : ""}
+                        {supplier.auto?.account ? ` · account ${supplier.auto.account}` : ""}
+                        {supplier.auto && supplier.auto.missingCodes > 0 ? (
+                          <span className="basis-full font-medium" style={{ color: "#8a6d1f" }}>
+                            {supplier.auto.missingCodes} item{supplier.auto.missingCodes === 1 ? " has" : "s have"} no {supplier.supplierName} code yet: it goes by name.
+                          </span>
+                        ) : null}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 font-medium text-[var(--tk-charcoal)]">
@@ -418,6 +441,16 @@ export function DeptOrderSheet({ initialSheet, dryRun = false }: { initialSheet:
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    {supplier.emailTo ? (
+                      <button
+                        onClick={() => handleSend(supplier, waiting.length > 0, "placed")}
+                        disabled={sending === supplier.supplierId}
+                        className="inline-flex items-center gap-2 rounded-full border border-[var(--tk-line)] bg-white px-4 py-3 text-[14px] font-medium text-[var(--tk-charcoal)] disabled:opacity-50"
+                      >
+                        <Check className="h-4 w-4" />
+                        Placed another way
+                      </button>
+                    ) : null}
                     <button
                       onClick={() => copyOrder(supplier)}
                       className="inline-flex items-center gap-2 rounded-full border border-[var(--tk-line)] bg-white px-4 py-3 text-[14px] font-medium text-[var(--tk-charcoal)]"
@@ -443,8 +476,8 @@ export function DeptOrderSheet({ initialSheet, dryRun = false }: { initialSheet:
                       )}
                       {supplier.emailTo
                         ? waiting.length > 0
-                          ? "Send anyway"
-                          : `Send ${supplier.supplierName} order`
+                          ? "Send now anyway"
+                          : "Send now"
                         : waiting.length > 0
                           ? "Placed anyway"
                           : "Placed"}

@@ -632,6 +632,7 @@ export async function sendOrderEmail(params: { orderId: string }) {
       status: true,
       emailSubject: true,
       emailTo: true,
+      emailCc: true,
       emailBody: true,
     },
   })
@@ -645,6 +646,7 @@ export async function sendOrderEmail(params: { orderId: string }) {
 
   await sendEmail({
     to: order.emailTo,
+    cc: order.emailCc ?? undefined,
     subject: order.emailSubject,
     body: order.emailBody,
   })

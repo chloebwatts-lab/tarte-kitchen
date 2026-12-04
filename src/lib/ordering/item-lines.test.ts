@@ -43,3 +43,18 @@ test("a different pack (price well outside 1.5x) is not the form item", () => {
   const lines = [line({ supplierId: "fx", supplierName: "Fermex", description: "PISTACHIO KERNELS 3KG", unit: "BAG", quantity: 1, unitPrice: 115, lineTotal: 115 })]
   assert.equal(linesByItem(items, lines).get("pk"), undefined)
 })
+
+test("order-form rows take the supplier's product code from its invoices, never another supplier's", async () => {
+  const { formItemCodes } = await import("./item-lines")
+  const items = [
+    item({ id: "pb", supplierId: "bid", supplierName: "Bidfood", name: "Peanut Butter Smooth (Bega)", packPrice: 21.5 }),
+    item({ id: "none", supplierId: "bid", supplierName: "Bidfood", name: "Saffron Threads (Rare)", packPrice: 99 }),
+  ]
+  const lines = [
+    line({ supplierId: "bid", supplierName: "Bidfood", description: "PEANUT BUTTER SMOOTH BEGA 2kg", productCode: "123456", unit: "TUB", quantity: 3, unitPrice: 21.9, lineTotal: 65.7 }),
+    line({ supplierId: "prov", supplierName: "The Provedores", description: "PEANUT BUTTER SMOOTH BEGA 2kg", productCode: "PB2", unit: "ea", quantity: 9, unitPrice: 21, lineTotal: 189 }),
+  ]
+  const codes = formItemCodes(items, lines)
+  assert.equal(codes.get("pb"), "123456")
+  assert.equal(codes.has("none"), false)
+})

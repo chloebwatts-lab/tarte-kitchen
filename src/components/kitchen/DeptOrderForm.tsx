@@ -47,6 +47,7 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
   const [noteOpen, setNoteOpen] = useState<string | null>(null)
   const [notes, setNotes] = useState(initialForm.notes ?? "")
   const [notesState, setNotesState] = useState<"idle" | "saving" | "saved">("idle")
+  const [sentNote, setSentNote] = useState<string | null>(null)
   const timers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const notesRef = useRef(initialForm.notes ?? "")
 
@@ -233,6 +234,12 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
       setStatus("APPROVED")
       setApprovedBy(name.trim())
       setError(null)
+      const bits = [
+        res.sentTo?.length ? `Emailed to ${res.sentTo.join(", ")}.` : null,
+        res.waiting?.length ? `Waiting: ${res.waiting.join(", ")}.` : null,
+        res.failed?.length ? `Not sent, check the order sheet: ${res.failed.join(", ")}.` : null,
+      ].filter(Boolean)
+      setSentNote(bits.length ? bits.join(" ") : null)
     } else {
       setError(res.error ?? "Couldn't approve")
     }
@@ -271,8 +278,7 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
             {approvedBy ? ` · by ${approvedBy}` : ""}
           </p>
           <p className="mt-1 text-[14px] text-[var(--tk-ink-soft)]">
-            It&apos;s on the order sheet now. It goes out once every section is
-            in.
+            {sentNote ?? "It's on the order sheet now. Suppliers that take email get it automatically; the rest are placed from the sheet."}
           </p>
           {notes.trim() && notes.trim() !== "Nothing needed today" ? (
             <p className="mx-auto mt-4 max-w-md whitespace-pre-line rounded-[14px] bg-[var(--tk-bg)] px-4 py-3 text-left text-[14px] leading-snug text-[var(--tk-charcoal)]">

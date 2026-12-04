@@ -15,6 +15,7 @@ import Decimal from "decimal.js"
 import type { SpendBucket } from "@/lib/spend/types"
 import { BUCKET_VENUES } from "./insights"
 import { buildInvoiceItems, INVOICE_ITEM_SUPPLIERS, INVOICE_ITEM_WINDOW_DAYS, type InvoiceItemLine, type InvoiceItemSpec } from "./invoice-items"
+import { formItemCodes } from "./item-lines"
 
 const BAD_STATUS = ["ERROR", "STATEMENT", "DUPLICATE", "ORDER_CONFIRMATION", "REJECTED"] as const
 const DAY = 86_400_000
@@ -29,6 +30,8 @@ export interface InvoiceItemSyncResult {
   created: number
   updated: number
   switchedOff: number
+  /** Order-form rows given a supplier product code from the invoices (only rows that had none). */
+  formCodes: number
   bySupplier: Record<string, number>
   sample: Array<Pick<InvoiceItemSpec, "supplierName" | "name" | "packSize" | "packPrice" | "unitPrice" | "unit"> & { priceDate: string }>
 }
@@ -110,6 +113,7 @@ export async function syncInvoiceItems(params: { bucket: SpendBucket; dry?: bool
     const data = {
       name,
       category: s.category,
+      ...(s.supplierCode ? { supplierCode: s.supplierCode } : {}),
       packSize: s.packSize,
       packPrice: new Decimal(s.packPrice),
       unit: s.unit,
@@ -164,6 +168,8 @@ export async function syncInvoiceItems(params: { bucket: SpendBucket; dry?: bool
     switchedOff++
   }
 
+  const formCodes = await fillFormCodes({ from, dry: !!params.dry })
+
   return {
     bucket: params.bucket,
     dry: !!params.dry,
@@ -171,6 +177,7 @@ export async function syncInvoiceItems(params: { bucket: SpendBucket; dry?: bool
     created,
     updated,
     switchedOff,
+    formCodes,
     bySupplier,
     sample: specs.slice(0, 40).map((s) => ({
       supplierName: s.supplierName,
@@ -182,4 +189,71 @@ export async function syncInvoiceItems(params: { bucket: SpendBucket; dry?: bool
       priceDate: s.priceDate.toISOString().slice(0, 10),
     })),
   }
+}
+
+/**
+ * Order-form rows with no supplier product code get one from the
+ * supplier's invoices (any venue). A code already set (the Bidfood quote,
+ * a hand edit) is never overwritten.
+ */
+async function fillFormCodes(p: { from: Date; dry: boolean }): Promise<number> {
+  const forms = await db.approvedSupplierItem.findMany({
+    where: { priceSource: { not: "INVOICE" }, supplierCode: null },
+    select: { id: true, supplierId: true, name: true, packPrice: true, unit: true, unitPrice: true, priceSource: true, invoiceKey: true, supplier: { select: { name: true } } },
+  })
+  if (forms.length === 0) return 0
+  const supplierIds = [...new Set(forms.map((f) => f.supplierId))]
+  const rows = await db.invoiceLineItem.findMany({
+    where: {
+      productCode: { not: null },
+      invoice: { invoiceDate: { gte: p.from }, status: { notIn: [...BAD_STATUS] }, supplierId: { in: supplierIds } },
+    },
+    select: {
+      description: true,
+      productCode: true,
+      unit: true,
+      quantity: true,
+      unitPrice: true,
+      lineTotal: true,
+      invoice: { select: { supplierId: true, supplierName: true, invoiceDate: true, createdAt: true } },
+    },
+  })
+  const lines: InvoiceItemLine[] = rows.flatMap((r) =>
+    r.invoice.supplierId && r.invoice.invoiceDate
+      ? [
+          {
+            supplierId: r.invoice.supplierId,
+            supplierName: r.invoice.supplierName,
+            invoiceDate: r.invoice.invoiceDate,
+            createdAt: r.invoice.createdAt,
+            description: r.description,
+            productCode: r.productCode,
+            unit: r.unit,
+            quantity: r.quantity == null ? null : Number(r.quantity),
+            unitPrice: r.unitPrice == null ? null : Number(r.unitPrice),
+            lineTotal: r.lineTotal == null ? null : Number(r.lineTotal),
+          },
+        ]
+      : []
+  )
+  const codes = formItemCodes(
+    forms.map((f) => ({
+      id: f.id,
+      supplierId: f.supplierId,
+      supplierName: f.supplier.name,
+      name: f.name,
+      packPrice: Number(f.packPrice),
+      unit: f.unit,
+      unitPrice: f.unitPrice == null ? null : Number(f.unitPrice),
+      priceSource: f.priceSource,
+      invoiceKey: f.invoiceKey,
+    })),
+    lines
+  )
+  if (!p.dry) {
+    for (const [id, code] of codes) {
+      await db.approvedSupplierItem.updateMany({ where: { id, supplierCode: null }, data: { supplierCode: code } })
+    }
+  }
+  return codes.size
 }

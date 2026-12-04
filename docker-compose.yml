@@ -301,6 +301,11 @@ services:
         # items (produce, fish, meat, eggs, bread, coffee, milk) follow the
         # latest invoices at Currumbin. Writes only those rows. Preview: ?dry=1
         10 19 * * * curl -fsS -m 300 -o /dev/null -w "invoice-order-items %{http_code}\n" -H "Authorization: Bearer $$CRON_SECRET" http://kitchen-app:3000/api/cron/invoice-order-items 2>&1
+        # Every 15 min: one-stop ordering. Emails each email-taking supplier
+        # its approved lines when due (Bidfood once at 3:30pm AEST, nudge at
+        # 2:30pm). Sends nothing until supplier emails are switched on in
+        # admin. Preview: ?preview=1, dry: ?dry=1
+        */15 * * * * curl -fsS -m 280 -o /dev/null -w "supplier-orders %{http_code}\n" -H "Authorization: Bearer $$CRON_SECRET" http://kitchen-app:3000/api/cron/supplier-orders 2>&1
         # Sunday 08:30 AEST (22:30 UTC Sat) — "how much left to spend this
         # week" per venue → emailed to chloe@. Moved from Sun 17:00 per
         # Chris 2026-07-14 (wants it Sunday morning); 08:30 sits after the

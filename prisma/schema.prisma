@@ -47,6 +47,19 @@ model Supplier {
   orderEmail   String?
   /// One line for the chef: where to place it, cutoff, who to call.
   orderNote    String?
+  /// Copied on every EMAIL order (Marrow Meats asked for a cc).
+  orderCc       String?
+  /// Email order cut-off, AEST "HH:MM", the day before delivery unless
+  /// cutoffSameDay (Gold Coast Premium Foods: 09:00 same day).
+  orderCutoff   String?
+  cutoffSameDay Boolean  @default(false)
+  /// ON_APPROVE (null too): emailed as soon as a section approves.
+  /// BATCH: emailed once at orderBatchAt for the next delivery (Bidfood 15:30).
+  orderSendMode String?
+  orderBatchAt  String?
+  /// Per venue: { "BEACH_HOUSE": { "account": "123456", "deliveryDays": [1,2,3,4,5,7] } }.
+  /// ISO weekdays (1 = Mon). A venue missing here is never auto-sent.
+  orderVenues   Json?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -97,6 +110,9 @@ model ApprovedSupplierItem {
   invoiceKey   String?
   /// Venues that order it. Empty = every venue (all the order-form rows).
   venues       Venue[]   @default([])
+  /// The supplier's own product code, printed on every emailed order
+  /// (Bidfood will not key an order without it).
+  supplierCode String?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
@@ -1548,6 +1564,8 @@ model PurchaseOrder {
   /// How it went out: EMAIL (the app emailed it) or the channel the chef
   /// placed it on (FRESHO, PHONE...). Null on orders raised in admin.
   placedVia    String?
+  /// Cc on the emailed order (department orders only).
+  emailCc      String?
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
@@ -4469,4 +4487,20 @@ model FnScan {
   updatedAt DateTime @updatedAt
 
   @@map("fn_scan")
+}
+
+/// Ordering reminders (Bidfood's 2:30pm nudge): web push to the iPads and
+/// phones that turned them on from the order pages, per venue. Same VAPID
+/// keys and service worker as the cake and GM alerts.
+model OrderPushSub {
+  id        String   @id @default(cuid())
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  venue     Venue
+  label     String?
+  person    String?
+  createdAt DateTime @default(now())
+
+  @@index([venue])
 }
