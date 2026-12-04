@@ -32,7 +32,7 @@ import { emailSupplierFrom, mergeLines, ORDER_SITES, parseSending, type EmailSup
 
 export { ORDER_SITES, parseSending, emailSupplierFrom, mergeLines }
 export type { EmailSupplier, PendingLine }
-import { addDays, aestParts, batchState, fmtDay, nextDelivery, type Delivery } from "./schedule"
+import { addDays, aestParts, batchState, fmtDay, fmtTime, nextDelivery, type Delivery } from "./schedule"
 import { supplierOrderEmail } from "./supplier-email"
 
 export const SENDING_KEY = "supplierOrderSending"
@@ -327,14 +327,14 @@ export async function dispatchSupplierOrders(p: {
 
       // BATCH: only the cron sends it, at its time.
       if (p.trigger !== "cron") {
-        if (lines.length) report.waiting.push({ supplier: s.name, venue: v, lines: lines.length, reason: `goes at ${cfg.schedule.batchAt}` })
+        if (lines.length) report.waiting.push({ supplier: s.name, venue: v, lines: lines.length, reason: `goes at ${fmtTime(cfg.schedule.batchAt)}` })
         continue
       }
       const st = batchState(cfg.schedule, now, await sentDeliveries(v, s.id, now))
       if (st.state === "send" && lines.length) {
         report.results.push(await raiseAndSend({ supplier: s, venue: v, lines, delivery: st.delivery, by: "Order sheet (3:30pm batch)", live, now }))
       } else if (lines.length) {
-        report.waiting.push({ supplier: s.name, venue: v, lines: lines.length, reason: st.state === "gone" ? `next batch for ${fmtDay(st.next.date)}` : `batch at ${cfg.schedule.batchAt}` })
+        report.waiting.push({ supplier: s.name, venue: v, lines: lines.length, reason: st.state === "gone" ? `next batch for ${fmtDay(st.next.date)}` : `goes at ${fmtTime(cfg.schedule.batchAt)}` })
       }
       if (live && st.state === "waiting") {
         const n = await maybeNudge({ supplier: s, venue: v, delivery: st.delivery, lines: lines.length, now })
@@ -380,8 +380,8 @@ async function maybeNudge(p: { supplier: EmailSupplier; venue: Venue; delivery: 
   await db.appSetting.create({ data: { key, value: p.now.toISOString() } })
   const r = await sendOrderPush(
     p.venue,
-    `${p.supplier.name} order goes at 3:30pm`,
-    `Nothing is approved for ${fmtDay(p.delivery.date)} yet. Approve your section's order before 3:30pm.`
+    `${p.supplier.name} order goes at ${fmtTime(p.supplier.venues[p.venue]?.schedule.batchAt)}`,
+    `Nothing is approved for ${fmtDay(p.delivery.date)} yet. Approve your section's order before ${fmtTime(p.supplier.venues[p.venue]?.schedule.batchAt)}.`
   )
   return { supplier: p.supplier.name, venue: p.venue, deliveryDate: p.delivery.date, ...r }
 }
