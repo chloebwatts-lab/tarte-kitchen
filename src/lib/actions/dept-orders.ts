@@ -9,9 +9,21 @@ import { revalidatePath } from "next/cache"
 import Decimal from "decimal.js"
 import type { OrderDept, Venue } from "@/generated/prisma/client"
 import { ORDER_DEPTS, DEPT_LABEL, deptForItem } from "@/lib/departments"
-import { submitOrder, sendOrderEmail } from "@/lib/actions/orders"
+import { sendOrderEmail } from "@/lib/actions/orders"
+import { orderEmailSnapshot } from "@/lib/orders/order-email"
 import { findOrCreateTodayDraftOrder } from "@/lib/actions/order-checklist"
 import { isManagerAuthed } from "@/lib/manager-auth"
+import { loadOrderInsights, type InsightItem, type OrderInsights, type SupplierOrderInfo } from "@/lib/ordering/insights"
+import {
+  emailOrderTarget,
+  isEmailAddress,
+  isOrderChannel,
+  orderText,
+  placeInstruction,
+  placedViaFor,
+  supplierOrderDryRunForced,
+} from "@/lib/ordering/channels"
+import { VENUE_LABEL } from "@/lib/venues"
 
 // ------------------------------------------------------------------
 // Department ordering.
@@ -78,6 +90,34 @@ export type DeptFormRow = {
   orderedAt: string | null
   /** Par level in packs for this venue, set by the department head. Null = none set. */
   par: number | null
+  /** FORM = order form or quote; INVOICE = the latest price we were charged. */
+  priceSource: "FORM" | "INVOICE"
+  /** INVOICE rows: the invoice date the price is from (yyyy-mm-dd). */
+  priceDate: string | null
+  /** Usual for the day this order lands, at this week's trade. Null = no regular pattern. */
+  usual: number | null
+  /** Suggested packs for that day. Null = no suggestion. */
+  suggested: number | null
+  /** A usual week at this week's trade, for items with no regular day. */
+  weekly: number | null
+  /** Plain-words flags: the sheet says another supplier, cheaper elsewhere, dearer pack. */
+  flags: string[]
+}
+
+/** What the order pages need about each supplier to show the money and the delivery day. */
+export type OrderSupplierInfo = Pick<SupplierOrderInfo, "canonical" | "weekToDate" | "delivery" | "placed">
+
+/**
+ * The money panel. Only for viewers who see prices (managers). Null when
+ * hidden or when Live spend could not be read.
+ */
+export type OrderMoney = {
+  leftToSpend: number | null
+  stillToCome: Array<{ supplier: string; byDay: number[] }>
+  /** Today, 0 = Wed (orderBudget's todayIdx). */
+  todayIdx: number
+  /** Other sections' lines today, not sent yet, per supplier id (dept form only). */
+  otherSections: Record<string, number>
 }
 
 export type DeptForm = {
@@ -93,6 +133,10 @@ export type DeptForm = {
   showPrices: boolean
   /** True for the department head (and the owner): the Par column is editable. */
   canEditPar: boolean
+  /** This week's forecast against a usual week, percent. Null = no forecast. */
+  tradePct: number | null
+  suppliers: Record<string, OrderSupplierInfo>
+  money: OrderMoney | null
 }
 
 export type EodSupplierLine = {
@@ -116,7 +160,13 @@ export type EodSupplierOrder = {
   total: number
   depts: OrderDept[]
   /** Set once this supplier's order has been sent today. */
-  sent: { orderId: string; at: string; by: string | null; emailed: boolean } | null
+  sent: { orderId: string; at: string; by: string | null; emailed: boolean; placedVia: string | null } | null
+  /** Where the app may email this order. Null = the chef places it himself. */
+  emailTo: string | null
+  /** The line telling the chef where this one goes. */
+  placeHow: string
+  /** The order as text, to paste into an app, a text or an email. */
+  orderText: string
 }
 
 export type EodSheet = {
@@ -128,6 +178,9 @@ export type EodSheet = {
   grandTotal: number
   /** False = every price and total arrives as 0. */
   showPrices: boolean
+  tradePct: number | null
+  suppliersInfo: Record<string, OrderSupplierInfo>
+  money: OrderMoney | null
 }
 
 // ─── Shared loaders ─────────────────────────────────────────────────────────
@@ -146,9 +199,10 @@ async function activeDepts(venue: Venue) {
  * Explicit `dept` wins; otherwise the category default keeps brand-new
  * items on somebody's form instead of nowhere.
  */
-async function itemsByDept() {
+async function itemsByDept(venue?: Venue) {
   const items = await db.approvedSupplierItem.findMany({
-    where: { active: true },
+    // Order-form rows are for every venue; invoice-priced rows for the venues that buy them.
+    where: venue ? { active: true, OR: [{ venues: { isEmpty: true } }, { venues: { has: venue } }] } : { active: true },
     include: { supplier: { select: { id: true, name: true } } },
     orderBy: [{ category: "asc" }, { sortOrder: "asc" }, { name: "asc" }],
   })
@@ -171,7 +225,7 @@ export async function getDeptOrderHub(venue: Venue): Promise<DeptHub> {
   const showPrices = await isManagerAuthed()
   const [depts, items, requests] = await Promise.all([
     activeDepts(venue),
-    itemsByDept(),
+    itemsByDept(venue),
     db.deptOrderRequest.findMany({
       where: { venue, requestDate: date },
       include: { lines: { include: { item: { select: { packPrice: true } } } } },
@@ -242,12 +296,12 @@ export async function getDeptForm(params: {
   const date = todayAest()
   const showPrices = await isManagerAuthed()
 
-  const [owner, items, request, pars, tier, person] = await Promise.all([
+  const [owner, items, request, pars, tier, person, others] = await Promise.all([
     db.deptOrderOwner.findUnique({
       where: { venue_dept: { venue, dept } },
       select: { ownerName: true },
     }),
-    itemsByDept(),
+    itemsByDept(venue),
     db.deptOrderRequest.findUnique({
       where: { venue_dept_requestDate: { venue, dept, requestDate: date } },
       include: { lines: true },
@@ -255,6 +309,11 @@ export async function getDeptForm(params: {
     db.deptItemPar.findMany({ where: { venue }, select: { approvedItemId: true, par: true } }),
     getTier(),
     getPerson(),
+    // Other sections' lines today, not ordered yet: they count against the week too.
+    db.deptOrderLine.findMany({
+      where: { orderedAt: null, request: { venue, requestDate: date, dept: { not: dept } } },
+      select: { quantity: true, item: { select: { supplierId: true, packPrice: true } } },
+    }),
   ])
 
   const lineByItem = new Map((request?.lines ?? []).map((l) => [l.approvedItemId, l]))
@@ -265,10 +324,18 @@ export async function getDeptForm(params: {
     tier,
   })
 
-  const rows: DeptFormRow[] = items
-    .filter((it) => it.resolvedDept === dept)
+  const mine = items.filter((it) => it.resolvedDept === dept)
+  const insights = await safeInsights({
+    venue,
+    items: items.map(toInsightItem),
+    rowIds: mine.map((it) => it.id),
+    withMoney: showPrices,
+  })
+
+  const rows: DeptFormRow[] = mine
     .map((it) => {
       const line = lineByItem.get(it.id)
+      const ins = insights?.rows[it.id]
       return {
         approvedItemId: it.id,
         name: it.name,
@@ -283,8 +350,20 @@ export async function getDeptForm(params: {
         enteredBy: line?.enteredBy ?? null,
         orderedAt: line?.orderedAt?.toISOString() ?? null,
         par: parByItem.get(it.id) ?? null,
+        priceSource: it.priceSource === "INVOICE" ? ("INVOICE" as const) : ("FORM" as const),
+        priceDate: it.priceDate ? it.priceDate.toISOString().slice(0, 10) : null,
+        usual: ins?.usual ?? null,
+        suggested: ins?.suggested ?? null,
+        weekly: ins?.weekly ?? null,
+        flags: ins?.flags ?? [],
       }
     })
+
+  const otherSections: Record<string, number> = {}
+  for (const l of others) {
+    const sid = l.item.supplierId
+    otherSections[sid] = (otherSections[sid] ?? 0) + Number(l.quantity) * Number(l.item.packPrice)
+  }
 
   return {
     venue,
@@ -297,7 +376,47 @@ export async function getDeptForm(params: {
     rows,
     showPrices,
     canEditPar,
+    tradePct: insights?.tradePct ?? null,
+    suppliers: supplierInfo(insights),
+    money: showPrices && insights?.money ? { ...insights.money, todayIdx: insights.todayIdx, otherSections } : null,
   }
+}
+
+type LoadedItem = Awaited<ReturnType<typeof itemsByDept>>[number]
+
+function toInsightItem(it: LoadedItem): InsightItem {
+  return {
+    id: it.id,
+    supplierId: it.supplier.id,
+    supplierName: it.supplier.name,
+    supplier: it.supplier.name,
+    name: it.name,
+    packSize: it.packSize,
+    packPrice: Number(it.packPrice),
+    unit: it.unit,
+    unitPrice: it.unitPrice == null ? null : Number(it.unitPrice),
+    priceSource: it.priceSource,
+    invoiceKey: it.invoiceKey,
+    notes: it.notes,
+  }
+}
+
+/** Suggestions and money are extras: a failure there never stops anyone ordering. */
+async function safeInsights(p: Parameters<typeof loadOrderInsights>[0]): Promise<OrderInsights | null> {
+  try {
+    return await loadOrderInsights(p)
+  } catch (e) {
+    console.error("[dept-orders] order insights failed", e)
+    return null
+  }
+}
+
+function supplierInfo(ins: OrderInsights | null): Record<string, OrderSupplierInfo> {
+  const out: Record<string, OrderSupplierInfo> = {}
+  for (const [id, s] of Object.entries(ins?.suppliers ?? {})) {
+    out[id] = { canonical: s.canonical, weekToDate: s.weekToDate, delivery: s.delivery, placed: s.placed }
+  }
+  return out
 }
 
 /**
@@ -501,13 +620,26 @@ export async function reopenDeptRequest(params: {
  */
 export async function getEodSheet(venue: Venue): Promise<EodSheet> {
   await assertPage("/kitchen/order/sheet")
-  const sheet = await buildEodSheet(venue)
-  if (await isManagerAuthed()) return sheet
-  return {
+  const [sheet, manager, items] = await Promise.all([buildEodSheet(venue), isManagerAuthed(), itemsByDept(venue)])
+  const insights = await safeInsights({
+    venue,
+    items: items.map(toInsightItem),
+    rowIds: [],
+    withMoney: manager,
+  })
+  const withInsights: EodSheet = {
     ...sheet,
+    tradePct: insights?.tradePct ?? null,
+    suppliersInfo: supplierInfo(insights),
+    money: manager && insights?.money ? { ...insights.money, todayIdx: insights.todayIdx, otherSections: {} } : null,
+  }
+  if (manager) return withInsights
+  return {
+    ...withInsights,
     showPrices: false,
     grandTotal: 0,
-    suppliers: sheet.suppliers.map((s) => ({
+    money: null,
+    suppliers: withInsights.suppliers.map((s) => ({
       ...s,
       total: 0,
       lines: s.lines.map((l) => ({ ...l, packPrice: 0, lineTotal: 0 })),
@@ -517,14 +649,19 @@ export async function getEodSheet(venue: Venue): Promise<EodSheet> {
 
 async function buildEodSheet(venue: Venue): Promise<EodSheet> {
   const date = todayAest()
-  const [depts, items, requests] = await Promise.all([
+  const [depts, requests] = await Promise.all([
     activeDepts(venue),
-    itemsByDept(),
     db.deptOrderRequest.findMany({
       where: { venue, requestDate: date },
       include: { lines: true },
     }),
   ])
+  // Every item on today's lines, switched off since or not: a line that
+  // is on the sheet must be able to go.
+  const items = await db.approvedSupplierItem.findMany({
+    where: { id: { in: [...new Set(requests.flatMap((r) => r.lines.map((l) => l.approvedItemId)))] } },
+    include: { supplier: { select: { id: true, name: true } } },
+  })
 
   const reqByDept = new Map(requests.map((r) => [r.dept, r]))
   const waitingOn = depts
@@ -589,6 +726,9 @@ async function buildEodSheet(venue: Venue): Promise<EodSheet> {
             email: true,
             deliveryDays: true,
             orderCutoffHour: true,
+            orderChannel: true,
+            orderEmail: true,
+            orderNote: true,
           },
         })
       : Promise.resolve([]),
@@ -606,8 +746,11 @@ async function buildEodSheet(venue: Venue): Promise<EodSheet> {
         submittedAt: true,
         submittedBy: true,
         emailSentAt: true,
+        placedVia: true,
         subtotal: true,
-        supplier: { select: { name: true, email: true, deliveryDays: true, orderCutoffHour: true } },
+        supplier: {
+          select: { name: true, email: true, deliveryDays: true, orderCutoffHour: true, orderChannel: true, orderNote: true },
+        },
       },
     }),
   ])
@@ -626,9 +769,15 @@ async function buildEodSheet(venue: Venue): Promise<EodSheet> {
       const deptsHere = [
         ...new Set(lines.flatMap((l) => l.contributions.map((c) => c.dept))),
       ]
+      const supplierName = meta?.name ?? sup.name
+      const channel = {
+        orderChannel: meta?.orderChannel ?? null,
+        orderEmail: meta?.orderEmail ?? null,
+        orderNote: meta?.orderNote ?? null,
+      }
       return {
         supplierId: id,
-        supplierName: meta?.name ?? sup.name,
+        supplierName,
         supplierEmail: meta?.email ?? null,
         deliveryDays: meta?.deliveryDays ?? [],
         orderCutoffHour: meta?.orderCutoffHour ?? null,
@@ -636,6 +785,13 @@ async function buildEodSheet(venue: Venue): Promise<EodSheet> {
         total: Math.round(lines.reduce((s, l) => s + l.lineTotal, 0) * 100) / 100,
         depts: deptsHere,
         sent: null,
+        emailTo: emailOrderTarget(channel),
+        placeHow: placeInstruction(channel),
+        orderText: orderText({
+          supplierName,
+          venueLabel: VENUE_LABEL[venue].replace(/\s*\(.*\)$/, ""),
+          lines: lines.map((l) => ({ name: l.name, packSize: l.packSize, quantity: l.quantity })),
+        }),
       }
     })
     .sort((a, b) => a.supplierName.localeCompare(b.supplierName))
@@ -657,7 +813,11 @@ async function buildEodSheet(venue: Venue): Promise<EodSheet> {
         at: o.submittedAt.toISOString(),
         by: o.submittedBy,
         emailed: o.emailSentAt != null,
+        placedVia: o.placedVia,
       },
+      emailTo: null,
+      placeHow: placeInstruction({ orderChannel: o.supplier.orderChannel, orderNote: o.supplier.orderNote }),
+      orderText: "",
     })
   }
 
@@ -671,22 +831,45 @@ async function buildEodSheet(venue: Venue): Promise<EodSheet> {
         suppliers.filter((s) => !s.sent).reduce((s, x) => s + x.total, 0) * 100
       ) / 100,
     showPrices: true,
+    tradePct: null,
+    suppliersInfo: {},
+    money: null,
   }
 }
 
 /**
- * Turn one supplier's approved department lines into a purchase order and
- * send it. Lines are stamped so they can't go out on a second order.
+ * Turn one supplier's approved department lines into a purchase order, on
+ * the chef's tap. Lines are stamped so they can't go out on a second order.
+ *
+ * Two ways it goes (src/lib/ordering/channels.ts):
+ *  - "email": the app emails it, only when the supplier's channel is EMAIL
+ *    with an order address on file. Never to Supplier.email, which is
+ *    usually where the invoices come from.
+ *  - "placed": the chef has placed it himself (Fresho, Ordermentum, a web
+ *    shop, a call). The order is recorded with how it went; nothing is sent.
  *
  * `force` skips the "every department is in" gate, for when a section has
  * gone home without approving and the supplier cutoff is now.
+ *
+ * `dryRun` (or SUPPLIER_ORDER_DRY_RUN=1) writes nothing and sends nothing:
+ * it returns what would have gone, for testing on the real sheet.
  */
 export async function sendSupplierOrder(params: {
   venue: Venue
   supplierId: string
   by: string
   force?: boolean
-}): Promise<{ ok: boolean; error?: string; emailed?: boolean; to?: string | null }> {
+  mode?: "email" | "placed"
+  dryRun?: boolean
+}): Promise<{
+  ok: boolean
+  error?: string
+  emailed?: boolean
+  to?: string | null
+  dryRun?: boolean
+  preview?: string
+  placedVia?: string
+}> {
   await assertPage("/kitchen/order/sheet")
   const by = params.by.trim()
   if (!by) return { ok: false, error: "Put your name in first" }
@@ -702,6 +885,29 @@ export async function sendSupplierOrder(params: {
   )
   if (!supplier || supplier.lines.length === 0)
     return { ok: false, error: "Nothing to send for that supplier" }
+
+  const mode = params.mode ?? (supplier.emailTo ? "email" : "placed")
+  if (mode === "email" && !supplier.emailTo)
+    return {
+      ok: false,
+      error: `No order email on file for ${supplier.supplierName}. Place it yourself, then tap Placed.`,
+    }
+  const channel = await db.supplier.findUnique({
+    where: { id: params.supplierId },
+    select: { orderChannel: true },
+  })
+  const placedVia = mode === "email" ? "EMAIL" : placedViaFor(channel?.orderChannel ?? null)
+
+  if (params.dryRun || supplierOrderDryRunForced()) {
+    return {
+      ok: true,
+      dryRun: true,
+      emailed: false,
+      to: mode === "email" ? supplier.emailTo : null,
+      preview: supplier.orderText,
+      placedVia,
+    }
+  }
 
   const orderId = await findOrCreateTodayDraftOrder(params.supplierId, params.venue)
 
@@ -760,7 +966,7 @@ export async function sendSupplierOrder(params: {
   })
 
   // Stamp the department lines BEFORE submitting. If something falls over
-  // between the two, this order is left to finish in admin — where the other
+  // between the two, this order is left to finish in admin, where the other
   // order leaves the lines unstamped and free to go out on a second order.
   // A duplicate delivery costs money; an order needing one more click doesn't.
   await db.deptOrderLine.updateMany({
@@ -768,22 +974,110 @@ export async function sendSupplierOrder(params: {
     data: { purchaseOrderId: orderId, orderedAt: new Date() },
   })
 
-  await submitOrder({ orderId, by })
+  // Submit in ONE write, with the order address (never the invoice sender
+  // that the admin submit copies from Supplier.email) and how it went. A
+  // placed order has no address, so nothing can ever email it.
+  await submitDeptOrder({ orderId, by, emailTo: mode === "email" ? supplier.emailTo : null, placedVia })
 
   let emailed = false
   let to: string | null = null
-  try {
-    const res = await sendOrderEmail({ orderId })
-    emailed = true
-    to = res.to
-  } catch {
-    emailed = false
+  if (mode === "email") {
+    try {
+      const res = await sendOrderEmail({ orderId })
+      emailed = true
+      to = res.to
+    } catch {
+      emailed = false
+    }
   }
 
   revalidatePath("/kitchen/order")
   revalidatePath("/kitchen/order/sheet")
   revalidatePath("/orders")
-  return { ok: true, emailed, to }
+  return { ok: true, emailed, to, placedVia }
+}
+
+/**
+ * Mark a department order SUBMITTED with its email snapshot, its order
+ * address and how it was placed, in one update. Not exported, so it is
+ * never a server action anyone can call.
+ */
+async function submitDeptOrder(p: { orderId: string; by: string; emailTo: string | null; placedVia: string }) {
+  const order = await db.purchaseOrder.findUnique({
+    where: { id: p.orderId },
+    include: {
+      supplier: { select: { name: true } },
+      lines: { include: { ingredient: { select: { name: true, supplierProductCode: true } } } },
+    },
+  })
+  if (!order) throw new Error("Order not found")
+  if (order.status !== "DRAFT") throw new Error("Order is not a draft")
+  const { subject, body } = orderEmailSnapshot(order)
+  await db.purchaseOrder.update({
+    where: { id: p.orderId },
+    data: {
+      status: "SUBMITTED",
+      submittedAt: new Date(),
+      submittedBy: p.by,
+      emailSubject: subject,
+      emailTo: p.emailTo,
+      emailBody: body,
+      placedVia: p.placedVia,
+    },
+  })
+}
+
+// ─── Admin: how each supplier takes orders ──────────────────────────────────
+
+export type SupplierChannelRow = {
+  id: string
+  name: string
+  orderChannel: string | null
+  orderEmail: string | null
+  orderNote: string | null
+  /** Where the invoices come from: shown so nobody mistakes it for the order address. */
+  invoiceEmail: string | null
+}
+
+export async function listSupplierChannels(): Promise<SupplierChannelRow[]> {
+  await assertTier("SENIOR")
+  const rows = await db.supplier.findMany({
+    where: { approvedItems: { some: { active: true } } },
+    select: { id: true, name: true, orderChannel: true, orderEmail: true, orderNote: true, email: true },
+    orderBy: { name: "asc" },
+  })
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    orderChannel: r.orderChannel,
+    orderEmail: r.orderEmail,
+    orderNote: r.orderNote,
+    invoiceEmail: r.email,
+  }))
+}
+
+export async function setSupplierChannel(params: {
+  supplierId: string
+  orderChannel: string | null
+  orderEmail: string | null
+  orderNote: string | null
+}): Promise<{ ok: boolean; error?: string }> {
+  await assertTier("SENIOR")
+  const channel = params.orderChannel && isOrderChannel(params.orderChannel) ? params.orderChannel : null
+  const email = params.orderEmail?.trim() || null
+  if (email && !isEmailAddress(email)) return { ok: false, error: "That order email doesn't look right" }
+  if (channel === "EMAIL" && !email) return { ok: false, error: "Email ordering needs the order address" }
+  await db.supplier.update({
+    where: { id: params.supplierId },
+    data: {
+      orderChannel: channel,
+      orderEmail: email,
+      orderNote: params.orderNote?.trim().slice(0, 200) || null,
+    },
+  })
+  revalidatePath("/order-departments")
+  revalidatePath("/kitchen/order/sheet")
+  return { ok: true }
 }
 
 // ─── Admin: owners and item assignment ──────────────────────────────────────

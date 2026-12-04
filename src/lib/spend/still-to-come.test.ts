@@ -130,3 +130,15 @@ test("an out-of-range day is clamped, and the input rows are not changed", () =>
   assert.deepEqual(early, usualStillToCome({ history: BURLEIGH, weeks: ALL_WEEKS, scale: 1, todayIdx: WED, invoiced: none }))
   assert.deepEqual(BURLEIGH, copy)
 })
+
+test("byDay: the order pages' per-day usual, zero for days gone and days already invoiced, adding to the row", () => {
+  const r = usualStillToCome({ history: BURLEIGH, weeks: ALL_WEEKS, scale: 1, todayIdx: MON, invoiced: new Map([["Bidfood", new Set([MON])]]) })!
+  const bid = r.rows.find((x) => x.supplier === "Bidfood")!
+  // Friday is gone, Monday is invoiced, Tuesday is still to come
+  assert.deepEqual(bid.byDay, [0, 0, 0, 0, 0, 0, 350])
+  for (const row of r.rows) {
+    assert.equal(row.byDay?.length, 7)
+    const sum = Math.round((row.byDay ?? []).reduce((a, b) => a + b, 0) * 100) / 100
+    assert.equal(sum, row.amount, row.supplier)
+  }
+})

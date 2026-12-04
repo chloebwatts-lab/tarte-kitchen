@@ -52,14 +52,15 @@ export default async function EodOrderSheetPage({
         <p className="mt-2 max-w-2xl text-[16px] leading-snug text-[var(--tk-ink-soft)]">
           Every section&apos;s approved list for {venueLabel}, regrouped by
           supplier. Each supplier gets one order covering all sections. Check
-          it, then send.
+          it, then send it, or place it in the supplier&apos;s app and tap
+          Placed.
         </p>
         <p className="mt-1 text-[14px] text-[var(--tk-ink-soft)]">
           {sheet.dateLabel}
         </p>
       </div>
 
-      <DeptOrderSheet initialSheet={sheet} />
+      <DeptOrderSheet initialSheet={sheet} dryRun={sp.dry === "1"} />
     </div>
   )
 }

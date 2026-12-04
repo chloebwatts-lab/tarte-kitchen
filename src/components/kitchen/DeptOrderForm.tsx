@@ -24,6 +24,9 @@ import {
 } from "@/lib/actions/dept-orders"
 import { DEPT_LABEL } from "@/lib/departments"
 import { useRememberedName } from "@/components/kitchen/use-remembered-name"
+import { orderBudget, type OrderPart } from "@/lib/ordering/budget"
+import { aboveUsual } from "@/lib/ordering/usual"
+import { fmtQty } from "@/lib/ordering/channels"
 
 /**
  * One department's order form. Everything that department orders, across
@@ -57,6 +60,41 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
   const total = added.reduce((s, r) => s + (r.quantity ?? 0) * r.packPrice, 0)
   // Managers only. Without the managers password the prices arrive as 0.
   const showPrices = initialForm.showPrices
+  const suppliers = initialForm.suppliers
+  const supplierIdByName = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const r of initialForm.rows) m.set(r.supplierName, r.supplierId)
+    return m
+  }, [initialForm.rows])
+
+  // Left this week, live as quantities change: Live spend's figure, plus
+  // the usual delivery each supplier's order stands in for, minus the order
+  // (this section, other sections' lines today, and orders placed but not
+  // invoiced yet). src/lib/ordering/budget.ts.
+  const money = initialForm.money
+  const budget = useMemo(() => {
+    if (!money) return null
+    const bySupplier = new Map<string, number>()
+    for (const r of added) {
+      if (r.orderedAt) continue
+      bySupplier.set(r.supplierId, (bySupplier.get(r.supplierId) ?? 0) + (r.quantity ?? 0) * r.packPrice)
+    }
+    for (const [sid, amt] of Object.entries(money.otherSections)) bySupplier.set(sid, (bySupplier.get(sid) ?? 0) + amt)
+    const parts: OrderPart[] = []
+    for (const [sid, amount] of bySupplier) {
+      const info = suppliers[sid]
+      parts.push({
+        supplier: info?.canonical ?? sid,
+        amount,
+        deliveryIdx: info?.delivery?.idx ?? null,
+        nextWeek: info?.delivery?.nextWeek ?? false,
+      })
+    }
+    for (const [sid, info] of Object.entries(suppliers)) {
+      for (const p of info.placed) parts.push({ supplier: info.canonical ?? sid, ...p })
+    }
+    return orderBudget({ leftToSpend: money.leftToSpend, stillToCome: money.stillToCome, parts, todayIdx: money.todayIdx })
+  }, [money, added, suppliers])
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -328,6 +366,14 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
 
       {error && <ErrorStrip message={error} />}
 
+      {initialForm.tradePct != null && Math.abs(initialForm.tradePct) >= 3 ? (
+        <div className="rounded-[16px] bg-[var(--tk-bg)] px-4 py-3 text-[14px] leading-snug text-[var(--tk-charcoal)]">
+          This week&apos;s forecast is {Math.abs(initialForm.tradePct)}%{" "}
+          {initialForm.tradePct < 0 ? "below" : "above"} a usual week, so the
+          suggested amounts are {initialForm.tradePct < 0 ? "lower" : "higher"} than usual.
+        </div>
+      ) : null}
+
       {/* Search + filter */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-[200px] flex-1">
@@ -369,10 +415,22 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
         </div>
       )}
 
-      {groups.map(([supplierName, supplierRows]) => (
+      {groups.map(([supplierName, supplierRows]) => {
+        const info = suppliers[supplierIdByName.get(supplierName) ?? ""]
+        const groupTotal = supplierRows.reduce((s, r) => s + (r.quantity ?? 0) * r.packPrice, 0)
+        return (
         <div key={supplierName} className="space-y-2">
-          <div className="tk-caps px-1" style={{ color: "var(--tk-ink-mute)" }}>
-            {supplierName}
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 px-1">
+            <div className="tk-caps" style={{ color: "var(--tk-ink-mute)" }}>
+              {supplierName}
+            </div>
+            <div className="text-[12px] text-[var(--tk-ink-soft)] tabular-nums">
+              {info?.delivery ? `Lands ${info.delivery.nextWeek && info.delivery.label !== "tomorrow" ? `next ${info.delivery.label}` : info.delivery.label}` : ""}
+              {showPrices && info?.weekToDate != null
+                ? `${info?.delivery ? " · " : ""}$${Math.round(info.weekToDate).toLocaleString("en-AU")} this week so far`
+                : ""}
+              {showPrices && groupTotal > 0 ? ` · this order $${groupTotal.toFixed(2)}` : ""}
+            </div>
           </div>
           <div className="overflow-hidden rounded-[18px] border border-[var(--tk-line)] bg-white">
             <div className="flex items-center gap-3 border-b border-[var(--tk-line)] bg-[var(--tk-bg)] px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--tk-ink-mute)]">
@@ -401,7 +459,10 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
                       </div>
                       {showPrices ? (
                         <div className="mt-0.5 text-[13px] text-[var(--tk-ink-soft)] tabular-nums">
-                          ${row.packPrice.toFixed(2)} a pack
+                          ${row.packPrice.toFixed(2)} {row.priceSource === "INVOICE" ? perPack(row.packSize) : "a pack"}
+                          {row.priceSource === "INVOICE" && row.priceDate ? (
+                            <span title="The last price we were charged, not a quote"> · invoice price {shortDate(row.priceDate)}</span>
+                          ) : null}
                           {qty > 0
                             ? ` · $${(qty * row.packPrice).toFixed(2)}`
                             : ""}
@@ -412,6 +473,16 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
                           {row.enteredBy}
                         </div>
                       ) : null}
+                      <UsualLine
+                        row={row}
+                        qty={qty}
+                        dayLabel={suppliers[row.supplierId]?.delivery?.label ?? null}
+                        canAdd={!sent}
+                        onAdd={(n) => {
+                          patch(row.approvedItemId, { quantity: n, enteredBy: name.trim() || row.enteredBy })
+                          persist(row, { quantity: n })
+                        }}
+                      />
                     </div>
 
                     {canEditPar ? (
@@ -504,7 +575,8 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
             })}
           </div>
         </div>
-      ))}
+        )
+      })}
 
       {/* Notes for the head and the order sheet */}
       <div className="rounded-[18px] border border-[var(--tk-line)] bg-white px-4 py-3.5">
@@ -547,6 +619,23 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
               {showPrices ? ` · $${total.toFixed(2)}` : ""}
             </div>
           </div>
+          {budget && budget.leftAfter != null ? (
+            <div
+              className="min-w-[180px] rounded-[14px] px-4 py-2"
+              style={budget.over ? { background: "#fbe9e7", color: "#b3261e" } : { background: "var(--tk-bg)", color: "var(--tk-charcoal)" }}
+            >
+              <div className="text-[12px] font-semibold uppercase tracking-widest" style={{ opacity: 0.75 }}>
+                {budget.over ? "Over budget this week" : "Left this week"}
+              </div>
+              <div className="text-[20px] font-semibold tabular-nums">
+                {budget.over ? "-" : ""}${Math.abs(Math.round(budget.leftAfter)).toLocaleString("en-AU")}
+              </div>
+              <div className="text-[11px] leading-tight" style={{ opacity: 0.75 }}>
+                after today&apos;s orders and the usual deliveries still to come
+                {budget.nextWeek > 0 ? `. $${Math.round(budget.nextWeek).toLocaleString("en-AU")} lands next week` : ""}
+              </div>
+            </div>
+          ) : null}
           {added.length === 0 ? (
             <button
               onClick={() => handleApprove(true)}
@@ -573,6 +662,76 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+/** "$5.85 a bunch", "$26.00 a kg". */
+function perPack(packSize: string | null): string {
+  const p = (packSize ?? "").trim()
+  if (!p) return "a pack"
+  if (p === "each") return "each"
+  return `a ${p}`
+}
+
+function shortDate(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`)
+  return d.toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: "UTC" })
+}
+
+/**
+ * Under the item: the usual for the day this order lands and a one-tap
+ * "add the suggestion", then any flags. Amounts only, never dollars.
+ */
+function UsualLine({
+  row,
+  qty,
+  dayLabel,
+  canAdd,
+  onAdd,
+}: {
+  row: DeptFormRow
+  qty: number
+  dayLabel: string | null
+  canAdd: boolean
+  onAdd: (n: number) => void
+}) {
+  const unit = row.priceSource === "INVOICE" && /^(kg|L)$/i.test(row.packSize ?? "") ? ` ${row.packSize}` : ""
+  const day = dayLabel
+  const above = aboveUsual(qty, { usual: row.usual, suggested: row.suggested, weekly: row.weekly })
+  const usualText =
+    row.usual != null
+      ? `Usual for ${day ?? "the next delivery"} is about ${fmtQty(Math.round(row.usual * 10) / 10)}${unit}`
+      : row.weekly != null
+        ? `Usually about ${fmtQty(Math.round(row.weekly * 10) / 10)}${unit} a week`
+        : null
+  if (!usualText && row.flags.length === 0) return null
+  return (
+    <div className="mt-1 space-y-1 text-[13px] leading-snug">
+      {usualText ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[var(--tk-ink-soft)]">
+          <span>{usualText}</span>
+          {canAdd && qty === 0 && row.suggested != null ? (
+            <button
+              onClick={() => onAdd(row.suggested as number)}
+              className="rounded-full border border-[var(--tk-line)] bg-white px-2.5 py-0.5 text-[12px] font-semibold text-[var(--tk-charcoal)]"
+            >
+              Add {fmtQty(row.suggested)}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {above ? (
+        <div className="font-medium" style={{ color: "#8a6d1f" }}>
+          {fmtQty(qty)}{unit} is well above the usual {fmtQty(Math.round(above.base * 10) / 10)}
+          {above.per === "week" ? " a week" : ""}. Check before it goes.
+        </div>
+      ) : null}
+      {row.flags.map((f) => (
+        <div key={f} className="font-medium" style={{ color: "#8a6d1f" }}>
+          {f}
+        </div>
+      ))}
     </div>
   )
 }

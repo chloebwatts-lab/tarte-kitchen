@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache"
 import { Venue } from "@/generated/prisma/client"
 import { SINGLE_VENUES } from "@/lib/venues"
 import { sendEmail } from "@/lib/gmail/send"
+import { orderEmailSnapshot } from "@/lib/orders/order-email"
 import Decimal from "decimal.js"
 
 // ============================================================================
@@ -580,31 +581,7 @@ export async function submitOrder(params: {
   // Build a deterministic plain-text email body. We save this snapshot on
   // the order so the copy the supplier received lives alongside the PO,
   // handy when they query "I got 12 kg of flour, not 10" next week.
-  const subject = `Order: ${order.supplier.name}: ${order.orderDate
-    .toISOString()
-    .split("T")[0]}`
-  const bodyLines = [
-    `Hi ${order.supplier.name},`,
-    ``,
-    `Please deliver the below to Tarte (${order.venue.replace(/_/g, " ")}):`,
-    ``,
-    ...order.lines.map((l) => {
-      const code = l.ingredient?.supplierProductCode
-        ? ` [${l.ingredient.supplierProductCode}]`
-        : ""
-      const label = l.ingredient?.name ?? l.description ?? "(unlinked item)"
-      return `  ${Number(l.quantity)} ${l.unit} × ${label}${code}`
-    }),
-    ``,
-    `Total (ex GST): $${Number(order.subtotal).toFixed(2)}`,
-    order.expectedDate
-      ? `Required by: ${order.expectedDate.toISOString().split("T")[0]}`
-      : "",
-    ``,
-    `Thanks,`,
-    `Tarte`,
-  ].filter(Boolean)
-  const body = bodyLines.join("\n")
+  const { subject, body } = orderEmailSnapshot(order)
 
   await db.purchaseOrder.update({
     where: { id: params.orderId },

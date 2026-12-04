@@ -34,6 +34,10 @@ export interface StillToComeRow {
   amount: number
   /// Trading days it usually still lands on, in week order
   days: string[]
+  /// The usual still to come per trading day (0 = Wed), ex GST, 0 for days
+  /// gone or already invoiced. The order pages read the day an order lands
+  /// on (src/lib/ordering/budget.ts). Optional for older fixtures.
+  byDay?: number[]
 }
 
 export interface StillToCome {
@@ -97,6 +101,7 @@ export function usualStillToCome(input: {
       supplier,
       amount,
       days: perDay.flatMap((v, i) => (v >= STILL_TO_COME_MIN_ROW ? [TRADING_DAY_NAMES[i]] : [])),
+      byDay: perDay.map(cents),
     })
   }
   rows.sort((a, b) => b.amount - a.amount || a.supplier.localeCompare(b.supplier))

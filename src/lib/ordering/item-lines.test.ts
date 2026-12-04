@@ -1,0 +1,45 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { linesByItem, type ItemForLines } from "./item-lines"
+import type { InvoiceItemLine } from "./invoice-items"
+
+const d = (iso: string) => new Date(`${iso}T00:00:00Z`)
+function line(p: Partial<InvoiceItemLine> & { supplierId: string; supplierName: string; description: string }): InvoiceItemLine {
+  const invoiceDate = p.invoiceDate ?? d("2026-11-20")
+  return { createdAt: invoiceDate, invoiceDate, productCode: null, unit: "ea", quantity: 2, unitPrice: 10, lineTotal: 20, ...p }
+}
+function item(p: Partial<ItemForLines> & { id: string; supplierId: string; supplierName: string; name: string }): ItemForLines {
+  return { packPrice: 10, unit: null, unitPrice: null, priceSource: "FORM", invoiceKey: null, ...p }
+}
+
+test("an invoice-priced item takes its own product's lines by key", () => {
+  const items = [item({ id: "coffee", supplierId: "pr", supplierName: "Parallel Roasters", name: "TARTE BLEND BULK 1KG", priceSource: "INVOICE", invoiceKey: "code:BL-TARTE-BULK1KG" })]
+  const lines = [
+    line({ supplierId: "pr", supplierName: "Parallel Roasters", description: "TARTE BLEND BULK 1KG", productCode: "BL-TARTE-BULK1KG", unit: "kg", quantity: 48, unitPrice: 26, lineTotal: 1248 }),
+    line({ supplierId: "pr", supplierName: "Parallel Roasters", description: "DECAF | ESPRESSO 1kg", productCode: "SO-DECA001-1KG", unit: "kg", quantity: 3, unitPrice: 36, lineTotal: 108 }),
+  ]
+  const m = linesByItem(items, lines)
+  assert.deepEqual(m.get("coffee")?.map((l) => l.qty), [48])
+})
+
+test("an order-form item matches its supplier's invoice lines by name, brand and price", () => {
+  const items = [
+    item({ id: "pb", supplierId: "bid", supplierName: "Bidfood", name: "Peanut Butter Smooth (Bega)", packPrice: 21.5 }),
+    item({ id: "bu", supplierId: "bid", supplierName: "Bidfood", name: "Butter Salted (Anchor)", packPrice: 88.84 }),
+  ]
+  const lines = [
+    line({ supplierId: "bid", supplierName: "Bidfood", description: "PEANUT BUTTER SMOOTH BEGA 2kg", productCode: "123", unit: "TUB", quantity: 3, unitPrice: 21.9, lineTotal: 65.7 }),
+    line({ supplierId: "bid", supplierName: "Bidfood", description: "BUTTER SALTED ANCHOR 5kg", productCode: "456", unit: "CTN", quantity: 1, unitPrice: 88.84, lineTotal: 88.84 }),
+    // another supplier's peanut butter never counts for Bidfood's row
+    line({ supplierId: "prov", supplierName: "The Provedores", description: "PEANUT BUTTER SMOOTH BEGA 2kg", unit: "ea", quantity: 9, unitPrice: 21, lineTotal: 189 }),
+  ]
+  const m = linesByItem(items, lines)
+  assert.deepEqual(m.get("pb")?.map((l) => l.qty), [3])
+  assert.deepEqual(m.get("bu")?.map((l) => l.qty), [1])
+})
+
+test("a different pack (price well outside 1.5x) is not the form item", () => {
+  const items = [item({ id: "pk", supplierId: "fx", supplierName: "Fermex", name: "Pistachio Kernels Raw 13.61kg", packPrice: 520 })]
+  const lines = [line({ supplierId: "fx", supplierName: "Fermex", description: "PISTACHIO KERNELS 3KG", unit: "BAG", quantity: 1, unitPrice: 115, lineTotal: 115 })]
+  assert.equal(linesByItem(items, lines).get("pk"), undefined)
+})

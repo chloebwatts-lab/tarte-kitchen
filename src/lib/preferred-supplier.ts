@@ -102,26 +102,44 @@ function unitKey(unit: string | null): string {
  * (two shared words, or half of the smaller name). "Peanut Butter" must not
  * pair with "Butter Unsalted" on the single word "butter".
  */
+/**
+ * How plainly two names are the same product, 0 when they are not: two
+ * shared product words with at least one that names the product ("sugar
+ * caster", "olive oil"), or both names are the one same word ("Oregano").
+ * Shared category words alone ("cheese shredded", "milk uht", "cups cold")
+ * do not make it the same product. The score is the overlap of the two
+ * names' product words (1 = the same words).
+ */
+export function sameProductScore(aName: string, bName: string): number {
+  const mine = productTokens(aName)
+  if (mine.size === 0) return 0
+  const theirs = productTokens(bName)
+  let shared = 0
+  let specific = 0
+  for (const t of mine) {
+    if (!theirs.has(t)) continue
+    shared++
+    if (!isGeneric(t)) specific++
+  }
+  const qualifies = (shared >= 2 && specific >= 1) || (shared === 1 && mine.size === 1 && theirs.size === 1)
+  if (!qualifies) return 0
+  return shared / (mine.size + theirs.size - shared)
+}
+
+/**
+ * Pair an avoided row with the active row it should be replaced by: same
+ * unit, and enough shared product words that it is plainly the same thing
+ * (sameProductScore). "Peanut Butter" must not pair with "Butter Unsalted"
+ * on the single word "butter".
+ */
 export function bestReplacement(row: FormRow, candidates: FormRow[]): FormRow | null {
-  const mine = productTokens(row.name)
-  if (mine.size === 0) return null
   let best: FormRow | null = null
   let bestScore = 0
   for (const c of candidates) {
     if (!c.active || c.id === row.id) continue
     if (unitKey(c.unit) !== unitKey(row.unit)) continue
-    const theirs = productTokens(c.name)
-    let shared = 0
-    for (const t of mine) if (theirs.has(t)) shared++
-    // Two shared product words with at least one that names the product
-    // ("sugar caster", "olive oil"), or both names are the one same word
-    // ("Oregano"). Shared category words alone ("cheese shredded", "milk
-    // uht", "cups cold") do not make it the same product.
-    let specific = 0
-    for (const t of mine) if (theirs.has(t) && !isGeneric(t)) specific++
-    const qualifies = (shared >= 2 && specific >= 1) || (shared === 1 && mine.size === 1 && theirs.size === 1)
-    if (!qualifies) continue
-    const jaccard = shared / (mine.size + theirs.size - shared)
+    const jaccard = sameProductScore(row.name, c.name)
+    if (jaccard === 0) continue
     // Tie-break on the cheaper per-unit price so the recommendation is the
     // best of the matching active rows, not the first one seen.
     const price = c.unitPrice == null ? Number.POSITIVE_INFINITY : netPrice(c.unitPrice, rebateFor(c.supplier))

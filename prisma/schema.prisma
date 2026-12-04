@@ -38,6 +38,15 @@ model Supplier {
   /// Hour-of-day (0–23, local time) after which orders placed get pushed
   /// to the next delivery day. Null = no cutoff modelled.
   orderCutoffHour Int?
+  /// How this supplier takes our orders (src/lib/ordering/channels.ts):
+  /// EMAIL, FRESHO, ORDERMENTUM, EASYVEND, PORTAL or PHONE. Null = not
+  /// confirmed: the order sheet shows the order for the chef to place.
+  orderChannel String?
+  /// Where an EMAIL order goes. Department orders never fall back to
+  /// `email`, which is usually the address the invoices come from.
+  orderEmail   String?
+  /// One line for the chef: where to place it, cutoff, who to call.
+  orderNote    String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -77,6 +86,17 @@ model ApprovedSupplierItem {
   /// category-based default in `src/lib/departments.ts`, so a brand-new
   /// item still lands on somebody's form instead of disappearing.
   dept         OrderDept?
+  /// FORM = the supplier's order form or quote. INVOICE = the latest price
+  /// we were actually charged, rebuilt nightly from the invoices for
+  /// suppliers with no form (src/lib/ordering/invoice-items.ts).
+  priceSource  String    @default("FORM")
+  /// INVOICE rows: date of the invoice the price came from.
+  priceDate    DateTime? @db.Date
+  /// INVOICE rows: the supplier's product code, else the cleaned
+  /// description. Stable across nightly rebuilds.
+  invoiceKey   String?
+  /// Venues that order it. Empty = every venue (all the order-form rows).
+  venues       Venue[]   @default([])
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
@@ -88,6 +108,7 @@ model ApprovedSupplierItem {
   @@index([supplierId])
   @@index([ingredientId])
   @@index([dept])
+  @@index([supplierId, invoiceKey])
 }
 
 model SupplierEmail {
@@ -1524,6 +1545,9 @@ model PurchaseOrder {
   /// `emailSentAt` is null means the user still has to send the email
   /// manually (copy/paste or mailto).
   emailSentAt  DateTime?
+  /// How it went out: EMAIL (the app emailed it) or the channel the chef
+  /// placed it on (FRESHO, PHONE...). Null on orders raised in admin.
+  placedVia    String?
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 

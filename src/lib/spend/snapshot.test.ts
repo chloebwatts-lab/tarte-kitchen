@@ -421,7 +421,7 @@ test("25 Oct: Pixel quiet since Wednesday, Sunday 08:30 counts Thursday to Satur
   assert.deepEqual(b.overdueGapRows, [{ supplier: "Pixel Bread", amount: 900, days: ["Thu", "Fri", "Sat"], lastInvoiceDate: "2026-10-14" }])
   assert.equal(b.overdueGap, 900)
   // Sunday to Tuesday's bread is still to come, and only there
-  assert.deepEqual(b.stillToCome.find((r) => r.supplier === "Pixel Bread"), { supplier: "Pixel Bread", amount: 900, days: ["Sun", "Mon", "Tue"] })
+  assert.deepEqual(b.stillToCome.find((r) => r.supplier === "Pixel Bread"), { supplier: "Pixel Bread", amount: 900, days: ["Sun", "Mon", "Tue"], byDay: [0, 0, 0, 0, 300, 300, 300] })
   // in hand + overdue + still to come = the usual week: nothing ignored, nothing doubled
   assert.ok(Math.abs(b.estimatedSpentToDate + b.overdueGap + b.usualStillToCome - 9500) < 0.05, `${b.estimatedSpentToDate} + ${b.overdueGap} + ${b.usualStillToCome}`)
   assert.ok(Math.abs(b.projectedEndOfWeek - 9500) < 0.05, `pace ${b.projectedEndOfWeek}, not 9,500 + the $2,100 xlsx week`)
