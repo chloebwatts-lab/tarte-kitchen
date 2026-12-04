@@ -49,7 +49,8 @@ export interface ImportReport {
   details: string[]
 }
 
-export async function importWebsiteCakeOrders(opts: { days?: number; dryRun?: boolean; now?: Date } = {}): Promise<ImportReport> {
+/** quiet: read and save, but send no push (Cake orders retired, see CAKE_ORDERS_RETIRED). */
+export async function importWebsiteCakeOrders(opts: { days?: number; dryRun?: boolean; now?: Date; quiet?: boolean } = {}): Promise<ImportReport> {
   const now = opts.now ?? new Date()
   const days = Math.min(Math.max(opts.days ?? 3, 1), 60)
   const report: ImportReport = { ok: true, found: 0, fetched: 0, created: 0, skipped: 0, alerts: 0, details: [] }
@@ -143,7 +144,7 @@ export async function importWebsiteCakeOrders(opts: { days?: number; dryRun?: bo
     report.created += res.count
     await record("created", `${res.count} of ${data.length} items`, order.orderNo)
 
-    if (res.count > 0 && now.getTime() - emailAt.getTime() < ALERT_IF_EMAIL_UNDER_MIN * 60_000) {
+    if (!opts.quiet && res.count > 0 && now.getTime() - emailAt.getTime() < ALERT_IF_EMAIL_UNDER_MIN * 60_000) {
       const made = await db.cakeOrder.findMany({ where: { orderRef: order.orderNo, source: "WEBSITE" }, orderBy: { sourceRef: "asc" } })
       const alert = newOrderAlert(made.map(toAlertOrder), today)
       const r = await sendCakePush(alert.title, alert.body, `${CAKES_PATH}?order=${encodeURIComponent(order.orderNo)}`)

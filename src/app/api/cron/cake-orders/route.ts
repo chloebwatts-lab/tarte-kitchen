@@ -2,11 +2,18 @@ export const dynamic = "force-dynamic"
 export const maxDuration = 300
 
 import { importWebsiteCakeOrders, sendCakeMorning, sendCakeReminders } from "@/lib/cakes/import"
+import { CAKE_ORDERS_RETIRED } from "@/lib/cakes/shared"
+import { crossCheckCakeOrders } from "@/lib/pastry-orders/cross-check-run"
 
 /**
  * Cake orders (Shawna, 26 Nov 2026), see src/lib/cakes/import.ts.
- *   ?kind=import (default, every 10 min): website orders in, then reminders
+ *   ?kind=import (default, every 10 min): website orders in, then the Pastry
+ *     Orders cross-check (any upcoming cake missing there, or on a different
+ *     day, venue or time, lands there flagged), then reminders
  *   ?kind=morning (6am AEST): today's list to pastry
+ * Once CAKE_ORDERS_RETIRED is true the import and cross-check carry on
+ * quietly; the pushes, reminders and morning list stop. Keep it that way:
+ * returning early when retired would end the cross-check.
  * ?dryRun=1 on import lists what it would add and writes nothing;
  * ?days=N looks further back than the usual 3 days (catch-up, max 60).
  */
@@ -20,17 +27,23 @@ export async function GET(request: Request) {
   const dryRun = ["1", "true", "yes"].includes((url.searchParams.get("dryRun") ?? "").toLowerCase())
   try {
     if (kind === "morning") {
+      if (CAKE_ORDERS_RETIRED) return Response.json({ ok: true, retired: true, sent: 0 })
       const r = await sendCakeMorning()
       console.log(`[cake-orders] morning: ${r.title ?? "nothing coming up"}, ${r.sent} sent`)
       return Response.json({ ok: true, ...r })
     }
     const days = Number(url.searchParams.get("days") ?? "3") || 3
-    const imp = await importWebsiteCakeOrders({ days, dryRun })
-    const rem = dryRun ? { due: 0, sent: 0 } : await sendCakeReminders()
+    const imp = await importWebsiteCakeOrders({ days, dryRun, quiet: CAKE_ORDERS_RETIRED })
+    // Its own try: a cross-check problem never stops the import or the reminders.
+    const cross = await crossCheckCakeOrders({ dryRun }).catch((e: unknown) => {
+      console.error("[cake-orders] cross-check", e)
+      return { checked: 0, added: 0, flagged: 0, details: [`failed: ${e instanceof Error ? e.message.slice(0, 120) : String(e)}`] }
+    })
+    const rem = dryRun || CAKE_ORDERS_RETIRED ? { due: 0, sent: 0 } : await sendCakeReminders()
     console.log(
-      `[cake-orders] import${dryRun ? " DRY RUN" : ""}: found ${imp.found}, fetched ${imp.fetched}, added ${imp.created}, skipped ${imp.skipped}, alerts ${imp.alerts}${imp.reason ? `, ${imp.reason}` : ""}; reminders ${rem.due}`
+      `[cake-orders] import${dryRun ? " DRY RUN" : ""}: found ${imp.found}, fetched ${imp.fetched}, added ${imp.created}, skipped ${imp.skipped}, alerts ${imp.alerts}${imp.reason ? `, ${imp.reason}` : ""}; pastry cross-check ${cross.added} added, ${cross.flagged} flagged; reminders ${rem.due}`
     )
-    return Response.json({ ...imp, reminders: rem }, { status: imp.ok ? 200 : 500 })
+    return Response.json({ ...imp, crossCheck: cross, reminders: rem }, { status: imp.ok ? 200 : 500 })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error("[cake-orders]", err)

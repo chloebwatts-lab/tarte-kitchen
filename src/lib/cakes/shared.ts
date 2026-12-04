@@ -14,6 +14,16 @@ export const CAKE_VENUE_LABEL: Record<CakeVenue, string> = {
   TEA_GARDEN: "Tea Garden",
 }
 
+/**
+ * Cake orders retired? Not yet: Shawna says when (branch pastry-retire-cakes
+ * holds the change that removes the tile). When this is true the cron still
+ * reads website orders, QUIETLY, so the Pastry Orders cross-check
+ * (src/lib/pastry-orders/cross-check.ts) still lands any order the inbox scan
+ * missed as a flagged line; Cake orders' own pushes, reminders and 6am list
+ * stop (Shawna, 4 Dec 2026: no double reminders, odd orders flagged anyway).
+ */
+export const CAKE_ORDERS_RETIRED = false
+
 /** The website asks for at least 3 days' notice (Chloe, 29 Jul 2026). */
 export const MIN_NOTICE_DAYS = 3
 
