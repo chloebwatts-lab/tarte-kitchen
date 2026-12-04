@@ -75,7 +75,7 @@ export default async function FunctionsHome({ searchParams }: { searchParams: Pr
       </div>
 
       <div className="fx-card" style={{ background: "#FFF8EC", border: "1px solid #E9D9B8" }}>
-        <b>Trial week.</b> This is the new Functions, filled from hello@ and accounts@ by itself. Georgia&apos;s app stays on beside it until Shawna confirms the numbers match.
+        <b>Owners only for now.</b> This is the new Functions, filled from hello@ and accounts@ by itself. Staff do not see it, and it sends no alerts, until Shawna says yes to the first import. Georgia&apos;s app stays on beside it.
       </div>
 
       {h.me.manager && needCount > 0 && (

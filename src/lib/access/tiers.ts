@@ -55,10 +55,6 @@ export const SENIOR_PREFIXES = [
   "/kitchen/portions",
   "/kitchen/high-tea",
   "/kitchen/functions",
-  // The rebuilt Functions, on trial beside Georgia's app (Shawna, 2 Dec 2026):
-  // supervisors and up until she confirms the numbers match, then everyone
-  // views (FOH run sheets, BOH and pastry lists) and managers edit.
-  "/kitchen/fn",
   // Behind the managers password too, but what we pay and who we chose to
   // buy it from stay Senior (Chloe, 12 Oct): the Managers tile is on every
   // grid, the supplier map is not.
@@ -124,12 +120,22 @@ export const MANAGERS_AREA_PREFIXES = [
  */
 export const MANAGER_PREFIXES = ["/kitchen/gm", "/kitchen/meeting"]
 
+/**
+ * Owners only (the office login, the owner's phone, and anyone Shifts calls
+ * Owner: Chloe and Shawna). The rebuilt Functions stays here until Shawna
+ * says yes to the first-import flag report (her brief: report "before going
+ * live"). Then it moves to everyone viewing and managers editing, and the
+ * "Functions (new)" tile goes.
+ */
+export const OWNER_PREFIXES = ["/kitchen/fn"]
+
 function under(href: string, prefixes: string[]): boolean {
   return prefixes.some((p) => href === p || href.startsWith(`${p}/`) || href.startsWith(`${p}?`))
 }
 
 /** The least tier that may open this href. */
 export function tierForHref(href: string): Tier {
+  if (under(href, OWNER_PREFIXES)) return "OWNER"
   if (under(href, MANAGER_PREFIXES)) return "MANAGER"
   if (under(href, SENIOR_PREFIXES)) return "SENIOR"
   return "STAFF"

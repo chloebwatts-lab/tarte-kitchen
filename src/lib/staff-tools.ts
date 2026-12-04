@@ -152,12 +152,13 @@ export const TOOL_GROUPS: ToolGroup[] = [
     href: "/kitchen/functions",
     tools: [],
   },
-  // Trial week beside Georgia's app (Shawna, 2 Dec 2026). At switch-over the
-  // Functions tile above points at /kitchen/fn and this one goes.
+  // Owners only until Shawna says yes to the first-import flag report (tiers.ts
+  // OWNER_PREFIXES hides it from everyone else). At switch-over the Functions
+  // tile above points at /kitchen/fn and this one goes.
   {
     slug: "functions-new",
     title: "Functions (new)",
-    sub: "On trial: filled from hello@ by itself, to compare with Georgia's app",
+    sub: "Owners only for now: filled from hello@ by itself, to check before staff see it",
     icon: PartyPopper,
     href: "/kitchen/fn",
     tools: [],

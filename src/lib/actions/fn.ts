@@ -13,6 +13,7 @@
 import { revalidatePath } from "next/cache"
 import { db } from "@/lib/db"
 import { whoAmI, type Me } from "@/lib/fn/data"
+import { mayOpen } from "@/lib/tier-auth"
 import { FIXABLE_FIELDS, type FlagFix } from "@/lib/fn/flags"
 import { GUEST_OPTIONS } from "@/lib/fn/plan"
 import { FN_PATH, brisbaneIso, cleanTime, newId, plain, validDay } from "@/lib/fn/shared"
@@ -25,6 +26,9 @@ const MANAGERS_ONLY = "Only a manager, supervisor or owner can change this."
 async function me(manager = true): Promise<Me | string> {
   const m = await whoAmI()
   if (!m) return SIGN_IN
+  // Actions can be called by id with just a staff cookie: the same gate as the pages
+  // (owners only until Shawna signs off the first import, src/lib/access/tiers.ts).
+  if (!(await mayOpen("/kitchen/fn"))) return "Functions is not open on this sign in yet."
   if (manager && !m.manager) return MANAGERS_ONLY
   return m
 }

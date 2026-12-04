@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { Prisma } from "@/generated/prisma/client"
 import { whoAmI } from "@/lib/fn/data"
+import { mayOpen } from "@/lib/tier-auth"
 
 export const dynamic = "force-dynamic"
 
@@ -13,7 +14,7 @@ const NUMBER_RE = /^TARTE-\d{4}-\d{5}$/
  */
 export async function GET(_req: Request, { params }: { params: Promise<{ number: string }> }) {
   const me = await whoAmI()
-  if (!me?.manager) return new NextResponse("Managers only.", { status: 403 })
+  if (!me?.manager || !(await mayOpen("/kitchen/fn"))) return new NextResponse("Managers only.", { status: 403 })
   const { number: raw } = await params
   const number = (raw ?? "").trim().toUpperCase()
   if (!NUMBER_RE.test(number)) return new NextResponse("Not found", { status: 404 })
