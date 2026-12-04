@@ -5,17 +5,21 @@
  * It starts from Live spend's own headline, leftToSpend
  * (src/lib/spend/snapshot.ts): budget (forecast x COGS target) minus spent
  * so far, minus overdue invoices, minus the usual deliveries still to come
- * this week. An order the chef is building replaces one of those usual
+ * this week. An order the chef is building stands in for one of those usual
  * deliveries: the supplier's usual for the day it will land. So:
  *
  *   left after = leftToSpend
- *                + each supplier's usual for the day this order lands
- *                - what is on the order (and on orders placed but not yet invoiced)
+ *                - for each supplier and day, whatever the order (with
+ *                  orders placed but not yet invoiced) comes to OVER that
+ *                  day's usual delivery
  *
- * Ordering exactly the usual leaves Live spend's figure where it is; more
- * than usual takes it down, less puts it up. An order that lands after
- * Tuesday is next week's spend and does not touch this week's figure.
- * Red when it goes below zero: the order takes the venue over budget.
+ * Ordering the usual or less leaves Live spend's figure where it is; more
+ * than usual takes it down. Less never puts room back: an order is often
+ * built a section at a time, and one $11 Bidfood line must not read as the
+ * whole $1,200 Sunday delivery saved (seen on prod, 4 Dec 2026). The
+ * saving shows on Live spend once the invoice lands. An order that lands
+ * after Tuesday is next week's spend and does not touch this week's
+ * figure. Red when it goes below zero: the order takes the venue over budget.
  */
 
 export interface StillToComeDays {
@@ -41,6 +45,8 @@ export interface OrderBudget {
   nextWeek: number
   /** The usual deliveries these orders stand in for. */
   usualReplaced: number
+  /** What the orders come to over those usual deliveries: the amount off Live spend's figure. */
+  overUsual: number
   /** Left this week after these orders and the usual deliveries still to come. Null without a budget. */
   leftAfter: number | null
   /** True when leftAfter is below zero. */
@@ -70,7 +76,8 @@ export function orderBudget(input: {
   }
   let thisWeek = 0
   let nextWeek = 0
-  const replaced = new Map<string, number>()
+  // One usual delivery per supplier and day, however many orders or sections make it up.
+  const groups = new Map<string, { usual: number; amount: number }>()
   for (const p of input.parts) {
     if (!(p.amount > 0)) continue
     if (p.nextWeek) {
@@ -79,17 +86,23 @@ export function orderBudget(input: {
     }
     thisWeek += p.amount
     const day = p.deliveryIdx ?? nextUsualDay(p.supplier)
-    if (day == null) continue
-    // One usual delivery per supplier and day, however many orders or sections make it up.
-    const k = `${p.supplier}|${day}`
-    if (!replaced.has(k)) replaced.set(k, usualBy.get(p.supplier)?.[day] ?? 0)
+    const k = `${p.supplier}|${day ?? "-"}`
+    const g = groups.get(k) ?? { usual: day == null ? 0 : usualBy.get(p.supplier)?.[day] ?? 0, amount: 0 }
+    g.amount += p.amount
+    groups.set(k, g)
   }
-  const usualReplaced = [...replaced.values()].reduce((a, b) => a + b, 0)
-  const leftAfter = input.leftToSpend == null ? null : cents(input.leftToSpend + usualReplaced - thisWeek)
+  let usualReplaced = 0
+  let overUsual = 0
+  for (const g of groups.values()) {
+    usualReplaced += g.usual
+    overUsual += Math.max(0, g.amount - g.usual)
+  }
+  const leftAfter = input.leftToSpend == null ? null : cents(input.leftToSpend - overUsual)
   return {
     thisWeek: cents(thisWeek),
     nextWeek: cents(nextWeek),
     usualReplaced: cents(usualReplaced),
+    overUsual: cents(overUsual),
     leftAfter,
     over: leftAfter != null && leftAfter < 0,
   }

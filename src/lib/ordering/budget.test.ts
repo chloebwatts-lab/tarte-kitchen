@@ -15,9 +15,12 @@ test("ordering exactly the usual leaves Live spend's figure where it is", () => 
   assert.equal(b.over, false)
 })
 
-test("more than usual takes it down, less puts it back", () => {
+test("more than usual takes it down; less never puts room back (it may be one section of the order)", () => {
   assert.equal(orderBudget({ leftToSpend: 500, stillToCome, parts: [{ supplier: "Jensens", amount: 600, deliveryIdx: 2, nextWeek: false }] }).leftAfter, 420)
-  assert.equal(orderBudget({ leftToSpend: 500, stillToCome, parts: [{ supplier: "Jensens", amount: 300, deliveryIdx: 2, nextWeek: false }] }).leftAfter, 720)
+  assert.equal(orderBudget({ leftToSpend: 500, stillToCome, parts: [{ supplier: "Jensens", amount: 300, deliveryIdx: 2, nextWeek: false }] }).leftAfter, 500)
+  // prod, 4 Dec 2026: one $11 Bidfood line must not read as the $1,200 delivery saved
+  const bid = [{ supplier: "Bidfood", byDay: [0, 0, 0, 0, 1228, 0, 0] }]
+  assert.equal(orderBudget({ leftToSpend: -4128, stillToCome: bid, parts: [{ supplier: "Bidfood", amount: 11.15, deliveryIdx: 4, nextWeek: false }] }).leftAfter, -4128)
 })
 
 test("an order with no usual delivery left this week comes straight off", () => {
@@ -81,7 +84,9 @@ test("a placed order and a new order on different days each stand in for their o
   })
   assert.equal(b.usualReplaced, 1000)
   assert.equal(b.thisWeek, 980)
-  assert.equal(b.leftAfter, 520)
+  // both at or under their day's usual: nothing comes off
+  assert.equal(b.leftAfter, 500)
+  assert.equal(b.overUsual, 0)
 })
 
 test("a supplier Live spend has no usual for, or a short byDay, comes straight off and never gives NaN", () => {

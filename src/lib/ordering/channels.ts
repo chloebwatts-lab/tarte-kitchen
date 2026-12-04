@@ -92,7 +92,8 @@ export function orderText(input: {
   lines: Array<{ name: string; packSize: string | null; quantity: number }>
 }): string {
   const rows = input.lines.map((l) => `${fmtQty(l.quantity)} x ${l.name}${l.packSize ? ` (${l.packSize})` : ""}`)
-  return [`${input.supplierName} order for Tarte ${input.venueLabel}`, "", ...rows].join("\n")
+  const venue = /^tarte\b/i.test(input.venueLabel.trim()) ? input.venueLabel.trim() : `Tarte ${input.venueLabel.trim()}`
+  return [`${input.supplierName} order for ${venue}`, "", ...rows].join("\n")
 }
 
 export function fmtQty(n: number): string {

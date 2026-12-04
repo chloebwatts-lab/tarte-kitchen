@@ -31,6 +31,8 @@ test("order text for pasting into an app or a text", () => {
     orderText({ supplierName: "Pacific Wholesale", venueLabel: "Beach House", lines: [{ name: "Leek bunch", packSize: "bunch", quantity: 6 }, { name: "Onions brown", packSize: "kg", quantity: 2.5 }] }),
     "Pacific Wholesale order for Tarte Beach House\n\n6 x Leek bunch (bunch)\n2.5 x Onions brown (kg)"
   )
+  // VENUE_LABEL already says Tarte: never "Tarte Tarte Tea Garden" (prod, 4 Dec 2026)
+  assert.match(orderText({ supplierName: "Bidfood", venueLabel: "Tarte Tea Garden", lines: [] }), /^Bidfood order for Tarte Tea Garden$/m)
   assert.ok(isEmailAddress("a@b.co"))
   assert.equal(isEmailAddress("a@b"), false)
 })
