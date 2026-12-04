@@ -44,6 +44,9 @@
 		# Pastry Orders intake from Shawna's inbox scan (28 Nov 2026). Its own
 		# bearer token is checked in the route.
 		not path /api/internal/pastry-orders
+		# Instagram ads audit headline (4 Dec 2026), posted by the twice-weekly
+		# audit on Chloe's Mac. Bearer CRON_SECRET is checked in the route.
+		not path /api/internal/ads-scoreboard
 		not path /_next/static/*
 		not path /favicon.ico
 		# PWA install assets — the staff home-screen app installs from the
