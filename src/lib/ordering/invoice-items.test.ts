@@ -56,6 +56,23 @@ test("fees and levies are never order items", () => {
   assert.equal(items.length, 0)
 })
 
+test("a note typed into the description is never an item", () => {
+  const items = buildInvoiceItems(
+    [
+      line({ supplierName: "The Fish Factory", description: "3 kg Fresh Tigers u10- no code? $32 was the price", unit: "kg", invoiceDate: d("2026-11-25") }),
+      line({ supplierName: "The Fish Factory", description: "Prawns cheaper to keep our margin", unit: "kg", invoiceDate: d("2026-11-25") }),
+      line({ supplierName: "The Fish Factory", description: "Salmon Fillet Skin On Atlantic", productCode: "FFFSALONH", unit: "kg", invoiceDate: d("2026-12-02") }),
+    ],
+    NOW
+  )
+  assert.deepEqual(items.map((i) => i.name), ["Salmon Fillet Skin On Atlantic"])
+})
+
+test("barista milk goes to Coffee & bar's page", () => {
+  const items = buildInvoiceItems([line({ supplierName: "EasyVend", description: "2L CAPO (BROWN)", productCode: "12", invoiceDate: d("2026-11-29") })], NOW)
+  assert.equal(items[0].category, "Beverages")
+})
+
 test("kept when bought on 2+ days, or once in the last 4 weeks; old one-offs drop", () => {
   const items = buildInvoiceItems(
     [

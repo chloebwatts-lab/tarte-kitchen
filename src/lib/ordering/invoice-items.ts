@@ -40,7 +40,8 @@ export const INVOICE_ITEM_SUPPLIERS: Record<string, string> = {
   Breadtop: "Bread",
   Panya: "Bread",
   "Parallel Roasters": "Coffee",
-  EasyVend: "Dairy",
+  // Barista milk: Coffee & bar orders it ("2L CAPO" never says milk, so Dairy sent it to Kitchen)
+  EasyVend: "Beverages",
 }
 
 export interface InvoiceItemLine {
@@ -79,6 +80,16 @@ const DAY = 86_400_000
 
 export function isChargeLine(l: { description: string; productCode: string | null }): boolean {
   return CHARGE_RE.test(l.description) || /^charges?$/i.test(l.productCode?.trim() ?? "")
+}
+
+/**
+ * A supplier's note typed into the description, not a product name: a
+ * price, a question, talk of margin or profit. Never an order item name on
+ * a staff page (4 Dec 2026: a Fish Factory line carried a note about the
+ * price that "was supposed to yield good margin").
+ */
+export function isNoteLine(l: { description: string }): boolean {
+  return /\$|\?|\bmargins?\b|\bprofits?\b/i.test(l.description)
 }
 
 /** One product per supplier: the product code, else the description without spacing or case noise. */
@@ -157,7 +168,7 @@ export function buildInvoiceItems(lines: InvoiceItemLine[], now: Date, categorie
     if (!category) continue
     if (l.invoiceDate.getTime() < from || l.invoiceDate.getTime() > now.getTime() + DAY) continue
     if (!((l.quantity ?? 0) > 0)) continue
-    if (isChargeLine(l)) continue
+    if (isChargeLine(l) || isNoteLine(l)) continue
     if (effectivePrice(l) == null) continue
     const k = `${l.supplierId}|${invoiceKeyFor(l)}`
     const arr = groups.get(k) ?? []

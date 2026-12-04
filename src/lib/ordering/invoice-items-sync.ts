@@ -109,6 +109,7 @@ export async function syncInvoiceItems(params: { bucket: SpendBucket; dry?: bool
     }
     const data = {
       name,
+      category: s.category,
       packSize: s.packSize,
       packPrice: new Decimal(s.packPrice),
       unit: s.unit,
@@ -135,7 +136,6 @@ export async function syncInvoiceItems(params: { bucket: SpendBucket; dry?: bool
             ...data,
             active: true,
             supplierId: s.supplierId,
-            category: s.category,
             priceSource: "INVOICE",
             invoiceKey: s.invoiceKey,
             venues,
