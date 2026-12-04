@@ -885,6 +885,7 @@ function AnswerEditor({
       <div className="grid gap-x-3 sm:grid-cols-2">
         <Field label="Venue">
           <select value={d.venue} onChange={set("venue")} className={inputCls}>
+            {!(ANSWER_VENUES as readonly string[]).includes(d.venue) && <option value={d.venue}>{d.venue || "Pick a venue"}</option>}
             {ANSWER_VENUES.map((v) => <option key={v} value={v}>{v === "Both" ? "Both venues" : v}</option>)}
           </select>
         </Field>

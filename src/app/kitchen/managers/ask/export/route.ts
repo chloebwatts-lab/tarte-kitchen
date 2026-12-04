@@ -3,7 +3,7 @@ import { db } from "@/lib/db"
 import { assertManager } from "@/lib/manager-auth"
 import { hasTier } from "@/lib/tier-auth"
 import { rowToItem, type AskKbData } from "@/lib/ask/kb"
-import { answerSheet, contactSheet, exportFileName, safeCell, type Sheet } from "@/lib/ask/export"
+import { answerSheet, contactSheet, exportFileName, type Sheet } from "@/lib/ask/export"
 
 export const dynamic = "force-dynamic"
 
@@ -36,7 +36,8 @@ export async function GET() {
     const ws = wb.addWorksheet(s.name, { views: [{ state: "frozen", ySplit: 1 }] })
     ws.columns = s.columns.map((c) => ({ header: c.header, width: c.width }))
     ws.getRow(1).font = { bold: true }
-    for (const r of s.rows) ws.addRow(r.map(safeCell))
+    // ExcelJS writes a string as text, never a formula, so "= ..." stays as typed.
+    for (const r of s.rows) ws.addRow(r)
     ws.eachRow((row, n) => {
       if (n > 1) row.alignment = { vertical: "top", wrapText: true }
     })

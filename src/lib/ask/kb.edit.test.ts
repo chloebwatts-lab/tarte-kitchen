@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { checkAnswerInput, nextAnswerId, revDate, rowToItem, sameItems, stampFor, toCheck, type AskItem } from "./kb"
-import { answerSheet, contactSheet, exportFileName, safeCell } from "./export"
+import { answerSheet, contactSheet, exportFileName } from "./export"
 
 // Made-up data only. The real answers are never in this (public) repo.
 const input = (o: Record<string, unknown> = {}) => ({
@@ -112,7 +112,7 @@ test("the To check list keeps file order and one status at a time", () => {
   assert.deepEqual(toCheck([], "Draft"), [])
 })
 
-test("the Excel backup has a column for every field, and formulas stay text", () => {
+test("the Excel backup has a column for every field", () => {
   const s = answerSheet([{ ...item({ open: "Open", by: "Pat Example", st: "Verified", rev: "04/12/2026" }), updatedBy: "Pat Example", updatedAt: "2026-12-04" }])
   assert.equal(s.rows[0].length, s.columns.length)
   assert.deepEqual(s.rows[0].slice(0, 3), ["M001", "General", "Both"])
@@ -120,8 +120,5 @@ test("the Excel backup has a column for every field, and formulas stay text", ()
   const [who, people] = contactSheet([{ role: "Owner", name: "Pat Example", reach: "hello@example.com", when: "Final say" }], { Owner: "Pat" })
   assert.equal(who.rows[0].length, who.columns.length)
   assert.deepEqual(people.rows, [["Owner", "Pat"]])
-  assert.equal(safeCell("=HYPERLINK(\"x\")"), "'=HYPERLINK(\"x\")")
-  assert.equal(safeCell("-5 degrees"), "'-5 degrees")
-  assert.equal(safeCell("$69 a head"), "$69 a head")
   assert.equal(exportFileName(new Date("2026-12-04T14:30:00Z")), "Ask me anything 2026-12-05.xlsx")
 })

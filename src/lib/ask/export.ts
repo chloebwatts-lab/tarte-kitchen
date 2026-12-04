@@ -60,11 +60,6 @@ export function contactSheet(contacts: AskContact[], people: Record<string, stri
   ]
 }
 
-/** A cell that starts with = + - @ is read by Excel as a formula. Put a ' in front so it stays text. */
-export function safeCell(v: string): string {
-  return /^[=+\-@\t\r]/.test(v) ? `'${v}` : v
-}
-
 export function exportFileName(d: Date): string {
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane", year: "numeric", month: "2-digit", day: "2-digit" }).format(d)
   return `Ask me anything ${day}.xlsx`
