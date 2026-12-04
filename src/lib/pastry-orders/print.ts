@@ -79,10 +79,17 @@ export function liveCards(lines: PastryLine[]): PastryCard[] {
 
 const venueOk = (c: PastryCard, venue: VenueFilter) => venue === "Both" || c.venue === venue
 
-/** One day's orders for the venue(s), in pickup time order (no time last, so timed pickups lead). */
-export function dayOrders(cards: PastryCard[], day: string, venue: VenueFilter): PastryCard[] {
+/** An order whose pickup place the scan could not read. It shows on every venue's printout so nobody misses it. */
+export const isVenueUnset = (c: PastryCard) => !PASTRY_VENUES.includes(c.venue as (typeof PASTRY_VENUES)[number])
+
+/**
+ * One day's orders for the venue(s), in pickup time order (no time last, so
+ * timed pickups lead). Orders with no venue are included for either venue
+ * unless `unset` is false.
+ */
+export function dayOrders(cards: PastryCard[], day: string, venue: VenueFilter, unset = true): PastryCard[] {
   return cards
-    .filter((c) => c.date === day && venueOk(c, venue))
+    .filter((c) => c.date === day && (venueOk(c, venue) || (unset && isVenueUnset(c))))
     .sort(
       (a, b) =>
         Number(!a.time) - Number(!b.time) ||
@@ -102,13 +109,13 @@ export function prepPrint(cards: PastryCard[], day: string, venue: VenueFilter):
   return { columns: toMake(orders, venue), orders }
 }
 
-/** A size in a cake item: "6in", "8 inch", 10", "6+8 inch" (tiered). */
-const SIZE_RE = /(\d+(?:\.\d+)?(?:\s*\+\s*\d+(?:\.\d+)?)?)\s*(?:-?\s*inch(?:es)?\b|in\b|")/i
+/** A size in a cake item: "6in", "8 inch", 10", tiered "6+8 inch", "6 & 8 inch", "6 and 8 inch". */
+const SIZE_RE = /(\d+(?:\.\d+)?(?:\s*(?:\+|&|and)\s*\d+(?:\.\d+)?)?)\s*(?:-?\s*inch(?:es)?\b|in\b|")/i
 
-/** "6in", "8 inch", 10" to "6 inch"; "6+8 inch" stays tiered. Empty when the item names no size. */
+/** "6in", "8 inch", 10" to "6 inch"; tiered sizes read "6+8 inch". Empty when the item names no size. */
 export function cakeSize(item: string): string {
   const m = item.match(SIZE_RE)
-  return m ? `${m[1].replace(/\s+/g, "")} inch` : ""
+  return m ? `${m[1].replace(/\s*(?:\+|&|and)\s*/i, "+").replace(/\s+/g, "")} inch` : ""
 }
 
 /** What is left of a cake item once "Celebration cake" and the size are gone: the flavour. */
@@ -117,13 +124,28 @@ export function cakeFlavour(item: string): string {
     .replace(new RegExp(SIZE_RE.source, "gi"), " ")
     .replace(/\s*\/\s*/g, ", ")
     .replace(/\s+/g, " ")
-    .replace(/^[\s,]+|[\s,]+$/g, "")
+    .replace(/(?:\s*,\s*)+,/g, ",")
+    .replace(/^[\s,:;-]+|[\s,:;-]+$/g, "")
+    .replace(/\s+-\s+/g, ", ")
   return rest === "Celebration cake" ? "" : rest
 }
 
-const MESSAGE_WORDS = /\b(?:cake message|message on (?:the )?cake|writing on (?:the )?cake|on the cake|message|writing)\b/.source
-/** The words in quotes after the keyword ("Message on cake 'Happy 30th'"). */
-const MESSAGE_QUOTED = new RegExp(MESSAGE_WORDS + /\s*(?:to say|reads|says|of)?\s*[:=,]?\s*["'“‘]([^"'”’\n]+)["'”’]/.source, "i")
+/**
+ * Words that mean "this is what goes on the cake". A bare "message" or
+ * "writing" counts only at the start of the notes or of a sentence, so
+ * "Customer left a message: running late" is not a cake message.
+ */
+const MESSAGE_WORDS =
+  /(?:\b(?:cake message|message (?:on|for) (?:the )?cake|writing (?:on|for) (?:the )?cake)\b|(?:^|[.;!?\n]\s*)(?:message|writing)\b)/.source
+/**
+ * The words in quotes after the keyword. Double or curly double quotes hold
+ * anything; single quotes end only at a quote that is not inside a word, so
+ * "Mother's" or "Jack's" never cuts it short.
+ */
+const MESSAGE_QUOTED = new RegExp(
+  MESSAGE_WORDS + /\s*(?:to say|reads|says|of)?\s*[:=,]?\s*(?:["“]([^"”\n]+)["”]|['‘](.+?)['’](?!\w))/.source,
+  "i"
+)
 /** Or the rest of the sentence after a colon ("Cake message: Happy 30th Sam."). */
 const MESSAGE_COLON = new RegExp(MESSAGE_WORDS + /\s*[:=]\s*([^.;\n]+)/.source, "i")
 
@@ -133,8 +155,10 @@ const MESSAGE_COLON = new RegExp(MESSAGE_WORDS + /\s*[:=]\s*([^.;\n]+)/.source, 
  * "she messaged us" never reads as a message.
  */
 export function cakeMessage(notes: string): string {
-  const m = notes.match(MESSAGE_QUOTED) ?? notes.match(MESSAGE_COLON)
-  return m ? m[1].trim() : ""
+  const q = notes.match(MESSAGE_QUOTED)
+  if (q) return (q[1] ?? q[2]).trim()
+  const c = notes.match(MESSAGE_COLON)
+  return c ? c[1].trim() : ""
 }
 
 export interface CakeRow {

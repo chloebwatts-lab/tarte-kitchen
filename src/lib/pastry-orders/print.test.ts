@@ -196,3 +196,38 @@ test("cardCakeMessages: one entry per message, only from cake lines", () => {
   ])
   assert.deepEqual(cardCakeMessages(card), ["Happy 5th Max"])
 })
+
+test("cakeMessage: apostrophes inside a quoted message never cut it short", () => {
+  assert.equal(cakeMessage('Message: "Happy Mother\'s Day"'), "Happy Mother's Day")
+  assert.equal(cakeMessage("Message on cake “Mum’s 60th”"), "Mum’s 60th")
+  assert.equal(cakeMessage("Message on cake 'Happy Mother's Day' please"), "Happy Mother's Day")
+  assert.equal(cakeMessage("Writing on the cake 'Happy 21st Jack’s'"), "Happy 21st Jack’s")
+})
+
+test("cakeMessage: a bare 'message' counts only at the start of a sentence", () => {
+  assert.equal(cakeMessage("Customer left a message: running late"), "")
+  assert.equal(cakeMessage("Candles on the cake: yes please"), "")
+  assert.equal(cakeMessage("Nut free. Message: Happy 5th Max"), "Happy 5th Max")
+  assert.equal(cakeMessage("Message for the cake: Go Sharks"), "Go Sharks")
+})
+
+test("cakeFlavour and cakeSize: tidy on odd item names", () => {
+  assert.equal(cakeFlavour("Celebration cake Raspberries / 6 Inch / Dulce De Leche"), "Raspberries, Dulce De Leche")
+  assert.equal(cakeFlavour("Celebration cake - 6in - Vanilla"), "Vanilla")
+  assert.equal(cakeSize("Celebration cake 6 & 8 inch vanilla"), "6+8 inch")
+  assert.equal(cakeFlavour("Celebration cake 6 & 8 inch vanilla"), "vanilla")
+  assert.equal(cakeSize("Celebration cake 6 and 8 inch"), "6+8 inch")
+  assert.equal(cakeFlavour("Celebration cake 6in dulce-de-leche"), "dulce-de-leche")
+})
+
+test("dayOrders: an order with no venue shows for either venue, or not at all when asked", () => {
+  const cards = liveCards([
+    line({ id: "6001-1", venue: "Burleigh" }),
+    line({ id: "6002-1", venue: "" }),
+    line({ id: "6003-1", venue: "Currumbin" }),
+  ])
+  assert.deepEqual(dayOrders(cards, TODAY, "Burleigh").map((c) => c.order).sort(), ["6001", "6002"])
+  assert.deepEqual(dayOrders(cards, TODAY, "Currumbin").map((c) => c.order).sort(), ["6002", "6003"])
+  assert.deepEqual(dayOrders(cards, TODAY, "Burleigh", false).map((c) => c.order), ["6001"])
+  assert.deepEqual(dayOrders(cards, TODAY, "Both").map((c) => c.order).sort(), ["6001", "6002", "6003"])
+})

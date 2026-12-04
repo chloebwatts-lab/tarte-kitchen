@@ -113,18 +113,30 @@ export async function getPastryBoard(): Promise<PastryBoard> {
   }
 }
 
+/** How far back a printout may reach, and how many days one may cover. */
+const PRINT_BACK_DAYS = 14
+const PRINT_SPAN_DAYS = 7
+
 /**
  * Lines for a printout (Shawna, 2 Dec 2026): every order line with a pickup
  * day from `from` to `to`, plus the undated ones (the cake list shows them
- * apart). Signed-in staff only, like the board.
+ * apart). Signed-in staff only, like the board. Capped to a week, starting
+ * no more than two weeks back, and customer contact details are left out
+ * (no printout shows them), so this can't be used to pull old orders.
  */
 export async function getPastryPrintLines(from: string, to: string): Promise<{ today: string; lines: PastryLine[]; me: string }> {
   const me = await who()
   if (!me) throw new Error("Sign in first")
-  const a = validDay(from) || brisbaneDay()
-  const b = validDay(to) || a
-  const rows = await db.pastryOrder.findMany({ where: { OR: [{ date: "" }, { date: { gte: a, lte: b < a ? a : b } }] } })
-  return { today: brisbaneDay(), lines: rows.map(asLine), me: me.name }
+  const today = brisbaneDay()
+  const earliest = brisbaneDay(new Date(), -PRINT_BACK_DAYS)
+  let a = validDay(from) || today
+  if (a < earliest) a = earliest
+  let b = validDay(to) || a
+  if (b < a) b = a
+  const last = brisbaneDay(new Date(`${a}T00:00:00Z`), PRINT_SPAN_DAYS - 1)
+  if (b > last) b = last
+  const rows = await db.pastryOrder.findMany({ where: { OR: [{ date: "" }, { date: { gte: a, lte: b } }] } })
+  return { today, lines: rows.map((r) => ({ ...asLine(r), contact: "" })), me: me.name }
 }
 
 /** The lines of one card: an order number on a pickup day. */

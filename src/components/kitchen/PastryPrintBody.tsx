@@ -4,6 +4,7 @@ import {
   cardCakeMessages,
   cardPayment,
   dayOrders,
+  isVenueUnset,
   liveCards,
   prepPrint,
   printDays,
@@ -213,7 +214,7 @@ export function PastryPrintBody({ req, lines, now }: { req: PrintRequest; lines:
                       <div className="pp-name">{c.customer || "No name"}</div>
                       <div className="pp-small">#{c.order}</div>
                     </td>
-                    {req.venue === "Both" && <td>{c.venue}</td>}
+                    {req.venue === "Both" && <td>{c.venue || "Not set"}</td>}
                     <td>
                       <Items card={c} />
                       {c.notes.map((n) => (
@@ -266,7 +267,7 @@ export function PastryPrintBody({ req, lines, now }: { req: PrintRequest; lines:
                 <div key={c.key} className="pp-slip">
                   <div className="who">{c.customer || "No name"}</div>
                   <div className="meta">
-                    #{c.order} · {niceTime(c.time) || "No time"}, {shortDay(c.date)} · {c.venue}
+                    #{c.order} · {niceTime(c.time) || "No time"}, {shortDay(c.date)} · {c.venue || "Venue not set"}
                   </div>
                   <ul>
                     {c.lines.map((l) => (
@@ -293,14 +294,21 @@ export function PastryPrintBody({ req, lines, now }: { req: PrintRequest; lines:
       </>
     )
   } else {
-    const venues = req.venue === "Both" ? [...PASTRY_VENUES] : [req.venue]
-    body = venues.map((v) => {
-      const orders = dayOrders(cards, req.day, v)
+    // One page per venue. With both venues, orders whose pickup place is not
+    // known get a page of their own; with one venue they print on it.
+    const sections: { key: string; label: string; orders: PastryCard[] }[] =
+      req.venue === "Both"
+        ? [
+            ...PASTRY_VENUES.map((v) => ({ key: v, label: v, orders: dayOrders(cards, req.day, v, false) })),
+            { key: "unset", label: "Venue not set", orders: dayOrders(cards, req.day, "Both").filter(isVenueUnset) },
+          ].filter((s) => s.key !== "unset" || s.orders.length > 0)
+        : [{ key: req.venue, label: req.venue, orders: dayOrders(cards, req.day, req.venue) }]
+    body = sections.map(({ key, label, orders }) => {
       return (
-        <section key={v} className="pp-venue">
-          <Head title={kind.title} sub={`${dayWords}, ${v}`} printedFor={printedFor} />
+        <section key={key} className="pp-venue">
+          <Head title={kind.title} sub={`${dayWords}, ${label}`} printedFor={printedFor} />
           {orders.length === 0 ? (
-            <div className="pp-empty">No pickups at {v} on this day.</div>
+            <div className="pp-empty">No pickups at {label} on this day.</div>
           ) : (
             <table>
               <thead>
@@ -320,6 +328,7 @@ export function PastryPrintBody({ req, lines, now }: { req: PrintRequest; lines:
                     <td>
                       <div className="pp-name">{c.customer || "No name"}</div>
                       <div className="pp-small">#{c.order}</div>
+                      {isVenueUnset(c) && <div className="pp-flag">Venue not set</div>}
                     </td>
                     <td>
                       <Items card={c} />
