@@ -136,7 +136,6 @@ function ReportTab({ venue, report }: { venue: Venue; report: RestockReport }) {
                     <thead>
                       <tr className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground">
                         <th className="py-2 pr-3">Item</th>
-                        <th className="py-2 pr-3 text-right">Coolroom at close</th>
                         <th className="py-2 pr-3 text-right">Requested</th>
                         <th className="py-2 pr-3 text-right">Supplied</th>
                         <th className="py-2">Note</th>
@@ -166,9 +165,6 @@ function ReportTab({ venue, report }: { venue: Venue; report: RestockReport }) {
                                   </span>
                                 )}
                               </span>
-                            </td>
-                            <td className="py-2 pr-3 text-right tabular-nums text-muted-foreground">
-                              {l.available ?? "—"}
                             </td>
                             <td className="py-2 pr-3 text-right tabular-nums">
                               {l.requested ?? "—"}

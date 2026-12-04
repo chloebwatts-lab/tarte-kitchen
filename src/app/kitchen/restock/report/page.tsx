@@ -179,7 +179,6 @@ export default async function RestockReportPage({
                   <thead>
                     <tr className="text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--tk-ink-soft)]">
                       <th className="px-5 py-2.5">Item</th>
-                      <th className="px-3 py-2.5 text-right">Coolroom at close</th>
                       <th className="px-3 py-2.5 text-right">Requested</th>
                       <th className="px-3 py-2.5 text-right">Supplied</th>
                       <th className="px-5 py-2.5">Note</th>
@@ -224,9 +223,6 @@ export default async function RestockReportPage({
                                 </span>
                               )}
                             </span>
-                          </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-[var(--tk-ink-soft)]">
-                            {l.available ?? "—"}
                           </td>
                           <td className="px-3 py-2.5 text-right tabular-nums font-medium text-[var(--tk-charcoal)]">
                             {l.requested ?? "—"}

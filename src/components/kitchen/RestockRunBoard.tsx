@@ -834,11 +834,6 @@ function RunItemCard({
                       {nightLabel(s.sheetDate, today)}
                     </span>
                   )}
-                  {s.available != null && (
-                    <span className="ml-1.5 text-[13px] font-normal text-[var(--tk-ink-soft)]">
-                      ({formatQty(s.available)} in coolroom at close)
-                    </span>
-                  )}
                 </div>
                 {s.neededBy && multiKitchen && (
                   <div className="text-[13px] text-[var(--tk-ink-soft)]">

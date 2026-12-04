@@ -13,7 +13,7 @@ import { STATION_SHORT_LABEL, stationShortLabel } from "@/lib/stations"
 
 /**
  * Paper facsimile of the printed "Kitchen Restock Request": one ruled
- * table, every item visible, write-in boxes for coolroom count / need /
+ * table, every item visible, write-in boxes for need /
  * priority number / note. Built for Apple Pencil: Scribble converts
  * handwriting into the field, the chef sees the digit instantly and fixes
  * a bad conversion on the spot. Same sheet records and autosave as the
@@ -307,8 +307,8 @@ export function RestockPaperSheet({
         </div>
 
         {/* Column headings */}
-        <div className="sticky top-0 z-10 grid grid-cols-[3.5rem_minmax(8rem,2fr)_5.5rem_5.5rem_minmax(6rem,1.5fr)] gap-2 border-b border-[var(--tk-line)] bg-[var(--tk-bg)] px-5 py-2">
-          {["#", "Item", "Coolroom", "Need", "Note"].map((h) => (
+        <div className="sticky top-0 z-10 grid grid-cols-[3.5rem_minmax(8rem,2fr)_5.5rem_minmax(6rem,1.5fr)] gap-2 border-b border-[var(--tk-line)] bg-[var(--tk-bg)] px-5 py-2">
+          {["#", "Item", "Need", "Note"].map((h) => (
             <div key={h} className="tk-caps text-[11px] text-[var(--tk-ink-mute)]">
               {h}
             </div>
@@ -325,7 +325,7 @@ export function RestockPaperSheet({
             {groupRows.map((r) => (
               <div
                 key={r.itemId}
-                className="grid grid-cols-[3.5rem_minmax(8rem,2fr)_5.5rem_5.5rem_minmax(6rem,1.5fr)] items-center gap-2 border-b border-dashed border-[var(--tk-line)] px-5 py-2"
+                className="grid grid-cols-[3.5rem_minmax(8rem,2fr)_5.5rem_minmax(6rem,1.5fr)] items-center gap-2 border-b border-dashed border-[var(--tk-line)] px-5 py-2"
               >
                 <input
                   type="text"
@@ -353,16 +353,6 @@ export function RestockPaperSheet({
                     </div>
                   )}
                 </div>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={r.available}
-                  disabled={readOnly}
-                  onChange={(e) => editRow(r.itemId, "available", e.target.value)}
-                  aria-label={`Coolroom count for ${r.name}`}
-                  className={boxClass}
-                  style={invalid(r.available) ? { borderColor: "#b3261e" } : undefined}
-                />
                 <input
                   type="text"
                   inputMode="decimal"
@@ -446,12 +436,11 @@ export function RestockPaperSheet({
               {STATION_SHORT_LABEL[sheet.siblingStation]} preps?
             </div>
             <div className="text-[13px] text-[var(--tk-ink-soft)]">
-              Their latest coolroom count is shown. Write a number in Need
-              and it lands on the same morning run.
+              Write a number in Need and it lands on the same morning run.
             </div>
           </div>
-          <div className="grid grid-cols-[3.5rem_minmax(8rem,2fr)_minmax(5rem,1fr)_5.5rem] gap-2 border-b border-[var(--tk-line)] bg-[var(--tk-bg)] px-5 py-2">
-            {["#", "Item", "Their coolroom", "Need"].map((h) => (
+          <div className="grid grid-cols-[3.5rem_minmax(8rem,2fr)_5.5rem] gap-2 border-b border-[var(--tk-line)] bg-[var(--tk-bg)] px-5 py-2">
+            {["#", "Item", "Need"].map((h) => (
               <div key={h} className="tk-caps text-[11px] text-[var(--tk-ink-mute)]">
                 {h}
               </div>
@@ -460,7 +449,7 @@ export function RestockPaperSheet({
           {sibs.map((s) => (
             <div
               key={s.itemId}
-              className="grid grid-cols-[3.5rem_minmax(8rem,2fr)_minmax(5rem,1fr)_5.5rem] items-center gap-2 border-b border-dashed border-[var(--tk-line)] px-5 py-2"
+              className="grid grid-cols-[3.5rem_minmax(8rem,2fr)_5.5rem] items-center gap-2 border-b border-dashed border-[var(--tk-line)] px-5 py-2"
             >
               <input
                 type="text"
@@ -487,9 +476,6 @@ export function RestockPaperSheet({
                     {s.unit}
                   </div>
                 )}
-              </div>
-              <div className="text-[14px] tabular-nums text-[var(--tk-ink-soft)]">
-                {s.theirAvailable != null ? s.theirAvailable : "no count"}
               </div>
               <input
                 type="text"

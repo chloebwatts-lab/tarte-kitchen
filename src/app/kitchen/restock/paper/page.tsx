@@ -67,10 +67,9 @@ export default async function RestockPaperPage({
         <p className="mt-2 max-w-2xl text-[16px] leading-snug text-[var(--tk-ink-soft)]">
           The paper sheet, on the iPad. Write straight into the boxes with the
           Apple Pencil. The iPad turns your handwriting into numbers as you
-          go, so check the box shows what you meant. Count{" "}
-          <strong>backup prep in the coolroom</strong>{" "}only, leave
-          &ldquo;Need&rdquo; empty when you&apos;re fine. It saves as you
-          write.
+          go, so check the box shows what you meant. Write what you need
+          in &ldquo;Need&rdquo;, and leave it empty when you&apos;re fine. It
+          saves as you write.
         </p>
         <p className="mt-2 text-[14px] text-[var(--tk-ink-soft)]">
           Prefer tapping?{" "}

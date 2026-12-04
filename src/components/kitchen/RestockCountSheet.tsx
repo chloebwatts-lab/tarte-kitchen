@@ -576,8 +576,8 @@ export function RestockCountSheet({
                 preps?
               </div>
               <div className="mt-0.5 text-[13px] text-[var(--tk-ink-soft)]">
-                Their coolroom count is shown. Add a &ldquo;Need&rdquo; and it
-                lands on the same morning run.
+                Add a &ldquo;Need&rdquo; and it lands on the same morning
+                run.
               </div>
             </div>
             <span className="shrink-0 text-[13px] font-medium text-[var(--tk-ink-soft)]">
@@ -588,7 +588,6 @@ export function RestockCountSheet({
             <div>
               <div className="grid grid-cols-[1fr_88px_44px] items-center gap-2 border-y border-[var(--tk-line)] bg-[var(--tk-bg)] px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--tk-ink-soft)] sm:grid-cols-[1fr_110px_52px]">
                 <span>Item</span>
-                <span className="text-center">They have</span>
                 <span className="text-center">Need</span>
                 <span className="text-center">
                   <Star className="mx-auto h-3.5 w-3.5" />
@@ -608,14 +607,6 @@ export function RestockCountSheet({
                         {item.unit}
                       </span>
                     )}
-                    <div className="text-[12px] text-[var(--tk-ink-mute)]">
-                      {item.theirCountedAt
-                        ? `counted ${new Date(item.theirCountedAt).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" })}`
-                        : "no recent count"}
-                    </div>
-                  </div>
-                  <div className="flex min-h-[48px] items-center justify-center rounded-[12px] bg-[var(--tk-bg)] text-[17px] font-semibold tabular-nums text-[var(--tk-ink-soft)]">
-                    {item.theirAvailable ?? "—"}
                   </div>
                   <QtyInput
                     value={item.requested}
