@@ -113,6 +113,20 @@ export async function getPastryBoard(): Promise<PastryBoard> {
   }
 }
 
+/**
+ * Lines for a printout (Shawna, 2 Dec 2026): every order line with a pickup
+ * day from `from` to `to`, plus the undated ones (the cake list shows them
+ * apart). Signed-in staff only, like the board.
+ */
+export async function getPastryPrintLines(from: string, to: string): Promise<{ today: string; lines: PastryLine[]; me: string }> {
+  const me = await who()
+  if (!me) throw new Error("Sign in first")
+  const a = validDay(from) || brisbaneDay()
+  const b = validDay(to) || a
+  const rows = await db.pastryOrder.findMany({ where: { OR: [{ date: "" }, { date: { gte: a, lte: b < a ? a : b } }] } })
+  return { today: brisbaneDay(), lines: rows.map(asLine), me: me.name }
+}
+
 /** The lines of one card: an order number on a pickup day. */
 async function cardLines(order: string, date: string) {
   if (typeof order !== "string" || !order || typeof date !== "string") return []

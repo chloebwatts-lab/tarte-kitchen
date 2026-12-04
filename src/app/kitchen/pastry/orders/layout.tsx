@@ -1,18 +1,17 @@
 import type { Metadata } from "next"
 
-// Pastry Orders home-screen app, "Cakes" (Shawna, 29 Nov 2026): her gold on
-// blush artwork, used as supplied. "Add to Home Screen" from this page
-// installs Cakes and opens straight on Pastry Orders; the Staff tools app
-// and its icon are untouched. Static manifest under /icons, same as Prep.
+// Pastry Orders home-screen app. Shawna, 2 Dec 2026: the Tarte icon and the
+// name "Pastry Orders" (it was "Cakes" with her gold on blush artwork from
+// 29 Nov; those files stay in /icons). "Add to Home Screen" from this page
+// installs it; it opens full screen straight on Pastry Orders, and sign-in
+// brings staff back here. Static manifest under /icons, same as Prep. The
+// manifest id is unchanged, so an Android install updates in place.
 export const metadata: Metadata = {
-  manifest: "/icons/cakes.webmanifest",
-  appleWebApp: { capable: true, title: "Cakes", statusBarStyle: "default" },
+  manifest: "/icons/pastry-orders.webmanifest",
+  appleWebApp: { capable: true, title: "Pastry Orders", statusBarStyle: "default" },
   icons: {
-    icon: [
-      { url: "/icons/cakes-icon-32.png", sizes: "32x32", type: "image/png" },
-      { url: "/icons/cakes-icon-192.png", sizes: "192x192", type: "image/png" },
-    ],
-    apple: "/icons/cakes-apple-touch-icon.png",
+    icon: [{ url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+    apple: "/icons/apple-touch-icon.png",
   },
 }
 

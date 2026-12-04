@@ -1,0 +1,17 @@
+{
+  "name": "Pastry Orders",
+  "short_name": "Pastry Orders",
+  "description": "Pastry and cake orders for Tarte",
+  "id": "/kitchen/pastry/orders",
+  "start_url": "/kitchen/pastry/orders",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#B4C5C1",
+  "theme_color": "#B4C5C1",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

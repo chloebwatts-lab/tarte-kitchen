@@ -43,6 +43,7 @@ import {
   type ShowKey,
   type VenueFilter,
 } from "@/lib/pastry-orders/shared"
+import { PRINT_KINDS, printHref, type PrintKind } from "@/lib/pastry-orders/print"
 
 /**
  * Pastry Orders (Shawna, 28 Nov 2026): her Claude tracker rebuilt inside
@@ -161,7 +162,7 @@ const stamp = (iso: string) => {
   return new Intl.DateTimeFormat("en-AU", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Australia/Brisbane" }).format(new Date(t))
 }
 
-type Panel = null | "menu" | "bell" | "add" | "log" | "full" | "scan" | "alerts"
+type Panel = null | "menu" | "bell" | "add" | "log" | "full" | "scan" | "alerts" | "print"
 type Ask = null | { key: string; kind: "notcollected" | "cancelled" | "refunded" | "changed" | "resolve" | "more" }
 
 export function PastryOrders({ board, initialQuery }: { board: PastryBoard; initialQuery: string }) {
@@ -435,6 +436,7 @@ export function PastryOrders({ board, initialQuery }: { board: PastryBoard; init
               <button onClick={() => setPanel("add")}>Add an order</button>
               <button onClick={() => setPanel("log")}>Activity log</button>
               <button onClick={() => setPanel("full")}>Full order list</button>
+              <button onClick={() => setPanel("print")}>Print</button>
               <button
                 onClick={() => {
                   setPanel(null)
@@ -671,6 +673,7 @@ export function PastryOrders({ board, initialQuery }: { board: PastryBoard; init
       )}
       {panel === "add" && <AddSheet board={board} venue={venue} onClose={() => setPanel(null)} onSaved={(order) => (setPanel(null), setQ(order), router.refresh())} />}
       {panel === "alerts" && <AlertsSheet board={board} onClose={() => setPanel(null)} />}
+      {panel === "print" && <PrintSheet today={today} venue={venue} onClose={() => setPanel(null)} onOpen={(href) => (setPanel(null), router.push(href))} />}
       {panel === "scan" && <ScanSheet onClose={() => setPanel(null)} />}
 
       {arrived.length > 0 && (
@@ -702,6 +705,106 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
         {children}
       </div>
     </div>
+  )
+}
+
+/**
+ * The Print menu (Shawna, 2 Dec 2026): four printouts, each for a day and a
+ * venue (or both). Opens a clean A4 page and the print box.
+ */
+function PrintSheet({
+  today,
+  venue,
+  onClose,
+  onOpen,
+}: {
+  today: string
+  venue: VenueFilter
+  onClose: () => void
+  onOpen: (href: string) => void
+}) {
+  const [kind, setKind] = useState<PrintKind>("prep")
+  const [day, setDay] = useState(today)
+  const [week, setWeek] = useState(true)
+  const [where, setWhere] = useState<VenueFilter>(venue)
+  const tomorrow = addDays(today, 1)
+  const chip = (on: boolean) => `po-btn${on ? "" : " light"}`
+  return (
+    <Sheet title="Print" onClose={onClose}>
+      <div className="po-note" style={{ marginTop: 0 }}>
+        Pick a list, the day and the venue. It opens as a clean A4 page with the print box; choose Save as PDF there for a PDF.
+      </div>
+      <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
+        {PRINT_KINDS.map((k) => (
+          <button
+            key={k.key}
+            type="button"
+            aria-pressed={kind === k.key}
+            onClick={() => setKind(k.key)}
+            className="po-tile"
+            style={{ textAlign: "left", padding: "12px 14px", border: kind === k.key ? "2px solid var(--po-ink)" : "1px solid var(--po-line)", background: "#fff" }}
+          >
+            <span className="po-serif" style={{ fontSize: 18 }}>
+              {kind === k.key ? "● " : "○ "}
+              {k.title}
+            </span>
+            <small style={{ display: "block", marginTop: 2 }}>{k.sub}</small>
+          </button>
+        ))}
+      </div>
+
+      <label className="po-label" style={{ marginTop: 14 }}>
+        Day
+      </label>
+      {kind === "cakes" && (
+        <div className="po-actions" style={{ marginTop: 0, marginBottom: 8 }}>
+          <button type="button" className={chip(week)} onClick={() => setWeek(true)}>
+            Next 7 days
+          </button>
+          <button type="button" className={chip(!week)} onClick={() => setWeek(false)}>
+            One day
+          </button>
+        </div>
+      )}
+      <div className="po-actions" style={{ marginTop: 0 }}>
+        <button type="button" className={chip(day === today)} onClick={() => setDay(today)}>
+          Today
+        </button>
+        <button type="button" className={chip(day === tomorrow)} onClick={() => setDay(tomorrow)}>
+          Tomorrow
+        </button>
+        <input
+          type="date"
+          className="po-input"
+          style={{ width: "auto", flex: 1, minWidth: 160 }}
+          value={day}
+          min={today}
+          onChange={(e) => e.target.value && setDay(e.target.value)}
+          aria-label={kind === "cakes" && week ? "First day" : "Day"}
+        />
+      </div>
+      {kind === "cakes" && week && <div className="po-note">The 7 days from {longDay(day)}.</div>}
+
+      <label className="po-label" style={{ marginTop: 14 }}>
+        Venue
+      </label>
+      <div className="po-actions" style={{ marginTop: 0 }}>
+        {(["Both", ...PASTRY_VENUES] as VenueFilter[]).map((v) => (
+          <button key={v} type="button" className={chip(where === v)} onClick={() => setWhere(v)}>
+            {v === "Both" ? "Both venues" : v}
+          </button>
+        ))}
+      </div>
+
+      <div className="po-actions" style={{ marginTop: 18 }}>
+        <button type="button" className="po-btn gold" onClick={() => onOpen(printHref({ kind, day, venue: where, week }))}>
+          Open printout
+        </button>
+        <button type="button" className="po-link" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </Sheet>
   )
 }
 
