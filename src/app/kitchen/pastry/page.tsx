@@ -234,7 +234,7 @@ export default async function PastrySectionPage({
       {/* Shawna's Pastry Orders tracker, rebuilt here (28 Nov 2026). On trial
           beside Cake orders for a week; she decides when this tile takes over. */}
       <Tile
-        title="Pastry Orders (on trial)"
+        title="Pastry Orders"
         sub="Every pastry and cake order from the inbox, with pickups, flags and the To make list."
         href="/kitchen/pastry/orders"
         icon={<CakeSlice className="h-6 w-6" strokeWidth={1.8} />}
