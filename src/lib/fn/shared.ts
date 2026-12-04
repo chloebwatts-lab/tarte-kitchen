@@ -111,6 +111,8 @@ export function parseTimeLabel(label: unknown): { start: string; finish: string 
   // and "11:30am or 12:00pm (TBC)" carry a second time that is not the finish.
   const range = text.match(/(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\s*(?:-|–|to|until|till)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)/)
   if (/\bor\b|\btbc\b|\btba\b/.test(text) && !range) return { start: "", finish: "" }
+  // "10 - 1pm": the only am/pm time is the finish; the start has no am or pm, so neither is trusted.
+  if (!range && /\b\d{1,2}(?:[:.]\d{2})?\s*(?:-|–|to|until|till)\s*\d{1,2}(?:[:.]\d{2})?\s*(am|pm)/.test(text)) return { start: "", finish: "" }
   const first = found[0]
   return { start: first ? one(first[1], first[2], first[3]) : "", finish: range ? one(range[4], range[5], range[6]) : "" }
 }

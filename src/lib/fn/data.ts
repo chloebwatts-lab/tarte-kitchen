@@ -327,6 +327,8 @@ export async function rosterFor(venue: string, date: string, start: string, fini
     .map((r) => ({ name: r.employeeName, area: r.area ?? "", start: t(r.shiftStart), end: t(r.shiftEnd) }))
 }
 
+const MONEY_FLAGS = new Set(["payment", "overdue", "invoice", "says_paid", "no_invoice"])
+
 export async function getFunction(id: string) {
   const me = await requireMe()
   const f = await db.fnFunction.findUnique({ where: { id } })
@@ -359,14 +361,15 @@ export async function getFunction(id: string) {
       scanSeen: null,
       createdAt: f.createdAt.toISOString(),
     },
-    flags: flags.map(toFlag),
+    // Money stays with managers: payment and invoice flags, and invoice history, carry amounts and payers.
+    flags: flags.filter((x) => me.manager || !MONEY_FLAGS.has(x.kind)).map(toFlag),
     dietary: dietary.map((d) => ({ ...d, createdAt: d.createdAt.toISOString() })),
     runItems: runItems.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
     roles,
     numbers: { lines: items.filter((i) => i.included).length, pieces: items.filter((i) => i.included).reduce((s, i) => s + (i.override ?? i.computed), 0) },
     // Customer emails stay with managers; staff see the function, not the conversation.
     emails: me.manager ? emails.map((e) => ({ ...e, createdAt: e.createdAt.toISOString() })) : [],
-    logs: logs.map((l) => ({ ...l, createdAt: l.createdAt.toISOString() })),
+    logs: logs.filter((l) => me.manager || !/^Invoice/.test(l.action)).map((l) => ({ ...l, createdAt: l.createdAt.toISOString() })),
     invoices,
     roster,
     setups: setups.map((s) => ({ id: s.id, image: s.image, caption: s.caption, style: s.style })),

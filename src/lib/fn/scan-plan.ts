@@ -48,6 +48,8 @@ export interface PlanInvoice {
   status: string
   file: string
   source: string
+  /** Fields a person set on this invoice: the scan leaves them alone. */
+  manual?: string[]
 }
 
 export interface PlanEnquiry {
@@ -116,16 +118,20 @@ export function rowFromInbox(b: InboxBooking, inv: InboxInvoiceRow): Omit<NewInv
   const kind = KIND_OF[inv.kind] ?? "other"
   const state = b.bookingState
   if (kind === "balance") {
-    const amount = Math.max(0, Math.round((b.total - (b.saveTheDate ? 0 : b.deposit)) * 100) / 100)
-    const paid = (b.paid >= b.total - 0.005 && b.total > 0) || state === "paid"
+    // As the inbox's balance PDF: that invoice's own total less what came in for the deposit
+    // (or less the deposit asked for, before any money is seen).
+    const less = b.saveTheDate ? 0 : b.paid > 0 ? Math.min(b.paid, b.deposit) : b.deposit
+    const amount = Math.max(0, Math.round((inv.amount - less) * 100) / 100)
+    const byMoney = b.paid > 0 && inv.amount > 0 && b.paid >= inv.amount - 0.005
+    const paid = byMoney || state === "paid"
     return {
       kind,
       number: inv.number,
       amount,
-      paidAmount: Math.max(0, b.paid - b.deposit),
+      paidAmount: Math.max(0, Math.round((b.paid - less) * 100) / 100),
       status: paid ? "paid" : "outstanding",
-      paidHow: paid ? (b.paid >= b.total - 0.005 ? "Xero bank feed (inbox)" : `the inbox marked ${b.mainRef} paid`) : "",
-      label: `Balance (${money(b.total)} less deposit)${inv.sentSeen ? "" : ", not seen sent yet"}`,
+      paidHow: paid ? (byMoney ? "Xero bank feed or verified payment (inbox)" : `the inbox marked ${b.mainRef} paid`) : "",
+      label: `Balance (${money(inv.amount)} less deposit)${inv.sentSeen ? "" : ", not seen sent yet"}`,
     }
   }
   const amount = b.saveTheDate ? inv.amount : b.deposit
@@ -208,8 +214,14 @@ export function planScan(input: ScanInput): ScanPlan {
       const row = mine.find((m) => m.number === inv.number)
       const want = rowFromInbox(main, inv)
       if (row) {
-        if (row.source === "scan" && (Math.abs(row.paidAmount - want.paidAmount) > 0.005 || row.status !== want.status))
-          invoicePatches.push({ id: row.id, patch: { paidAmount: want.paidAmount, ...(row.status !== "paid" && want.status === "paid" ? { status: "paid", paidHow: want.paidHow } : {}) } })
+        if (row.source === "scan") {
+          // A line the scan made follows the inbox, except what a person set on it (never overwritten).
+          const mineManual = row.manual ?? []
+          const patch: ScanPlan["invoicePatches"][number]["patch"] = {}
+          if (!mineManual.includes("paidAmount") && Math.abs(row.paidAmount - want.paidAmount) > 0.005) patch.paidAmount = want.paidAmount
+          if (!mineManual.includes("status") && row.status !== "paid" && want.status === "paid") Object.assign(patch, { status: "paid", paidHow: want.paidHow })
+          if (Object.keys(patch).length) invoicePatches.push({ id: row.id, patch })
+        }
         continue
       }
       const open = mine.filter((m) => m.kind === want.kind && !m.number && !invoicePatches.some((p) => p.id === m.id))
@@ -257,16 +269,34 @@ export function planScan(input: ScanInput): ScanPlan {
     const stateHow = list.find((b) => ["deposit_paid", "paid", "balance_invoiced"].includes(b.bookingState))
     // Paid marks with less money found are not flagged: the bank feed sweep only
     // ever records the deposit, so "less found" is normal, not a problem.
-    for (const inv of mine) {
-      if (inv.status === "paid" || inv.source === "scan") continue
-      // Money already counted on the function's other paid invoices is not this invoice's money.
-      const paidOther = mine.filter((m) => m.id !== inv.id && m.status === "paid").reduce((s, m) => s + (m.amount || 0), 0)
-      const left = (found?.amount ?? 0) - paidOther
+    //
+    // Each dollar is evidence for one invoice only. A notice whose amount is an
+    // invoice already marked paid is that invoice's money (a 50% deposit equals
+    // the balance, so the deposit's notice must not "pay" the balance too). What
+    // is left over is shared out deposit first, then other, then balance.
+    const freeNotices = [...acc]
+    const paidRows = mine.filter((m) => m.status === "paid")
+    for (const m of paidRows) {
+      const i = freeNotices.findIndex((p) => Math.abs(p.amount - m.amount) < 0.01)
+      if (i >= 0) freeNotices.splice(i, 1)
+    }
+    let pool = Math.max(0, (found?.amount ?? 0) - paidRows.reduce((s, m) => s + (m.amount || 0), 0))
+    const ORDER: Record<string, number> = { deposit: 0, other: 1, balance: 2 }
+    const unpaid = mine.filter((m) => m.status !== "paid" && m.source !== "scan").sort((a, b) => (ORDER[a.kind] ?? 1) - (ORDER[b.kind] ?? 1) || a.due.localeCompare(b.due))
+    for (const inv of unpaid) {
       let ev: { amount: number; how: string; at?: string } | null = null
-      const exact = acc.find((p) => Math.abs(p.amount - inv.amount) < 0.01)
-      if (exact) ev = { amount: exact.amount, how: `Xero payment notice in accounts@: ${money(exact.amount)} on ${dmy(exact.at.slice(0, 10))} from ${exact.payer}`, at: exact.at }
-      else if (found && left > 0.005) ev = { amount: left, how: found.how, at: found.at }
-      else if (stateHow && (inv.kind === "deposit" || stateHow.bookingState === "paid")) ev = { amount: 0, how: `the inbox marked ${stateHow.mainRef} "${stateHow.bookingState.replace("_", " ")}"` }
+      const ni = freeNotices.findIndex((p) => Math.abs(p.amount - inv.amount) < 0.01)
+      if (ni >= 0) {
+        const exact = freeNotices.splice(ni, 1)[0]
+        ev = { amount: exact.amount, how: `Xero payment notice in accounts@: ${money(exact.amount)} on ${dmy(exact.at.slice(0, 10))} from ${exact.payer}`, at: exact.at }
+        pool = Math.max(0, pool - exact.amount)
+      } else if (found && pool > 0.005) {
+        const take = Math.min(pool, inv.amount)
+        ev = { amount: take, how: found.how, at: found.at }
+        pool -= take
+      } else if (stateHow && (inv.kind === "deposit" || stateHow.bookingState === "paid")) {
+        ev = { amount: 0, how: `the inbox marked ${stateHow.mainRef} "${stateHow.bookingState.replace("_", " ")}"` }
+      }
       const od = overdueCheck(inv, f.name, today, ev, "scan")
       if (od) flags.push(od)
       else if (inv.amount > 0 && ev && ev.amount >= inv.amount - 0.005) {

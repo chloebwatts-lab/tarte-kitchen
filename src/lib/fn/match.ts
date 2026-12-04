@@ -110,8 +110,13 @@ export function bookingsFromInbox(invoices: InboxInvoiceRow[], payments: InboxPa
     const guests = num(ed.guests)
     const pays = payments.filter((p) => p.threadId === threadId)
     const total = Math.max(0, ...list.map((r) => r.amount))
-    const pct = num(ed.deposit_pct)
-    const deposit = flat > 0 ? flat : pct && pct > 0 && pct < 100 ? Math.round(total * pct) / 100 : total
+    // tarte-inbox treats a missing deposit % as 50% (`deposit_pct ?? 50` in its sweep, PDF and emails);
+    // a table booking has no deposit, it is paid up front.
+    const pct = num(ed.deposit_pct) ?? (str(ed.booking_type) === "table_booking" ? null : 50)
+    // The deposit comes from the first invoice's total, not a later balance invoice's.
+    const base = main.amount > 0 ? main.amount : total
+    const deposit = flat > 0 ? flat : pct && pct > 0 && pct < 100 ? Math.round(base * pct) / 100 : base
+    const verifiedSum = pays.filter((p) => p.status === "verified").reduce((s, p) => s + (p.amount ?? 0), 0)
     out.push({
       threadId,
       refs: list.map((r) => r.number).sort(),
@@ -134,7 +139,8 @@ export function bookingsFromInbox(invoices: InboxInvoiceRow[], payments: InboxPa
       sent: list.some((r) => r.sentSeen),
       guardLive: list.some((r) => r.guardState === "live"),
       total,
-      paid: Math.max(0, ...list.map((r) => num(r.editable?.amount_paid) ?? 0)),
+      // Money the inbox has seen: its bank feed amount, or the payments it verified, whichever is more (never both added).
+      paid: Math.max(0, verifiedSum, ...list.map((r) => num(r.editable?.amount_paid) ?? 0)),
       deposit,
       depositPct: pct,
       saveTheDate: flat > 0 && !(pp > 0 && (guests ?? 0) > 0),

@@ -164,7 +164,7 @@ export async function readState(): Promise<{ functions: PlanFn[]; invoices: Plan
       eventType: f.eventType,
       source: f.source,
     })),
-    invoices: invs.map((i) => ({ id: i.id, functionId: i.functionId, kind: i.kind, number: i.number, amount: i.amount, paidAmount: i.paidAmount, due: i.due, status: i.status, file: i.file, source: i.source })),
+    invoices: invs.map((i) => ({ id: i.id, functionId: i.functionId, kind: i.kind, number: i.number, amount: i.amount, paidAmount: i.paidAmount, due: i.due, status: i.status, file: i.file, source: i.source, manual: i.manual })),
     enquiries: enqs.map((e) => ({ id: e.id, threadId: e.threadId, status: e.status, manual: e.manual, functionId: e.functionId })),
   }
 }
