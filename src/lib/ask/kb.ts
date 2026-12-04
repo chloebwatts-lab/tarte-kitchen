@@ -26,6 +26,8 @@ export interface AskItem {
   st: string
   rev: string
   open?: string
+  /** Who tapped Mark confirmed in the app. Not in Georgia's file. */
+  by?: string
 }
 
 export interface AskContact {
@@ -54,7 +56,9 @@ export type ParseResult =
 
 const MAX_BYTES = 5 * 1024 * 1024
 const MAX_ITEMS = 5000
-const STATUSES = new Set(["Verified", "Draft", "Needs owner check"])
+export const STATUS_LIST = ["Verified", "Draft", "Needs owner check"] as const
+export type AskStatus = (typeof STATUS_LIST)[number]
+const STATUSES = new Set<string>(STATUS_LIST)
 
 function str(v: unknown, max = 6000): string | null {
   if (v === undefined || v === null) return ""
@@ -104,7 +108,8 @@ export function screenText(text: string): string | null {
   return null
 }
 
-function screenItem(it: AskItem): string | null {
+/** Why this answer breaks the rule, or null. Every field is read, keywords too. */
+export function screenItem(it: Pick<AskItem, "q" | "a" | "open" | "who" | "kw">): string | null {
   // Keywords are what people type ("alarm code", "forgot pin"), not answers,
   // but a value hidden there would still be searchable, so they are read too.
   return screenText([it.q, it.a, it.open ?? "", it.who, it.kw].join(" \n "))
@@ -201,4 +206,108 @@ export function statusCounts(items: AskItem[]): { verified: number; draft: numbe
     else draft++
   }
   return { verified, draft, hold }
+}
+
+// --- in-app editing (4 Dec 2026) -----------------------------------------
+
+/** The venue values in Georgia's file. "Both" on a Manager answer = both venues. */
+export const ANSWER_VENUES = ["Both", "Burleigh", "Beach House", "Tea Garden", "The Hideout", "Restaurant", "Functions"] as const
+
+/** What an owner can change on one answer. */
+export interface AnswerInput {
+  q: string
+  a: string
+  kw: string
+  who: string
+  st: string
+  venue: string
+  cat: string
+  open: string
+}
+
+export type CheckAnswer = { ok: true; value: AnswerInput } | { ok: false; error: string }
+
+const LIMITS: Record<keyof AnswerInput, number> = { q: 600, a: 6000, kw: 2000, who: 120, st: 40, venue: 40, cat: 120, open: 2000 }
+const LABELS: Record<keyof AnswerInput, string> = {
+  q: "The question", a: "The answer", kw: "Search words", who: "Who to ask", st: "Status", venue: "Venue", cat: "Topic", open: "The open note",
+}
+
+/**
+ * Checks one answer before it is saved: shape, lengths, and the same screen
+ * an upload gets (passwords, PINs, codes, bank details, tax file numbers,
+ * pay rates, mobiles). Anything that fails is not saved at all.
+ */
+export function checkAnswerInput(raw: unknown): CheckAnswer {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "Nothing to save." }
+  const o = raw as Record<string, unknown>
+  const v = {} as AnswerInput
+  for (const k of Object.keys(LIMITS) as (keyof AnswerInput)[]) {
+    const x = o[k] ?? ""
+    if (typeof x !== "string") return { ok: false, error: `${LABELS[k]} is not text.` }
+    const t = x.replace(/\r\n?/g, "\n").trim()
+    if (t.length > LIMITS[k]) return { ok: false, error: `${LABELS[k]} is too long (${t.length} characters, the most is ${LIMITS[k]}).` }
+    v[k] = t
+  }
+  if (!v.q) return { ok: false, error: "Type the question." }
+  if (!v.a) return { ok: false, error: "Type the answer." }
+  if (!v.who) return { ok: false, error: "Say who to ask." }
+  if (!STATUSES.has(v.st)) return { ok: false, error: "Pick a status." }
+  if (!(ANSWER_VENUES as readonly string[]).includes(v.venue)) return { ok: false, error: "Pick a venue." }
+  v.cat = v.cat || "General"
+  const why = screenItem(v)
+  if (why) {
+    return {
+      ok: false,
+      error: `Not saved: something in it ${why}. Passwords, PINs, codes, bank details, tax file numbers, pay rates and mobile numbers are never kept here.`,
+    }
+  }
+  return { ok: true, value: v }
+}
+
+/** The next free id with this prefix: M240 in use gives M241. Three digits at least. */
+export function nextAnswerId(ids: Iterable<string>, prefix = "M"): string {
+  let max = 0
+  const re = new RegExp(`^${prefix}(\\d+)$`)
+  for (const id of ids) {
+    const m = re.exec(id)
+    if (m) max = Math.max(max, Number(m[1]))
+  }
+  return `${prefix}${String(max + 1).padStart(3, "0")}`
+}
+
+/** dd/mm/yyyy in Brisbane, the same shape as Georgia's checked dates. */
+export function revDate(d: Date): string {
+  return new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Brisbane", day: "2-digit", month: "2-digit", year: "numeric" }).format(d)
+}
+
+/**
+ * Checked date and confirmed-by after a save. Saving as Verified means the
+ * person saving vouches for the text as it now reads, so it is stamped with
+ * them and today. Any other status clears the name and keeps the old date.
+ */
+export function stampFor(st: string, prev: { rev: string } | null, by: string, now: Date): { rev: string; confirmedBy: string } {
+  if (st === "Verified") return { rev: revDate(now), confirmedBy: by }
+  return { rev: prev?.rev ?? "", confirmedBy: "" }
+}
+
+/** A stored answer row as the page and data.js shape it. */
+export function rowToItem(r: {
+  id: string; src: string; cat: string; venue: string; q: string; kw: string; a: string; who: string; st: string; rev: string; open: string; confirmedBy: string
+}): AskItem {
+  const it: AskItem = { id: r.id, src: r.src, cat: r.cat, venue: r.venue, q: r.q, kw: r.kw, a: r.a, who: r.who, st: r.st, rev: r.rev }
+  if (r.open) it.open = r.open
+  if (r.confirmedBy) it.by = r.confirmedBy
+  return it
+}
+
+/** Same answers, same order, same text. Key order does not matter (jsonb sorts keys). */
+export function sameItems(a: AskItem[], b: AskItem[]): boolean {
+  const flat = (xs: AskItem[]) =>
+    JSON.stringify(xs.map((x) => [x.id, x.src, x.cat, x.venue, x.q, x.kw, x.a, x.who, x.st, x.rev, x.open ?? "", x.by ?? ""]))
+  return flat(a) === flat(b)
+}
+
+/** Answers waiting on an owner, in file order: one status, or every one not yet confirmed. */
+export function toCheck(items: AskItem[], st: AskStatus | "Not confirmed"): AskItem[] {
+  return items.filter((it) => (st === "Not confirmed" ? it.st !== "Verified" : it.st === st))
 }

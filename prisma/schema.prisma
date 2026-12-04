@@ -3998,6 +3998,54 @@ model AskKb {
   @@map("ask_kb")
 }
 
+/// One answer on Ask me anything (4 Dec 2026). Since in-app editing these rows
+/// are the live answers; ask_kb keeps the Who to ask list and whole copies
+/// to go back to. Field names match Georgia's data.js. Imported once from
+/// the newest ask_kb row by the migration that made this table.
+model AskAnswer {
+  /// Georgia's ids: M001 (Manager Starter Pack), Q001, P01, S01 (functions).
+  id          String   @id
+  src         String   @default("")
+  cat         String   @default("General")
+  venue       String   @default("Both")
+  q           String
+  kw          String   @default("")
+  a           String
+  who         String   @default("")
+  /// Verified, Draft or Needs owner check.
+  st          String   @default("Draft")
+  /// Checked date, dd/mm/yyyy.
+  rev         String   @default("")
+  /// Known clash or open question, shown in amber.
+  open        String   @default("")
+  /// Who tapped Mark confirmed (rev holds the date). Empty for Georgia's rows.
+  confirmedBy String   @default("")
+  updatedBy   String   @default("")
+  /// Order in Browse topics (Georgia's file order; new questions go last).
+  sort        Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([st])
+  @@map("ask_answer")
+}
+
+/// Every in-app save of an answer, with the answer as it was before, so a
+/// bad edit can be put back by hand.
+model AskAnswerLog {
+  id        String   @id @default(cuid())
+  answerId  String
+  /// ADD, EDIT or CONFIRM.
+  action    String
+  by        String   @default("")
+  /// The row before the save; null for ADD.
+  before    Json?
+  createdAt DateTime @default(now())
+
+  @@index([answerId, createdAt])
+  @@map("ask_answer_log")
+}
+
 // ============================================================
 // ASK CLAUDE + CHANGES (Shawna, 3 Dec 2026): the owners' question box and
 // change requests in the Managers area, copied from Tarte Shifts' Improve

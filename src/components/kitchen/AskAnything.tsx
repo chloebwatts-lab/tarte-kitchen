@@ -2,15 +2,28 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
-import { statusCounts, type AskItem, type AskKbData, type LeftOut } from "@/lib/ask/kb"
+import {
+  ANSWER_VENUES,
+  checkAnswerInput,
+  statusCounts,
+  toCheck,
+  type AnswerInput,
+  type AskItem,
+  type AskKbData,
+  type AskStatus,
+  type LeftOut,
+} from "@/lib/ask/kb"
 import { ALLERGY_REMINDER, SECRET_REMINDER, VENUES, ask, buildIndex, norm, reminders, stem, type VenueFilter } from "@/lib/ask/search"
-import { restorePreviousAskAnswers, uploadAskAnswers } from "@/lib/actions/ask"
+import { confirmAskAnswer, restorePreviousAskAnswers, saveAskAnswer, uploadAskAnswers } from "@/lib/actions/ask"
 
 /**
  * Ask me anything (Georgia, Nov 2026). Her standalone page, kept as it was:
  * search, venue filter, Browse topics, Who to ask, the three status labels,
  * the allergy and passwords reminders. The answers arrive as a prop from the
  * gated page; nothing here is fetched from a public URL.
+ *
+ * Owners (Chloe, Shawna, the office login) can edit, confirm and add
+ * answers right here since 4 Dec 2026, and work through the To check list.
  */
 
 const STOP = "#9b2c2c"
@@ -19,7 +32,24 @@ const HOLD = "#8a5a12"
 const HOLD_SOFT = "#fbefd9"
 const VENUE_KEY = "tarte-ama-venue"
 
-type Tab = "ask" | "topics" | "who"
+type Tab = "ask" | "topics" | "who" | "check"
+
+const CHECK_FILTERS: [AskStatus, string][] = [["Needs owner check", "Needs owner check"], ["Draft", "Draft"], ["Verified", "Confirmed"]]
+
+const btnPrimary = "min-h-[44px] rounded-lg px-4 text-[15px] font-semibold text-white disabled:opacity-60"
+const btnPlain = "min-h-[44px] rounded-lg border border-[var(--tk-line)] bg-[var(--tk-card)] px-4 text-[15px] text-[var(--tk-charcoal)] disabled:opacity-60"
+
+interface Editing {
+  /** null = a new question */
+  id: string | null
+  draft: AnswerInput
+  /** Where to go back to after Save or Cancel. */
+  from: Tab
+}
+
+const draftOf = (it: AskItem): AnswerInput => ({
+  q: it.q, a: it.a, kw: it.kw, who: it.who, st: it.st, venue: it.venue, cat: it.cat, open: it.open ?? "",
+})
 
 const LINK = /\b((?:kitchen|shifts)\.tarte\.com\.au[^\s,;)]*|tarte\.com\.au\/[^\s,;)]*)|\b([a-z]+@tarte\.com\.au)\b|\b([QM]\d{3})\b/g
 
@@ -72,18 +102,37 @@ function Rich({ text, terms, has, open }: { text: string; terms: string[]; has: 
 }
 
 export function AskAnything({
-  kb,
+  kb: served,
   owner,
+  editable = false,
   uploadedBy,
   uploadedAt,
   previousBuilt,
 }: {
   kb: AskKbData | null
   owner: boolean
+  /** The answers are the in-app rows, so owners can change them here. */
+  editable?: boolean
   uploadedBy: string
   uploadedAt: string | null
   previousBuilt: string | null
 }) {
+  const canEdit = owner && editable
+  // Saved answers show at once, before the page has reloaded the list. A new
+  // list from the server replaces them (they are keyed to the list they
+  // were made on).
+  const [saved, setSaved] = useState<{ on: AskKbData | null; items: Record<string, AskItem> }>({ on: served, items: {} })
+  const kb = useMemo(() => {
+    const patch = saved.on === served ? saved.items : {}
+    if (!served || !Object.keys(patch).length) return served
+    const known = new Set(served.items.map((it) => it.id))
+    return {
+      ...served,
+      items: [...served.items.map((it) => patch[it.id] ?? it), ...Object.values(patch).filter((it) => !known.has(it.id))],
+    }
+  }, [served, saved])
+  const keep = (it: AskItem) =>
+    setSaved((p) => ({ on: served, items: { ...(p.on === served ? p.items : {}), [it.id]: it } }))
   const index = useMemo(() => (kb ? buildIndex(kb) : null), [kb])
   const [tab, setTab] = useState<Tab>("ask")
   const [raw, setRaw] = useState("")
@@ -92,6 +141,10 @@ export function AskAnything({
   const [openId, setOpenId] = useState<string | null>(null)
   const [cat, setCat] = useState<string | null>(null)
   const [toast, setToast] = useState("")
+  const [editing, setEditing] = useState<Editing | null>(null)
+  const [checkSt, setCheckSt] = useState<AskStatus>("Needs owner check")
+  const [checkId, setCheckId] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const catRef = useRef<HTMLDivElement>(null)
 
@@ -106,6 +159,7 @@ export function AskAnything({
   const openItem = useCallback(
     (id: string, push = true) => {
       if (!index?.byId.has(id)) return
+      setEditing(null)
       setTab("ask")
       setOpenId(id)
       if (push) setHash(id)
@@ -144,9 +198,9 @@ export function AskAnything({
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
   }, [kb])
 
-  const say = (msg: string) => {
+  const say = (msg: string, ms = 1400) => {
     setToast(msg)
-    setTimeout(() => setToast(""), 1400)
+    setTimeout(() => setToast(""), ms)
   }
 
   const copy = async (text: string) => {
@@ -171,11 +225,85 @@ export function AskAnything({
   const person = (who: string): string | undefined => (kb && Object.hasOwn(kb.people, who) ? kb.people[who] : undefined)
   const nameOf = (who: string) => person(who) || who
 
+  const checkList = useMemo(() => toCheck(kb?.items ?? [], checkSt), [kb, checkSt])
+
+  const startEdit = (it: AskItem | null, from: Tab, fresh?: Partial<AnswerInput>) => {
+    setEditing({
+      id: it?.id ?? null,
+      from,
+      draft: it ? draftOf(it) : { q: "", a: "", kw: "", who: "", st: "Verified", venue: "Both", cat: "", open: "", ...fresh },
+    })
+    window.scrollTo({ top: 0, behavior: "smooth" })
+  }
+
+  const afterSave = (it: AskItem, from: Tab) => {
+    keep(it)
+    setEditing(null)
+    say("Saved")
+    if (from === "check") {
+      setTab("check")
+      setCheckId(it.id)
+    } else {
+      setTab("ask")
+      setOpenId(it.id)
+      setHash(it.id)
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" })
+  }
+
+  const markConfirmed = async (it: AskItem, from: Tab) => {
+    if (confirming) return
+    // The next one on the list, worked out before this one drops off it.
+    const at = checkList.findIndex((x) => x.id === it.id)
+    const next = from === "check" && at >= 0 ? (checkList[at + 1] ?? null) : null
+    setConfirming(it.id)
+    try {
+      const res = await confirmAskAnswer(it.id)
+      if (!res.ok) {
+        say(res.error, 5000)
+        return
+      }
+      keep(res.item)
+      say("Confirmed")
+      if (from === "check" && checkSt !== "Verified") {
+        setCheckId(next?.id ?? null)
+        window.scrollTo({ top: 0, behavior: "smooth" })
+      }
+    } catch {
+      say("That didn't go through. Try again.", 4000)
+    } finally {
+      setConfirming(null)
+    }
+  }
+
+  function OwnerButtons({ it, from }: { it: AskItem; from: Tab }) {
+    if (!canEdit) return null
+    return (
+      <div className="mt-3 border-t border-[var(--tk-line)] pt-3">
+        {it.open && it.st === "Needs owner check" ? (
+          <p className="mb-3 rounded-[10px] border px-3 py-2 text-[14px]" style={{ background: HOLD_SOFT, color: HOLD, borderColor: HOLD }}>
+            Still open (owners see this): {it.open}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap gap-2">
+          {it.st !== "Verified" && (
+            <button type="button" disabled={!!confirming} onClick={() => markConfirmed(it, from)} className={btnPrimary} style={{ background: "var(--tk-done)" }}>
+              {confirming === it.id ? "Confirming…" : "Mark confirmed"}
+            </button>
+          )}
+          <button type="button" onClick={() => startEdit(it, from)} className={btnPlain}>
+            Edit
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   function StatusBox({ it }: { it: AskItem }) {
     if (it.st === "Verified") {
       return (
         <div className="mb-3 rounded-[10px] px-3 py-2 text-[14px]" style={{ background: "var(--tk-done-soft)", color: "var(--tk-done)" }}>
-          ✓ Confirmed by management{it.rev ? ` · checked ${it.rev}` : ""}
+          ✓ Confirmed by {it.by || "management"}{it.rev ? ` · checked ${it.rev}` : ""}
         </div>
       )
     }
@@ -200,7 +328,7 @@ export function AskAnything({
     )
   }
 
-  function Card({ it, terms }: { it: AskItem; terms: string[] }) {
+  function Card({ it, terms, from = "ask" }: { it: AskItem; terms: string[]; from?: Tab }) {
     const name = person(it.who)
     const showRole = !!name && name.toLowerCase() !== it.who.toLowerCase()
     return (
@@ -231,20 +359,22 @@ export function AskAnything({
             Copy answer
           </button>
         </div>
+        <OwnerButtons it={it} from={from} />
       </article>
     )
   }
 
-  const Row = ({ it }: { it: AskItem }) => (
+  const Row = ({ it, onOpen }: { it: AskItem; onOpen?: () => void }) => (
     <button
       type="button"
-      onClick={() => openItem(it.id)}
+      onClick={onOpen ?? (() => openItem(it.id))}
       className="mb-1.5 block w-full rounded-[10px] border border-[var(--tk-line)] bg-[var(--tk-card)] px-3.5 py-2.5 text-left text-[16px] text-[var(--tk-charcoal)]"
     >
       {it.q}
       <small className="mt-0.5 block text-[12px] text-[var(--tk-ink-mute)]">
         {it.cat} · {it.id}
         {it.st === "Needs owner check" ? " · waiting on owner" : ""}
+        {canEdit && it.st === "Draft" ? " · draft" : ""}
       </small>
     </button>
   )
@@ -266,19 +396,19 @@ export function AskAnything({
         </div>
       ) : (
         <>
-          <div className="mb-4 flex gap-1 border-b border-[var(--tk-line)]" role="tablist">
-            {([["ask", "Ask"], ["topics", "Browse topics"], ["who", "Who to ask"]] as [Tab, string][]).map(([t, label]) => (
+          <div className="mb-4 flex gap-1 overflow-x-auto border-b border-[var(--tk-line)] [scrollbar-width:none]" role="tablist">
+            {([["ask", "Ask"], ["topics", "Browse topics"], ["who", "Who to ask"], ...(canEdit ? [["check", `To check (${counts.draft + counts.hold})`]] : [])] as [Tab, string][]).map(([t, label]) => (
               <button
                 key={t}
                 type="button"
                 role="tab"
-                aria-selected={tab === t}
-                onClick={() => { setTab(t); if (t === "ask") setTimeout(() => inputRef.current?.focus(), 0) }}
-                className="min-h-[44px] border-b-2 px-3 text-[15px]"
+                aria-selected={tab === t && !editing}
+                onClick={() => { setEditing(null); setTab(t); if (t === "check") setCheckId(null); if (t === "ask") setTimeout(() => inputRef.current?.focus(), 0) }}
+                className="min-h-[44px] shrink-0 whitespace-nowrap border-b-2 px-3 text-[15px]"
                 style={{
-                  borderBottomColor: tab === t ? "var(--tk-gold)" : "transparent",
-                  color: tab === t ? "var(--tk-charcoal)" : "var(--tk-ink-soft)",
-                  fontWeight: tab === t ? 600 : 400,
+                  borderBottomColor: tab === t && !editing ? "var(--tk-gold)" : "transparent",
+                  color: tab === t && !editing ? "var(--tk-charcoal)" : "var(--tk-ink-soft)",
+                  fontWeight: tab === t && !editing ? 600 : 400,
                 }}
               >
                 {label}
@@ -286,7 +416,18 @@ export function AskAnything({
             ))}
           </div>
 
-          {tab === "ask" && (
+          {editing && (
+            <AnswerEditor
+              key={editing.id ?? "new"}
+              editing={editing}
+              whoOptions={[...new Set([...kb.items.map((it) => it.who), ...Object.keys(kb.people)])].filter(Boolean).sort()}
+              catOptions={cats.map(([c]) => c)}
+              onCancel={() => { setTab(editing.from); setEditing(null) }}
+              onSaved={(it) => afterSave(it, editing.from)}
+            />
+          )}
+
+          {!editing && tab === "ask" && (
             <section>
               <div className="relative">
                 <input
@@ -354,6 +495,24 @@ export function AskAnything({
                         Ask <strong>{nameOf(result.who)}</strong>
                         {nameOf(result.who).toLowerCase() !== result.who.toLowerCase() ? ` (${result.who})` : ""}. If it&apos;s a customer email, reply that you&apos;re checking and will get back to them today. Then let Shawna know the question so it can be added here.
                       </p>
+                      {canEdit && (
+                        <div className="mt-3 border-t border-[var(--tk-line)] pt-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              startEdit(null, "ask", {
+                                q: raw.trim().slice(0, 600),
+                                who: result.who,
+                                venue: (ANSWER_VENUES as readonly string[]).includes(venue) ? venue : "Both",
+                              })
+                            }
+                            className={btnPrimary}
+                            style={{ background: "var(--tk-charcoal)" }}
+                          >
+                            Add a question
+                          </button>
+                        </div>
+                      )}
                     </article>
                     {result.maybe.length > 0 && (
                       <div>
@@ -377,7 +536,7 @@ export function AskAnything({
             </section>
           )}
 
-          {tab === "topics" && (
+          {!editing && tab === "topics" && (
             <section>
               <div className="mt-2 grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))" }}>
                 {cats.map(([c, items]) => (
@@ -404,7 +563,70 @@ export function AskAnything({
             </section>
           )}
 
-          {tab === "who" && (
+          {!editing && tab === "check" && canEdit && (
+            <section>
+              <div className="mb-3 flex flex-wrap gap-1.5" aria-label="Status">
+                {CHECK_FILTERS.map(([st, label]) => {
+                  const n = st === "Verified" ? counts.verified : st === "Draft" ? counts.draft : counts.hold
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      aria-pressed={st === checkSt}
+                      onClick={() => { setCheckSt(st); setCheckId(null) }}
+                      className="min-h-[40px] rounded-full border px-3 text-[14px]"
+                      style={
+                        st === checkSt
+                          ? { background: "var(--tk-sage-soft)", borderColor: "var(--tk-sage)", color: "var(--tk-charcoal)", fontWeight: 600 }
+                          : { background: "var(--tk-card)", borderColor: "var(--tk-line)", color: "var(--tk-ink-soft)" }
+                      }
+                    >
+                      {label} ({n})
+                    </button>
+                  )
+                })}
+              </div>
+              {(() => {
+                const cur = checkId ? kb.items.find((x) => x.id === checkId) : undefined
+                if (cur) {
+                  const at = checkList.findIndex((x) => x.id === cur.id)
+                  const next = at >= 0 ? checkList[at + 1] : checkList[0]
+                  return (
+                    <>
+                      <div className="mb-2 flex flex-wrap items-center gap-2 text-[14px] text-[var(--tk-ink-soft)]">
+                        <button type="button" onClick={() => setCheckId(null)} className={linkCls}>Back to the list</button>
+                        <span className="flex-1" />
+                        {at >= 0 ? <span>{at + 1} of {checkList.length}</span> : null}
+                        {next && next.id !== cur.id ? (
+                          <button type="button" onClick={() => { setCheckId(next.id); window.scrollTo({ top: 0, behavior: "smooth" }) }} className={btnPlain}>
+                            Skip to next
+                          </button>
+                        ) : null}
+                      </div>
+                      <Card it={cur} terms={[]} from="check" />
+                    </>
+                  )
+                }
+                if (!checkList.length) {
+                  return <p className="px-2 py-7 text-center text-[16px] text-[var(--tk-ink-soft)]">Nothing left here.</p>
+                }
+                return (
+                  <>
+                    <p className="mx-0.5 mb-3 text-[14px] text-[var(--tk-ink-soft)]">
+                      {checkSt === "Verified"
+                        ? "Answers already confirmed. Tap one to read or change it."
+                        : "Tap one to read it, then Mark confirmed if it is right, or Edit to fix it first. The next one opens by itself."}
+                    </p>
+                    {checkList.map((it) => (
+                      <Row key={it.id} it={it} onOpen={() => { setCheckId(it.id); window.scrollTo({ top: 0, behavior: "smooth" }) }} />
+                    ))}
+                  </>
+                )
+              })()}
+            </section>
+          )}
+
+          {!editing && tab === "who" && (
             <section>
               <div className="mx-0.5 mb-1.5 mt-2 text-[13px] font-semibold text-[var(--tk-ink-soft)]">People and inboxes</div>
               {kb.contacts.map((c, i) => (
@@ -424,10 +646,19 @@ export function AskAnything({
         </>
       )}
 
-      {owner && <OwnerUpdate hasData={!!kb} uploadedBy={uploadedBy} uploadedAt={uploadedAt} previousBuilt={previousBuilt} />}
+      {owner && (
+        <OwnerUpdate
+          hasData={!!kb}
+          editable={canEdit}
+          onAdd={() => { setTab("ask"); startEdit(null, "ask") }}
+          uploadedBy={uploadedBy}
+          uploadedAt={uploadedAt}
+          previousBuilt={previousBuilt}
+        />
+      )}
 
       <div
-        className="pointer-events-none fixed bottom-6 left-1/2 -translate-x-1/2 rounded-lg px-3.5 py-2 text-[14px] transition-opacity"
+        className="pointer-events-none fixed bottom-6 left-1/2 w-max max-w-[90vw] -translate-x-1/2 rounded-lg px-3.5 py-2 text-center text-[14px] transition-opacity"
         style={{ background: "var(--tk-charcoal)", color: "#fff", opacity: toast ? 1 : 0 }}
         aria-live="polite"
       >
@@ -439,11 +670,15 @@ export function AskAnything({
 
 function OwnerUpdate({
   hasData,
+  editable,
+  onAdd,
   uploadedBy,
   uploadedAt,
   previousBuilt,
 }: {
   hasData: boolean
+  editable: boolean
+  onAdd: () => void
   uploadedBy: string
   uploadedAt: string | null
   previousBuilt: string | null
@@ -456,6 +691,10 @@ function OwnerUpdate({
 
   const onFile = async (file: File | undefined) => {
     if (!file) return
+    if (editable && !window.confirm("Replace every answer with this file? Changes made on this page are saved as a copy first, and Go back puts them back.")) {
+      if (fileRef.current) fileRef.current.value = ""
+      return
+    }
     setBusy(true)
     setMsg(null)
     setLeftOut([])
@@ -477,7 +716,8 @@ function OwnerUpdate({
   }
 
   const goBack = async () => {
-    if (!window.confirm(`Go back to the copy before this one (built ${previousBuilt})?`)) return
+    const lose = editable ? " Changes made on this page since then are saved as a copy first, so this can be undone." : ""
+    if (!window.confirm(`Go back to the answers as they were before the last upload or go back (${previousBuilt})?${lose}`)) return
     setBusy(true)
     setMsg(null)
     setLeftOut([])
@@ -494,9 +734,27 @@ function OwnerUpdate({
 
   return (
     <div className="mt-6 rounded-[14px] border border-[var(--tk-line)] bg-[var(--tk-card)] p-4">
-      <div className="text-[15px] font-semibold text-[var(--tk-charcoal)]">Update answers (owners only)</div>
+      {editable && (
+        <div className="mb-4 border-b border-[var(--tk-line)] pb-4">
+          <div className="text-[15px] font-semibold text-[var(--tk-charcoal)]">Answers (owners only)</div>
+          <p className="mt-1 text-[14px] text-[var(--tk-ink-soft)]">
+            Fix or confirm an answer from its card, or work through the To check tab. Every save is checked for passwords, codes, bank details, pay rates and mobile numbers, and the old wording is kept.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={onAdd} className={btnPrimary} style={{ background: "var(--tk-charcoal)" }}>
+              Add a question
+            </button>
+            <a href="/kitchen/managers/ask/export" download className={`${btnPlain} inline-flex items-center`}>
+              Export to Excel
+            </a>
+          </div>
+        </div>
+      )}
+      <div className="text-[15px] font-semibold text-[var(--tk-charcoal)]">{editable ? "Backup: load a data.js file" : "Update answers (owners only)"}</div>
       <p className="mt-1 text-[14px] text-[var(--tk-ink-soft)]">
-        Choose the data.js that build.py made from the two spreadsheets. It is checked first, and the copy before it is kept.
+        {editable
+          ? "Only if the page ever needs a whole set put back. A data.js replaces every answer, including changes made here; the answers as they were are saved as a copy first."
+          : "Choose the data.js that build.py made from the two spreadsheets. It is checked first, and the copy before it is kept."}
         {hasData && uploadedAt
           ? ` Last loaded ${new Date(uploadedAt).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" })}${uploadedBy ? ` by ${uploadedBy}` : ""}.`
           : ""}
@@ -531,5 +789,127 @@ function OwnerUpdate({
         </div>
       )}
     </div>
+  )
+}
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <label className="mb-3.5 block">
+      <span className="block text-[14px] font-semibold text-[var(--tk-charcoal)]">{label}</span>
+      {hint ? <span className="block text-[13px] text-[var(--tk-ink-mute)]">{hint}</span> : null}
+      <span className="mt-1 block">{children}</span>
+    </label>
+  )
+}
+
+// 16px and up so a phone does not zoom in when a box is tapped.
+const inputCls =
+  "w-full rounded-lg border border-[var(--tk-line)] bg-[var(--tk-card)] px-3 py-2.5 text-[16px] text-[var(--tk-charcoal)] outline-none focus:border-[var(--tk-sage)] focus:ring-[3px] focus:ring-[var(--tk-sage-soft)]"
+
+const STATUS_CHOICES: [AskStatus, string][] = [["Verified", "Confirmed"], ["Draft", "Draft"], ["Needs owner check", "Needs owner check"]]
+
+function AnswerEditor({
+  editing,
+  whoOptions,
+  catOptions,
+  onCancel,
+  onSaved,
+}: {
+  editing: Editing
+  whoOptions: string[]
+  catOptions: string[]
+  onCancel: () => void
+  onSaved: (it: AskItem) => void
+}) {
+  const [d, setD] = useState<AnswerInput>(editing.draft)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState("")
+  const set = (k: keyof AnswerInput) => (e: { target: { value: string } }) => setD((p) => ({ ...p, [k]: e.target.value }))
+
+  const save = async () => {
+    setErr("")
+    const pre = checkAnswerInput(d)
+    if (!pre.ok) {
+      setErr(pre.error)
+      return
+    }
+    setBusy(true)
+    try {
+      const res = await saveAskAnswer(editing.id, pre.value)
+      if (res.ok) onSaved(res.item)
+      else setErr(res.error)
+    } catch {
+      setErr("That didn't go through. Nothing was saved.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="rounded-[14px] border bg-[var(--tk-card)] p-[18px] shadow-sm" style={{ borderColor: "var(--tk-sage)" }}>
+      <div className="mb-3 text-[11px] uppercase tracking-[0.08em] text-[var(--tk-ink-mute)]">
+        {editing.id ? `Edit ${editing.id}` : "Add a question"}
+      </div>
+      <Field label="Question" hint="How a customer or the team would ask it.">
+        <textarea value={d.q} onChange={set("q")} rows={2} maxLength={600} className={inputCls} />
+      </Field>
+      <Field label="Answer" hint={editing.id ? undefined : "Not sure yet? Write what to tell people for now and set it to Needs owner check."}>
+        <textarea value={d.a} onChange={set("a")} rows={8} maxLength={6000} className={`${inputCls} resize-y leading-relaxed`} />
+      </Field>
+      <Field label="Who to ask">
+        <input value={d.who} onChange={set("who")} list="ask-who" maxLength={120} className={inputCls} autoComplete="off" />
+        <datalist id="ask-who">{whoOptions.map((w) => <option key={w} value={w} />)}</datalist>
+      </Field>
+      <div className="mb-3.5">
+        <span className="block text-[14px] font-semibold text-[var(--tk-charcoal)]">Status</span>
+        <span className="block text-[13px] text-[var(--tk-ink-mute)]">Confirmed puts your name and today&apos;s date on it.</span>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {STATUS_CHOICES.map(([st, label]) => (
+            <button
+              key={st}
+              type="button"
+              aria-pressed={d.st === st}
+              onClick={() => setD((p) => ({ ...p, st }))}
+              className="min-h-[40px] rounded-full border px-3 text-[15px]"
+              style={
+                d.st === st
+                  ? { background: "var(--tk-sage-soft)", borderColor: "var(--tk-sage)", color: "var(--tk-charcoal)", fontWeight: 600 }
+                  : { background: "var(--tk-card)", borderColor: "var(--tk-line)", color: "var(--tk-ink-soft)" }
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="grid gap-x-3 sm:grid-cols-2">
+        <Field label="Venue">
+          <select value={d.venue} onChange={set("venue")} className={inputCls}>
+            {ANSWER_VENUES.map((v) => <option key={v} value={v}>{v === "Both" ? "Both venues" : v}</option>)}
+          </select>
+        </Field>
+        <Field label="Topic">
+          <input value={d.cat} onChange={set("cat")} list="ask-cat" maxLength={120} placeholder="General" className={inputCls} autoComplete="off" />
+          <datalist id="ask-cat">{catOptions.map((c) => <option key={c} value={c} />)}</datalist>
+        </Field>
+      </div>
+      <Field label="Still open (optional)" hint="A clash or question waiting on Chloe or Shawna. Shows in amber above the answer.">
+        <textarea value={d.open} onChange={set("open")} rows={2} maxLength={2000} className={inputCls} />
+      </Field>
+      <Field label="Search words (optional)" hint="Other words people might type, so it is found.">
+        <input value={d.kw} onChange={set("kw")} maxLength={2000} className={inputCls} autoComplete="off" />
+      </Field>
+      {err && (
+        <p className="mb-3 rounded-[10px] border px-3 py-2 text-[15px]" style={{ background: STOP_SOFT, borderColor: STOP, color: STOP }}>{err}</p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={busy} onClick={save} className={btnPrimary} style={{ background: "var(--tk-charcoal)" }}>
+          {busy ? "Saving…" : "Save"}
+        </button>
+        <button type="button" disabled={busy} onClick={onCancel} className={btnPlain}>
+          Cancel
+        </button>
+      </div>
+    </section>
   )
 }

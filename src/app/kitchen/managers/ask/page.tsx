@@ -30,6 +30,7 @@ export default async function AskPage() {
       <AskAnything
         kb={kb.data}
         owner={owner}
+        editable={kb.editable}
         uploadedBy={kb.uploadedBy}
         uploadedAt={kb.uploadedAt}
         previousBuilt={kb.previousBuilt}
