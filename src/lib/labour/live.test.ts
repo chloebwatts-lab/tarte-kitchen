@@ -1,6 +1,7 @@
 import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 import { buildLiveLabourSnapshot, shareOfDayDone, type LiveLabourRows } from "./live"
+import { labourRowsFromFeed, parseRosterDays } from "../shifts/labour"
 
 /**
  * Trading week Wed 11 to Tue 17 Nov 2026. "Now" is Sunday 15 Nov, 10:00 am
@@ -413,5 +414,155 @@ describe("live wages: paid leave shown apart (Chloe, 15 Nov 2026)", () => {
     const base = rows()
     const v = burleigh({ ...base, labourShifts: [...base.labourShifts, { ...sheet("2026-11-12", "06:00", "10:00", 500), leave: true }] })
     assert.equal(v.paidLeave, 0)
+  })
+})
+
+describe("live wages: the days still to come stand on the roster's own forecast (6 Dec 2026)", () => {
+  // History says $5,000 a day; the roster (a manager's typed week) says $7,000.
+  const rosterDays = (amounts: number[]): NonNullable<LiveLabourRows["rosterDays"]> => WEEK.map((date, i) => ({ venue: "BURLEIGH" as const, date, amount: amounts[i] }))
+
+  test("today not yet trading and the days ahead take the roster's figure, not the 4 week median", () => {
+    const v = burleigh(rows({ rosterDays: rosterDays([7000, 7000, 7000, 7000, 7000, 6000, 4000]) }))
+    assert.equal(v.forecastFrom, "roster")
+    // Wed to Sat actual 4 x 5,000; Sun 7,000 + Mon 6,000 + Tue 4,000 from the roster.
+    assert.equal(v.revenueProjected, 20000 + 17000)
+    assert.equal(v.revenueStillToCome, 17000)
+    assert.deepEqual(v.days.slice(4).map((d) => d.revenue), [0, 6000, 4000])
+  })
+
+  test("the week adds up to the roster's: actual for the days traded plus its forecast for the rest", () => {
+    const days = [5200, 5100, 6900, 8800, 9100, 4300, 3900]
+    const v = burleigh(rows({ rosterDays: rosterDays(days) }))
+    assert.equal(v.revenueProjected, 20000 + days[4] + days[5] + days[6])
+  })
+
+  test("a day the venue does not trade (0 on the roster) adds nothing", () => {
+    const v = burleigh(rows({ rosterDays: rosterDays([7000, 7000, 7000, 7000, 7000, 0, 4000]) }))
+    assert.equal(v.revenueStillToCome, 11000)
+  })
+
+  test("while today trades, the rest of the day is the roster's day at the usual share still to come", () => {
+    // 10 am Sunday, tills live at $2,000; the two Sundays before had 4 of 8 trading hours in by now.
+    const pos = [...history(), ...lockedPos(), { date: "2026-11-15", venue: "BURLEIGH" as const, exGst: 2000, source: "API" as const }]
+    const v = burleigh(rows({ pos, rosterDays: rosterDays([7000, 7000, 7000, 7000, 8000, 6000, 4000]) }))
+    assert.equal(v.today.shareOfDayDone, 0.5)
+    assert.equal(v.today.revenueRestOfDay, 4000)
+    assert.equal(v.revenueProjected, 20000 + 2000 + 4000 + 10000)
+  })
+
+  test("no roster forecast, or only part of the week: the page's own usual takings, as before", () => {
+    const none = burleigh(rows())
+    assert.equal(none.forecastFrom, "usual")
+    assert.equal(none.revenueProjected, 35000)
+    const part = burleigh(rows({ rosterDays: rosterDays([7000, 7000, 7000, 7000, 7000, 6000, 4000]).slice(0, 5) }))
+    assert.equal(part.forecastFrom, "usual")
+    assert.equal(part.revenueProjected, 35000)
+    const zeros = burleigh(rows({ rosterDays: rosterDays([0, 0, 0, 0, 0, 0, 0]) }))
+    assert.equal(zeros.forecastFrom, "usual")
+  })
+
+  test("another venue's roster forecast is never used", () => {
+    const v = burleigh(rows({ rosterDays: WEEK.map((date) => ({ venue: "BEACH_HOUSE" as const, date, amount: 9000 })) }))
+    assert.equal(v.forecastFrom, "usual")
+  })
+})
+
+describe("live wages: roster forecast edges (test-guard, 6 Dec 2026)", () => {
+  const forWeek = (dates: string[], amounts: number[], venue: "BURLEIGH" | "TEA_GARDEN" = "BURLEIGH"): NonNullable<LiveLabourRows["rosterDays"]> => dates.map((date, i) => ({ venue, date, amount: amounts[i] }))
+  const NEXT_WEEK = ["2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24"]
+  const LAST_WEEK = ["2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09", "2026-11-10"]
+  const flat = (n: number) => [n, n, n, n, n, n, n]
+
+  test("stored forecasts left over from last week are not this week's: the usual takings stand", () => {
+    const v = burleigh(rows({ rosterDays: forWeek(LAST_WEEK, flat(9000)) }))
+    assert.equal(v.forecastFrom, "usual")
+    assert.equal(v.revenueProjected, 35000)
+  })
+
+  test("Tuesday 11:30 pm Brisbane still reads this week's days; half past midnight reads next week's", () => {
+    const stored = [...forWeek(WEEK, flat(7000)), ...forWeek(NEXT_WEEK, flat(9000))]
+    const late = buildLiveLabourSnapshot(rows({ rosterDays: stored }), at("2026-11-17", "23:30"))
+    assert.equal(late.weekStart, "2026-11-11")
+    const tue = late.venues.find((x) => x.venue === "BURLEIGH")!
+    assert.equal(tue.forecastFrom, "roster")
+    // Tuesday's tills not in yet: the roster's Tuesday, nothing after it.
+    assert.equal(tue.revenueStillToCome, 7000)
+    assert.equal(tue.revenueProjected, 20000 + 7000)
+
+    const early = buildLiveLabourSnapshot(rows({ rosterDays: stored }), at("2026-11-18", "00:30"))
+    assert.equal(early.weekStart, "2026-11-18")
+    const wed = early.venues.find((x) => x.venue === "BURLEIGH")!
+    assert.equal(wed.forecastFrom, "roster")
+    assert.equal(wed.revenueProjected, 7 * 9000)
+    assert.deepEqual(wed.days.map((d) => d.date), NEXT_WEEK)
+  })
+
+  test("today's tills are final (the emailed close): nothing more is forecast for today, whatever the roster said", () => {
+    const pos = [...history(), ...lockedPos(), { date: "2026-11-15", venue: "BURLEIGH" as const, exGst: 6500, source: "EMAIL" as const }]
+    const v = burleigh(rows({ pos, rosterDays: forWeek(WEEK, [7000, 7000, 7000, 7000, 8000, 6000, 4000]) }))
+    assert.equal(v.today.live, false)
+    assert.equal(v.today.revenueRestOfDay, 0)
+    assert.equal(v.revenueStillToCome, 10000)
+    assert.equal(v.revenueProjected, 20000 + 6500 + 10000)
+  })
+
+  test("Tea Garden shut today and tomorrow (0 on the roster): no takings forecast for them, not a seventh of the week", () => {
+    const snap = buildLiveLabourSnapshot(
+      rows({ forecasts: [{ venue: "TEA_GARDEN", amount: 14000 }], rosterDays: forWeek(WEEK, [1500, 1500, 2000, 2500, 0, 0, 1200], "TEA_GARDEN") }),
+      NOW
+    )
+    const tg = snap.venues.find((x) => x.venue === "TEA_GARDEN")!
+    assert.equal(tg.forecastFrom, "roster")
+    assert.equal(tg.today.revenueRestOfDay, 0)
+    assert.equal(tg.revenueStillToCome, 1200)
+    assert.deepEqual(tg.days.slice(5).map((d) => d.revenue), [0, 1200])
+    // Burleigh sent nothing, so it keeps its own forecast.
+    assert.equal(snap.venues.find((x) => x.venue === "BURLEIGH")!.forecastFrom, "usual")
+  })
+
+  test("a strong week does not scale the roster's figure (only the usual takings are scaled)", () => {
+    const pos = [...history(), ...LOCKED.map((date) => ({ date, venue: "BURLEIGH" as const, exGst: 6000, source: "EMAIL" as const }))]
+    assert.equal(burleigh(rows({ pos })).revenueProjected, 24000 + 3 * 6000)
+    const v = burleigh(rows({ pos, rosterDays: forWeek(WEEK, [7000, 7000, 7000, 7000, 7000, 6000, 4000]) }))
+    assert.equal(v.revenueProjected, 24000 + 17000)
+  })
+
+  test("one unreadable or negative day makes the week incomplete: all usual, never half and half", () => {
+    for (const bad of [Number.NaN, -500, Number.POSITIVE_INFINITY]) {
+      const v = burleigh(rows({ rosterDays: forWeek(WEEK, [7000, 7000, 7000, 7000, 7000, bad, 4000]) }))
+      assert.equal(v.forecastFrom, "usual")
+      assert.equal(v.revenueProjected, 35000)
+    }
+  })
+
+  test("wage % for the week moves with the roster's takings, wages unchanged", () => {
+    const usual = burleigh(rows())
+    const v = burleigh(rows({ rosterDays: forWeek(WEEK, [7000, 7000, 7000, 7000, 10000, 10000, 10000]) }))
+    assert.equal(v.labourProjected, usual.labourProjected)
+    near(v.labourProjected, (4000 + 1400) * MULT) // 6,048
+    near(v.overallProjectedPct, (6048 / 50000) * 100)
+    // Finished days are actual against actual: the roster never touches them.
+    assert.deepEqual(v.locked, usual.locked)
+  })
+
+  test("feed to stored setting to the page: a null day comes through as a shut day", () => {
+    const mapped = labourRowsFromFeed(
+      {
+        ok: true,
+        from: "2026-11-04",
+        to: "2026-12-09",
+        shifts: [],
+        timesheets: [],
+        dayForecasts: [
+          { venue: "BURLEIGH", weekStartWed: "2026-11-11", days: [7000, 7000, 7000, 7000, 7000, null, 4000] },
+          { venue: "BURLEIGH", weekStartWed: "2026-11-18", days: flat(9000) },
+        ],
+      },
+      []
+    )
+    const v = burleigh(rows({ rosterDays: parseRosterDays(JSON.stringify(mapped.rosterDays)) }))
+    assert.equal(v.forecastFrom, "roster")
+    assert.equal(v.revenueStillToCome, 7000 + 0 + 4000)
+    assert.equal(v.revenueProjected, 31000)
   })
 })

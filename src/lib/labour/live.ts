@@ -138,6 +138,12 @@ export interface LiveVenueSnapshot {
   rosterStillToRun: number
   /** Takings the projection still expects: the rest of today + the days ahead. */
   revenueStillToCome: number
+  /**
+   * Where the takings still to come are from: "roster" = the roster's own
+   * forecast for every day left; "usual" = this page's own (the last 4
+   * weeks' weekdays), used only when the roster sent none.
+   */
+  forecastFrom?: "roster" | "usual"
   /** Wed to Tue, one row a day (Chloe, 15 Nov 2026: wages day by day). */
   days: LiveDayRow[]
   buckets: LiveBucketRow[]
@@ -166,6 +172,12 @@ export interface LiveLabourRows {
   events: Array<{ date: string; venue: Venue; exGst: number }>
   /** The manager's forecast for this week, per venue. */
   forecasts: Array<{ venue: Venue; amount: number }>
+  /**
+   * The roster's own forecast per venue and AEST day, ex GST (Tarte Shifts
+   * feed): what the roster shows under each day. A day still to come stands
+   * on it, so this page and the roster forecast the same takings.
+   */
+  rosterDays?: Array<{ venue: Venue; date: string; amount: number }>
   /** Hourly till rows for today's weekday on the 4 weeks before. */
   hourlyHistory?: Array<{ date: string; venue: Venue; hour: number; revenueIncGst: number }>
   /** 1 + super + on-cost uplift. */
@@ -356,10 +368,17 @@ export function buildLiveLabourSnapshot(rows: LiveLabourRows, now: Date): LiveSn
     const todayLive = rows.pos.some((p) => p.venue === venue && p.date === todayAest && p.source === "API")
 
     // Forecast for a day still to come, in priority order:
+    //   0. The roster's own figure for that day (6 Dec 2026: the wages page
+    //      read a different week from the roster, which is where managers
+    //      type the forecast). Every day of the week or none, so the week
+    //      is never half one forecast and half another.
     //   1. Day-of-week median from the prior 4 Tarte weeks, scaled by how
     //      this week's completed days ran against their own medians.
     //   2. The manager's weekly forecast, a seventh per day.
     //   3. Average of the completed days.
+    const rosterByDay = new Map<string, number>()
+    for (const r of rows.rosterDays ?? []) if (r.venue === venue && Number.isFinite(r.amount) && r.amount >= 0) rosterByDay.set(r.date, r.amount)
+    const fromRoster = days.every((d) => rosterByDay.has(d)) && days.some((d) => (rosterByDay.get(d) ?? 0) > 0)
     const historyByDow = new Map<number, number[]>()
     for (const h of history) {
       if (h.venue !== venue) continue
@@ -378,8 +397,9 @@ export function buildLiveLabourSnapshot(rows: LiveLabourRows, now: Date): LiveSn
       }
     }
     const thisWeekScale = lockedHistoricalDays >= 3 && lockedHistoricalSum > 0 ? lockedRevenue / lockedHistoricalSum : 1
-    /** A whole day's usual takings at this week's trade, or null with thin history. */
+    /** A whole day's takings: the roster's figure, else the usual at this week's trade, or null with thin history. */
     const usualDay = (dateStr: string): number | null => {
+      if (fromRoster) return rosterByDay.get(dateStr) ?? 0
       const samples = historyByDow.get(dowOf(dateStr)) ?? []
       return samples.length >= 2 ? median(samples) * thisWeekScale : null
     }
@@ -503,6 +523,7 @@ export function buildLiveLabourSnapshot(rows: LiveLabourRows, now: Date): LiveSn
       },
       rosterStillToRun: round2(bucketToRun.chefsKp + bucketToRun.fohBarista + bucketToRun.pastry + bucketToRun.other),
       revenueStillToCome: round2(remainingForecast),
+      forecastFrom: fromRoster ? "roster" : "usual",
       days: dayRows,
       buckets,
       coverage: {

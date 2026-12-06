@@ -376,5 +376,5 @@ test("forecasts: numeric strings accepted, negatives / bad dates / bad venues dr
 })
 
 test("an empty feed maps to nothing and skips nothing", () => {
-  assert.deepEqual(labourRowsFromFeed(empty(), [WED]), { roster: [], timesheets: [], skipped: 0, forecasts: [] })
+  assert.deepEqual(labourRowsFromFeed(empty(), [WED]), { roster: [], timesheets: [], skipped: 0, forecasts: [], rosterDays: [] })
 })

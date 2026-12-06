@@ -4,7 +4,7 @@ import { db } from "@/lib/db"
 import { loadUberDays } from "@/lib/uber/days"
 import { currentTarteWeekRange } from "@/lib/dates"
 import { aestDateKey, buildLiveLabourSnapshot, type LiveSnapshot } from "@/lib/labour/live"
-import { SALARY_LEAVE_ID_PREFIX } from "@/lib/shifts/labour"
+import { ROSTER_DAY_FORECASTS_KEY, SALARY_LEAVE_ID_PREFIX, parseRosterDays } from "@/lib/shifts/labour"
 
 export type { LiveBucketRow, LiveDayRow, LiveVenueSnapshot, LiveSnapshot } from "@/lib/labour/live"
 
@@ -45,7 +45,7 @@ export async function getLiveLabourSnapshot(
     return d
   })
 
-  const [labourShifts, posRows, uberRows, eventRows, forecasts, connection, hourlyRows] =
+  const [labourShifts, posRows, uberRows, eventRows, forecasts, connection, hourlyRows, rosterDaysRow] =
     await Promise.all([
       db.labourShift.findMany({
         where: { shiftStart: { gte: weekStartInstant, lt: weekEndInstant } },
@@ -73,6 +73,8 @@ export async function getLiveLabourSnapshot(
         where: { date: { in: sameWeekdays } },
         select: { venue: true, date: true, hour: true, revenueIncGst: true },
       }),
+      // The roster's own forecast, day by day (Tarte Shifts feed).
+      db.appSetting.findUnique({ where: { key: ROSTER_DAY_FORECASTS_KEY } }),
     ])
 
   // Labour multiplier: gross plus super, nothing else. Kitchen's
@@ -97,6 +99,7 @@ export async function getLiveLabourSnapshot(
       uber: uberRows,
       events: eventRows.map((r) => ({ date: iso(r.date), venue: r.venue, exGst: Number(r.exGst) })),
       forecasts: forecasts.map((f) => ({ venue: f.venue, amount: Number(f.amount) })),
+      rosterDays: parseRosterDays(rosterDaysRow?.value),
       hourlyHistory: hourlyRows.map((h) => ({ date: iso(h.date), venue: h.venue, hour: h.hour, revenueIncGst: Number(h.revenueIncGst) })),
       labourMultiplier,
     },

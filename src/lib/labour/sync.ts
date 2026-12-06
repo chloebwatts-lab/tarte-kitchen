@@ -4,6 +4,9 @@ import { labourSource, type LabourSource } from "@/lib/labour/source"
 import {
   fetchShiftsLabour,
   labourRowsFromFeed,
+  mergeRosterDays,
+  parseRosterDays,
+  ROSTER_DAY_FORECASTS_KEY,
   SALARY_ID_PREFIX,
   ShiftsFeedError,
   type LabourRowInput,
@@ -39,6 +42,8 @@ export interface LabourSyncResult {
   roster: { upserted: number; skipped: number; total: number; windowStart: string; windowEnd: string }
   timesheets: { upserted: number; skipped: number; total: number; windowStart: string }
   forecastsWritten?: number
+  /** Venue-days of the roster's own forecast stored for the live wage %. */
+  rosterDaysWritten?: number
 }
 
 /** Roster window: Wed 00:00 AEST of this week to the same instant 4 weeks on. */
@@ -101,6 +106,19 @@ export async function syncLabourFromShifts(now = new Date()): Promise<LabourSync
     forecastsWritten++
   }
 
+  // The roster's forecast day by day, for the live wage % (the days still
+  // to come stand on it). Only touched when the feed sent some, and a
+  // venue the feed left out keeps its last good days (mergeRosterDays).
+  if (mapped.rosterDays.length) {
+    const stored = await db.appSetting.findUnique({ where: { key: ROSTER_DAY_FORECASTS_KEY } })
+    const value = JSON.stringify(mergeRosterDays(parseRosterDays(stored?.value), mapped.rosterDays, day(startOfTarteWeekUtc(now))))
+    await db.appSetting.upsert({
+      where: { key: ROSTER_DAY_FORECASTS_KEY },
+      create: { key: ROSTER_DAY_FORECASTS_KEY, value },
+      update: { value },
+    })
+  }
+
   await db.appSetting.upsert({
     where: { key: LAST_SHIFTS_SYNC_KEY },
     create: { key: LAST_SHIFTS_SYNC_KEY, value: now.toISOString() },
@@ -123,6 +141,7 @@ export async function syncLabourFromShifts(now = new Date()): Promise<LabourSync
       windowStart: day(tsStart),
     },
     forecastsWritten,
+    rosterDaysWritten: mapped.rosterDays.length,
   }
 }
 

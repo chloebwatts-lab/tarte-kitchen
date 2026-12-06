@@ -1,8 +1,10 @@
-import { test } from "node:test"
+import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 import {
   aestDateIso,
   labourRowsFromFeed,
+  parseRosterDays,
+  mergeRosterDays,
   SALARY_PLACEHOLDER_AREA,
   SHIFTS_ID_PREFIX,
   ShiftsFeedError,
@@ -344,4 +346,92 @@ test("paid leave inside a day's salary roll-up is its own row; the two add to th
   assert.ok(leave.every((r) => r.deputyId.startsWith(`${SHIFTS_ID_PREFIX}salary-`) && r.salaried && r.hours === 0 && r.area?.startsWith("Salary")))
   assert.equal(Math.round(roster.reduce((s, r) => s + Number(r.cost), 0) * 100) / 100, 501.36 + 225.27 + 315.38 + 100 + 100)
   assert.equal(new Set(roster.map((r) => r.deputyId)).size, roster.length)
+})
+
+describe("the roster's day forecasts (6 Dec 2026)", () => {
+  const feedWith = (dayForecasts: unknown): ShiftsLabourFeed => ({ ok: true, from: "2026-12-02", to: "2026-12-09", shifts: [], timesheets: [], dayForecasts: dayForecasts as ShiftsLabourFeed["dayForecasts"] })
+
+  test("one row per venue and day, Wed to Tue, a non-trading day as 0", () => {
+    const m = labourRowsFromFeed(feedWith([{ venue: "TEA_GARDEN", weekStartWed: "2026-12-02", days: [1000, 1200.456, 1500, 2000, 2500, null, 900] }]), [])
+    assert.equal(m.rosterDays.length, 7)
+    assert.deepEqual(m.rosterDays[0], { venue: "TEA_GARDEN", date: "2026-12-02", amount: 1000 })
+    assert.deepEqual(m.rosterDays[1], { venue: "TEA_GARDEN", date: "2026-12-03", amount: 1200.46 })
+    assert.deepEqual(m.rosterDays[5], { venue: "TEA_GARDEN", date: "2026-12-07", amount: 0 })
+    assert.equal(m.rosterDays[6].date, "2026-12-08")
+  })
+
+  test("a week that is not a Wednesday, not seven days, an unknown venue or all empty is left out", () => {
+    const good = [1, 1, 1, 1, 1, 1, 1]
+    const m = labourRowsFromFeed(
+      feedWith([
+        { venue: "BURLEIGH", weekStartWed: "2026-12-03", days: good },
+        { venue: "BURLEIGH", weekStartWed: "2026-12-02", days: good.slice(1) },
+        { venue: "NOWHERE", weekStartWed: "2026-12-02", days: good },
+        { venue: "BURLEIGH", weekStartWed: "2026-12-02", days: [null, null, null, null, null, null, null] },
+        { venue: "BURLEIGH", weekStartWed: "2026-12-02", days: "no" },
+      ]),
+      []
+    )
+    assert.deepEqual(m.rosterDays, [])
+  })
+
+  test("an older feed with no day forecasts maps to none", () => {
+    assert.deepEqual(labourRowsFromFeed({ ok: true, from: "a", to: "b", shifts: [], timesheets: [] }, []).rosterDays, [])
+  })
+
+  test("what the sync stored reads back; junk reads as no forecast", () => {
+    const rows = [{ venue: "BURLEIGH", date: "2026-12-02", amount: 5000 }]
+    assert.deepEqual(parseRosterDays(JSON.stringify(rows)), rows)
+    assert.deepEqual(parseRosterDays(JSON.stringify([...rows, { venue: "X", date: "2026-12-02", amount: 1 }, { venue: "BURLEIGH", date: "soon", amount: 1 }, { venue: "BURLEIGH", date: "2026-12-03", amount: -4 }, null])), rows)
+    for (const junk of [null, undefined, "", "{", "{}", "7"]) assert.deepEqual(parseRosterDays(junk), [])
+  })
+})
+
+describe("the roster's day forecasts: dates and odd values (test-guard, 6 Dec 2026)", () => {
+  const feedWith = (dayForecasts: unknown): ShiftsLabourFeed => ({ ok: true, from: "2026-12-02", to: "2026-12-09", shifts: [], timesheets: [], dayForecasts: dayForecasts as ShiftsLabourFeed["dayForecasts"] })
+
+  test("a week over New Year keeps its seven Brisbane dates, Wed 30 Dec to Tue 5 Jan", () => {
+    const m = labourRowsFromFeed(feedWith([{ venue: "BURLEIGH", weekStartWed: "2026-12-30", days: [9000, 9500, 4000, 11000, 12000, 8000, 7500] }]), [])
+    assert.deepEqual(m.rosterDays.map((d) => d.date), ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04", "2027-01-05"])
+    assert.equal(m.rosterDays.reduce((s, d) => s + d.amount, 0), 61000)
+  })
+
+  test("a figure sent as text counts; a negative or unreadable day is 0, never a credit against the week", () => {
+    const m = labourRowsFromFeed(feedWith([{ venue: "BEACH_HOUSE", weekStartWed: "2026-12-02", days: ["1200.5", -300, "soon", 0, 2500, 2600, 2700] }]), [])
+    assert.deepEqual(m.rosterDays.map((d) => d.amount), [1200.5, 0, 0, 0, 2500, 2600, 2700])
+  })
+
+  test("this week and next for two venues: fourteen rows a venue, no day twice", () => {
+    const days = [1000, 1000, 1000, 1000, 1000, 1000, 1000]
+    const m = labourRowsFromFeed(
+      feedWith([
+        { venue: "BURLEIGH", weekStartWed: "2026-12-02", days },
+        { venue: "BURLEIGH", weekStartWed: "2026-12-09", days },
+        { venue: "TEA_GARDEN", weekStartWed: "2026-12-02", days },
+        { venue: "TEA_GARDEN", weekStartWed: "2026-12-09", days },
+      ]),
+      []
+    )
+    assert.equal(m.rosterDays.length, 28)
+    assert.equal(new Set(m.rosterDays.map((d) => `${d.venue}|${d.date}`)).size, 28)
+  })
+
+  test("a stored amount that is text, or a row with no amount, is dropped on the way back", () => {
+    const stored = JSON.stringify([{ venue: "BURLEIGH", date: "2026-12-02", amount: "5000" }, { venue: "BURLEIGH", date: "2026-12-03" }, { venue: "BURLEIGH", date: "2026-12-04", amount: 0 }])
+    assert.deepEqual(parseRosterDays(stored), [{ venue: "BURLEIGH", date: "2026-12-04", amount: 0 }])
+  })
+})
+
+test("storing day forecasts: a venue the feed left out keeps its days, one it sent is replaced, old days go", () => {
+  const stored = [
+    { venue: "BURLEIGH" as const, date: "2026-12-02", amount: 5000 },
+    { venue: "BEACH_HOUSE" as const, date: "2026-12-02", amount: 4000 },
+    { venue: "BEACH_HOUSE" as const, date: "2026-11-25", amount: 3900 },
+  ]
+  const fresh = [{ venue: "BURLEIGH" as const, date: "2026-12-03", amount: 5500 }]
+  assert.deepEqual(mergeRosterDays(stored, fresh, "2026-12-02"), [
+    { venue: "BEACH_HOUSE", date: "2026-12-02", amount: 4000 },
+    { venue: "BURLEIGH", date: "2026-12-03", amount: 5500 },
+  ])
+  assert.deepEqual(mergeRosterDays([], fresh, "2026-12-02"), fresh)
 })

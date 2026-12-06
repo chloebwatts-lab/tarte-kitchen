@@ -93,7 +93,24 @@ export interface FeedForecast {
   weekStartWed: string
   /** Ex GST. */
   amount: number
-  source: "manager" | "lastYear"
+  /** From 6 Dec 2026 this is the roster's own weekly figure for this week and next. */
+  source: "manager" | "seasonal" | "recent" | "lastYear"
+}
+
+/**
+ * The roster's own sales forecast, day by day (6 Dec 2026). Exactly what
+ * the Shifts roster shows under each day: the manager's weekly figure (else
+ * the app's) spread over the usual shape of the week, a manager's own figure
+ * for a day, and booked functions on top. The live wage % stands on these
+ * for the days still to come, so the wages page and the roster forecast the
+ * same takings.
+ */
+export interface FeedDayForecast {
+  venue: ShiftsVenue
+  /** YYYY-MM-DD, the Wednesday that starts the trading week. */
+  weekStartWed: string
+  /** Wed to Tue, ex GST. Null on a day the venue does not usually trade. */
+  days: Array<number | null>
 }
 
 export interface ShiftsLabourFeed {
@@ -104,6 +121,7 @@ export interface ShiftsLabourFeed {
   timesheets: FeedTimesheet[]
   salaries?: FeedSalary[]
   forecasts?: FeedForecast[]
+  dayForecasts?: FeedDayForecast[]
 }
 
 export class ShiftsFeedError extends Error {
@@ -246,6 +264,43 @@ export interface MappedFeed {
   /** Rows the feed sent that Kitchen could not place (bad venue / dates). */
   skipped: number
   forecasts: Array<{ venue: Venue; weekStartWed: Date; amount: number }>
+  /** The roster's forecast per venue and AEST day (YYYY-MM-DD), ex GST. */
+  rosterDays: RosterDayForecast[]
+}
+
+export interface RosterDayForecast {
+  venue: Venue
+  date: string
+  amount: number
+}
+
+/** AppSetting key the labour sync keeps the roster's day forecasts under. */
+export const ROSTER_DAY_FORECASTS_KEY = "rosterDayForecasts"
+
+/**
+ * What to store after a sync: the feed's days, plus the stored days of any
+ * venue the feed left out this time (one venue's roster read failing must
+ * not push the others back to the usual takings). A venue the feed did
+ * send is replaced whole. Days before `keepFrom` (YYYY-MM-DD) are dropped.
+ */
+export function mergeRosterDays(stored: RosterDayForecast[], fresh: RosterDayForecast[], keepFrom: string): RosterDayForecast[] {
+  const sent = new Set(fresh.map((r) => r.venue))
+  return [...stored.filter((r) => !sent.has(r.venue)), ...fresh].filter((r) => r.date >= keepFrom)
+}
+
+/** Read back what the sync stored; anything unreadable is no forecast. */
+export function parseRosterDays(value: string | null | undefined): RosterDayForecast[] {
+  if (!value) return []
+  try {
+    const rows = JSON.parse(value) as unknown
+    if (!Array.isArray(rows)) return []
+    return rows.filter(
+      (r): r is RosterDayForecast =>
+        !!r && VENUES.has((r as RosterDayForecast).venue) && /^\d{4}-\d{2}-\d{2}$/.test(String((r as RosterDayForecast).date)) && Number.isFinite((r as RosterDayForecast).amount) && (r as RosterDayForecast).amount >= 0
+    )
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -405,5 +460,20 @@ export function labourRowsFromFeed(feed: ShiftsLabourFeed, rosterWeeks: Date[], 
     forecasts.push({ venue: f.venue as Venue, weekStartWed, amount: round2(num(f.amount)) })
   }
 
-  return { roster, timesheets, skipped, forecasts }
+  // The roster's day forecasts. A week only counts with seven days and
+  // some takings in it; inside such a week a null day is a day the venue
+  // does not trade, so it is 0 here, the same as the roster adds it up.
+  const rosterDays: RosterDayForecast[] = []
+  for (const f of feed.dayForecasts ?? []) {
+    if (!VENUES.has(f.venue) || !/^\d{4}-\d{2}-\d{2}$/.test(String(f.weekStartWed)) || !Array.isArray(f.days) || f.days.length !== 7) continue
+    const wed = new Date(`${f.weekStartWed}T00:00:00.000Z`)
+    if (!Number.isFinite(wed.getTime()) || wed.getUTCDay() !== 3) continue
+    const days = f.days.map((d) => (d == null ? 0 : Math.max(0, num(d))))
+    if (!days.some((d) => d > 0)) continue
+    days.forEach((amount, i) => {
+      rosterDays.push({ venue: f.venue as Venue, date: new Date(wed.getTime() + i * 86400_000).toISOString().slice(0, 10), amount: round2(amount) })
+    })
+  }
+
+  return { roster, timesheets, skipped, forecasts, rosterDays }
 }

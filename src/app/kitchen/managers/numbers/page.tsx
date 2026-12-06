@@ -126,7 +126,7 @@ function WageCard({ v }: { v: LiveVenueSnapshot }) {
     <Card title={v.label}>
       <Big
         value={pct(v.workingProjectedPct)}
-        caption={`Wage % for the week, forecast. ${money(v.labourProjected - v.paidLeave)} wages on ${money(v.revenueProjected)}. Pay plus super only: no WorkCover, payroll tax or admin`}
+        caption={`Wage % for the week, forecast. ${money(v.labourProjected - v.paidLeave)} wages on ${money(v.revenueProjected)}. ${v.forecastFrom === "roster" ? "Days to come are the roster's forecast" : "No roster forecast came through, so the days to come are the usual takings"}. Pay plus super only: no WorkCover, payroll tax or admin`}
       />
       <div className="mt-4">
         {v.paidLeave > 0 && (
@@ -277,7 +277,7 @@ export default async function WagesCogsPage() {
         <p className="font-semibold text-[var(--tk-charcoal)]">How to read it</p>
         <p className="mt-1">
           Locked in is the one to trust: clocked hours and salaries for the finished days against the money actually taken, nothing forecast. The week forecast
-          adds today as a full day plus the roster and the usual takings for the days left. Wages include super and on-costs. Wage revenue is tills, Uber and
+          adds today as a full day plus the roster, and for the days left the same sales forecast the roster in Shifts shows (a manager&apos;s typed figure and booked functions included). Wages include super and on-costs. Wage revenue is tills, Uber and
           events, ex GST. COGS is invoices against till takings, the same figures as Live spend.
         </p>
         <p className="mt-1">Clock-ins update every 15 minutes, tills every 30, invoices every 2 hours, and this page reloads itself every 5. A timesheet nobody has clocked is not in the wages until it is fixed in Shifts.</p>

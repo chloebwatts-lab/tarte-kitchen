@@ -105,6 +105,18 @@ last Wednesday to this Wednesday + 4 weeks (about 5 weeks). Response:
   // the manager's SalesForecast row, else last year's same week.
   "forecasts": [
     { "venue": "BURLEIGH", "weekStartWed": "2026-10-07", "amount": 111500, "source": "manager" }
+  ],
+
+  // Optional, since 6 Dec 2026, this week and next. The roster's own
+  // forecast day by day (Wed to Tue, ex GST, null = a day the venue does
+  // not trade): the typed week or the app's figure over the usual shape of
+  // the week, a manager's own day figures, booked functions on top. Kitchen
+  // keeps them in AppSetting `rosterDayForecasts` and the live wage %
+  // (src/lib/labour/live.ts) uses them for the days still to come, so the
+  // Wages + COGS page and the roster forecast the same takings. For those
+  // two weeks `forecasts.amount` is the roster's weekly figure too.
+  "dayForecasts": [
+    { "venue": "BURLEIGH", "weekStartWed": "2026-10-07", "days": [12000, 13000, 16000, 21000, 22000, 14000, 13500] }
   ]
 }
 ```
