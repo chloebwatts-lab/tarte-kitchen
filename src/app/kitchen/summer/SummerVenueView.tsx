@@ -1,17 +1,20 @@
 import { db } from "@/lib/db"
 import { KitchenBreadcrumb } from "@/components/kitchen/KitchenBreadcrumb"
-import { parseSummerPlan, sectionsFor, SUMMER_PLAN_SETTING_KEY, SUMMER_VENUE_NAME, type Block, type Cell, type RowTone, type SummerAccess, type SummerVenue } from "@/lib/summer/plan"
+import { parseSummerPlan, sectionsFor, SUMMER_PAGE_TITLE, SUMMER_PLAN_SETTING_KEY, type Block, type Cell, type RowTone, type SummerAccess, type SummerPage } from "@/lib/summer/plan"
 
 /**
- * One venue's summer plan (Chloe, 7 Dec 2026: Burleigh gets its own tile;
- * "keep things big and simple for them"). Lays out whatever AppSetting
- * `summerPlan` holds for this venue; see src/lib/summer/plan.ts.
+ * One page of the summer plan (Chloe, 7 Dec 2026: each venue and each
+ * department its own tile; "keep things big and simple for them"). Lays out
+ * whatever AppSetting `summerPlan` holds for this page; see
+ * src/lib/summer/plan.ts. A page with more than one section (pastry, one per
+ * venue) shows each section's own heading.
  */
-export async function SummerVenueView({ venue, access }: { venue: SummerVenue; access: SummerAccess }) {
+export async function SummerVenueView({ page, access }: { page: SummerPage; access: SummerAccess }) {
   const row = await db.appSetting.findUnique({ where: { key: SUMMER_PLAN_SETTING_KEY } })
   const plan = parseSummerPlan(row?.value)
-  const sections = plan ? sectionsFor(plan, access, venue) : []
-  const title = `${SUMMER_VENUE_NAME[venue]} summer plan`
+  const sections = plan ? sectionsFor(plan, access, page) : []
+  const title = SUMMER_PAGE_TITLE[page]
+  const many = sections.length > 1
 
   return (
     <div className="mx-auto max-w-[960px] space-y-6 pb-16">
@@ -20,17 +23,23 @@ export async function SummerVenueView({ venue, access }: { venue: SummerVenue; a
         <h1 className="tk-display leading-none text-[var(--tk-charcoal)]" style={{ fontSize: "clamp(36px, 6vw, 52px)", fontWeight: 700, letterSpacing: "-0.025em" }}>
           {title}
         </h1>
-        {sections[0]?.sub ? <p className="mt-2 text-[18px] text-[var(--tk-ink-soft)]">{sections[0].sub}</p> : null}
+        {!many && sections[0]?.sub ? <p className="mt-2 text-[18px] text-[var(--tk-ink-soft)]">{sections[0].sub}</p> : null}
       </div>
 
       {sections.length === 0 ? (
         <p className="rounded-[14px] border border-[var(--tk-line)] bg-[var(--tk-card)] p-4 text-[17px] text-[var(--tk-ink-soft)]">No plan here yet.</p>
       ) : null}
 
-      {sections.map((s) => (
-        <section key={s.venue} className="space-y-5">
+      {sections.map((s, si) => (
+        <section key={`${s.venue}-${si}`} className="space-y-5">
+          {many ? (
+            <div className="px-1 pt-2">
+              <h2 className="text-[30px] font-bold leading-tight text-[var(--tk-ink)]">{s.title}</h2>
+              {s.sub ? <p className="mt-1 text-[17px] text-[var(--tk-ink-soft)]">{s.sub}</p> : null}
+            </div>
+          ) : null}
           {s.blocks.map((b, i) => (
-            <BlockView key={`${s.venue}-${i}`} block={b} />
+            <BlockView key={`${s.venue}-${si}-${i}`} block={b} />
           ))}
         </section>
       ))}

@@ -2,7 +2,7 @@ import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 import type { MatchPerson } from "@/lib/access/match"
 import { isBurleighSalesPerson } from "@/lib/sales/burleigh-sales-access"
-import { isSummerCurrumbinPerson, mayOpenSummer, mayOpenSummerVenue, parseSummerPlan, sectionsFor, summerTiles, SUMMER_PLAN_HREF, SUMMER_VENUE_HREF, type SummerAccess, type SummerPlan } from "./plan"
+import { isSummerCurrumbinPerson, mayOpenSummer, mayOpenSummerPage, mayOpenSummerVenue, parseSummerPlan, sectionsFor, summerTiles, SUMMER_PAGE_HREF, SUMMER_PLAN_HREF, type SummerAccess, type SummerPlan } from "./plan"
 
 /**
  * Pre-push guard for the Summer plan (7 Dec 2026). Who sees which venue's
@@ -251,9 +251,9 @@ describe("Summer plan: one page per venue, and the old address redirects safely"
       // requireSummer lets them in exactly when there is a first tile to redirect to.
       assert.equal(tiles.length > 0, mayOpenSummer(a), who)
       for (const t of tiles) {
-        // The venue page's own guard (requireSummerVenue) lets them through, so no second redirect.
-        assert.equal(mayOpenSummerVenue(a, t.venue), true, who)
-        assert.equal(t.href, SUMMER_VENUE_HREF[t.venue], who)
+        // The page's own guard (requireSummerPage) lets them through, so no second redirect.
+        assert.equal(mayOpenSummerPage(a, t.page), true, who)
+        assert.equal(t.href, SUMMER_PAGE_HREF[t.page], who)
         // Never the old address itself, or the redirect would loop.
         assert.notEqual(t.href, SUMMER_PLAN_HREF, who)
         assert.ok(t.href.startsWith(`${SUMMER_PLAN_HREF}/`), who)

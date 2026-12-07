@@ -29,7 +29,20 @@ export const SUMMER_PLAN_HREF = "/kitchen/summer"
 /** Granted in code: Jose Luis Rincon Aya, Currumbin head chef (Chloe, 7 Dec 2026). */
 export const SUMMER_CURRUMBIN_STAFF = ["Jose Luis Rincon Aya", "Jose"]
 
+/**
+ * Department pages (Chloe, 7 Dec 2026: "do the same for Jess for pastry at
+ * both venues and FOH at both venues"). Full names only, as Shifts holds
+ * them: Jess runs pastry; each venue's front of house page goes to the
+ * salaried front of house leads there, and Oliver as GM sees both.
+ */
+export const SUMMER_PASTRY_STAFF = ["Jessica Passos Le Rose", "Jess Passos Le Rose"]
+export const SUMMER_FOH_BURLEIGH_STAFF = ["Georgia Farquhar", "Oliver Warren"]
+export const SUMMER_FOH_CURRUMBIN_STAFF = ["Georgia Rodney", "Baily Roberts", "Oliver Warren"]
+
 export type SummerVenue = "BURLEIGH" | "BEACH_HOUSE"
+/** A page of the plan: the two venue kitchen pages keep their venue as the key. */
+export type SummerPage = "BURLEIGH" | "BEACH_HOUSE" | "PASTRY" | "FOH_BURLEIGH" | "FOH_CURRUMBIN"
+export const SUMMER_PAGES: SummerPage[] = ["BURLEIGH", "BEACH_HOUSE", "PASTRY", "FOH_BURLEIGH", "FOH_CURRUMBIN"]
 export type RowTone = "peak" | "busy" | "holiday" | "closed" | "quiet"
 export type Cell = string | number | null
 
@@ -55,6 +68,8 @@ export type Block = TileBlock | TableBlock | NotesBlock
 
 export interface SummerSection {
   venue: SummerVenue
+  /** The page it sits on; missing means its venue's kitchen page. */
+  page?: SummerPage
   title: string
   sub?: string
   blocks: Block[]
@@ -69,6 +84,9 @@ export interface SummerAccess {
   owner: boolean
   burleigh: boolean
   currumbin: boolean
+  pastry?: boolean
+  fohBurleigh?: boolean
+  fohCurrumbin?: boolean
 }
 
 const TONES: RowTone[] = ["peak", "busy", "holiday", "closed", "quiet"]
@@ -124,49 +142,84 @@ export function parseSummerPlan(raw: string | null | undefined): SummerPlan | nu
     const so = s as Record<string, unknown>
     if ((so.venue !== "BURLEIGH" && so.venue !== "BEACH_HOUSE") || !isStr(so.title) || !Array.isArray(so.blocks)) continue
     const blocks = so.blocks.map(parseBlock).filter((b): b is Block => b !== null)
-    sections.push({ venue: so.venue, title: so.title, sub: isStr(so.sub) ? so.sub : undefined, blocks })
+    const page = SUMMER_PAGES.includes(so.page as SummerPage) ? (so.page as SummerPage) : undefined
+    if (so.page !== undefined && !page) continue
+    sections.push({ venue: so.venue, page, title: so.title, sub: isStr(so.sub) ? so.sub : undefined, blocks })
   }
   return { madeOn: o.madeOn, sections }
 }
 
+const onList = (list: string[], person: MatchPerson | null): boolean => !!person && list.some((entry) => personMatches(entry, person))
+
 /** True when the signed-in person is on the Currumbin list. */
 export function isSummerCurrumbinPerson(person: MatchPerson | null): boolean {
-  if (!person) return false
-  return SUMMER_CURRUMBIN_STAFF.some((entry) => personMatches(entry, person))
+  return onList(SUMMER_CURRUMBIN_STAFF, person)
 }
+export const isSummerPastryPerson = (person: MatchPerson | null): boolean => onList(SUMMER_PASTRY_STAFF, person)
+export const isSummerFohBurleighPerson = (person: MatchPerson | null): boolean => onList(SUMMER_FOH_BURLEIGH_STAFF, person)
+export const isSummerFohCurrumbinPerson = (person: MatchPerson | null): boolean => onList(SUMMER_FOH_CURRUMBIN_STAFF, person)
 
-export function mayOpenSummer(a: SummerAccess): boolean {
-  return a.owner || a.burleigh || a.currumbin
-}
+/** The page a section sits on. */
+export const pageOf = (s: SummerSection): SummerPage => s.page ?? s.venue
 
-/** One venue's plan: owners, or that venue's own grant. Nothing else opens it. */
-export function mayOpenSummerVenue(a: SummerAccess, venue: SummerVenue): boolean {
+/** One page: owners, or that page's own grant. Nothing else opens it. */
+export function mayOpenSummerPage(a: SummerAccess, page: SummerPage): boolean {
   if (a.owner) return true
-  if (venue === "BURLEIGH") return a.burleigh
-  if (venue === "BEACH_HOUSE") return a.currumbin
+  if (page === "BURLEIGH") return a.burleigh
+  if (page === "BEACH_HOUSE") return a.currumbin
+  if (page === "PASTRY") return a.pastry === true
+  if (page === "FOH_BURLEIGH") return a.fohBurleigh === true
+  if (page === "FOH_CURRUMBIN") return a.fohCurrumbin === true
   return false
 }
 
-/** Each venue has its own page and its own Staff tools tile (Chloe, 7 Dec 2026). */
-export const SUMMER_VENUE_HREF: Record<SummerVenue, string> = {
+export function mayOpenSummer(a: SummerAccess): boolean {
+  return SUMMER_PAGES.some((p) => mayOpenSummerPage(a, p))
+}
+
+/** One venue's kitchen page: owners, or that venue's own grant. */
+export function mayOpenSummerVenue(a: SummerAccess, venue: SummerVenue): boolean {
+  return mayOpenSummerPage(a, venue)
+}
+
+/** Each page has its own address and its own Staff tools tile (Chloe, 7 Dec 2026). */
+export const SUMMER_PAGE_HREF: Record<SummerPage, string> = {
   BURLEIGH: "/kitchen/summer/burleigh",
   BEACH_HOUSE: "/kitchen/summer/currumbin",
+  PASTRY: "/kitchen/summer/pastry",
+  FOH_BURLEIGH: "/kitchen/summer/foh-burleigh",
+  FOH_CURRUMBIN: "/kitchen/summer/foh-currumbin",
 }
+export const SUMMER_VENUE_HREF: Record<SummerVenue, string> = { BURLEIGH: SUMMER_PAGE_HREF.BURLEIGH, BEACH_HOUSE: SUMMER_PAGE_HREF.BEACH_HOUSE }
 export const SUMMER_VENUE_NAME: Record<SummerVenue, string> = { BURLEIGH: "Burleigh", BEACH_HOUSE: "Currumbin" }
+export const SUMMER_PAGE_TITLE: Record<SummerPage, string> = {
+  BURLEIGH: "Burleigh summer plan",
+  BEACH_HOUSE: "Currumbin summer plan",
+  PASTRY: "Pastry summer plan",
+  FOH_BURLEIGH: "Burleigh front of house summer plan",
+  FOH_CURRUMBIN: "Currumbin front of house summer plan",
+}
 
-const TILE_SUB: Record<SummerVenue, string> = {
+const TILE_SUB: Record<SummerPage, string> = {
   BURLEIGH: "Christmas to mid January: how busy, cooks, prep days, what to order",
   BEACH_HOUSE: "Christmas to mid January: seafood and bagels to order",
+  PASTRY: "Christmas to mid January: pastry team, what to bake, what to order",
+  FOH_BURLEIGH: "Christmas to mid January: floor staff and what to order",
+  FOH_CURRUMBIN: "Christmas to mid January: floor staff and what to order",
 }
 
-/** The Staff tools tiles this person gets, Burleigh first. */
-export function summerTiles(a: SummerAccess): { venue: SummerVenue; title: string; sub: string; href: string }[] {
-  return (["BURLEIGH", "BEACH_HOUSE"] as SummerVenue[])
-    .filter((v) => mayOpenSummerVenue(a, v))
-    .map((v) => ({ venue: v, title: `${SUMMER_VENUE_NAME[v]} summer plan`, sub: TILE_SUB[v], href: SUMMER_VENUE_HREF[v] }))
+/** The Staff tools tiles this person gets, in page order. */
+export function summerTiles(a: SummerAccess): { page: SummerPage; venue?: SummerVenue; title: string; sub: string; href: string }[] {
+  return SUMMER_PAGES.filter((p) => mayOpenSummerPage(a, p)).map((p) => ({
+    page: p,
+    venue: p === "BURLEIGH" || p === "BEACH_HOUSE" ? p : undefined,
+    title: SUMMER_PAGE_TITLE[p],
+    sub: TILE_SUB[p],
+    href: SUMMER_PAGE_HREF[p],
+  }))
 }
 
-/** The sections this person may see, in stored order; only `venue`'s when given. */
-export function sectionsFor(plan: SummerPlan, a: SummerAccess, venue?: SummerVenue): SummerSection[] {
-  return plan.sections.filter((s) => (venue === undefined || s.venue === venue) && mayOpenSummerVenue(a, s.venue))
+/** The sections this person may see, in stored order; only that page's when given. */
+export function sectionsFor(plan: SummerPlan, a: SummerAccess, page?: SummerPage): SummerSection[] {
+  return plan.sections.filter((s) => (page === undefined || pageOf(s) === page) && mayOpenSummerPage(a, pageOf(s)))
 }

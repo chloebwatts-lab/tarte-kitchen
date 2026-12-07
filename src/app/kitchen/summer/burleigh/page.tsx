@@ -1,10 +1,10 @@
 export const dynamic = "force-dynamic"
 
-import { requireSummerVenue } from "@/lib/summer/summer-auth"
+import { requireSummerPage } from "@/lib/summer/summer-auth"
 import { SummerVenueView } from "../SummerVenueView"
 
-/** Burleigh's summer plan, for Vini (Burleigh sales grant) and owners. */
+/** Burleigh kitchen page, for Vini (Burleigh sales grant) and owners. */
 export default async function BurleighSummerPage() {
-  const access = await requireSummerVenue("BURLEIGH")
-  return <SummerVenueView venue="BURLEIGH" access={access} />
+  const access = await requireSummerPage("BURLEIGH")
+  return <SummerVenueView page="BURLEIGH" access={access} />
 }
