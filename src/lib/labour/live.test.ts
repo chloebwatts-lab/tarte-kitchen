@@ -450,6 +450,26 @@ describe("live wages: the days still to come stand on the roster's own forecast 
     assert.equal(v.revenueProjected, 20000 + 2000 + 4000 + 10000)
   })
 
+  test("today's row carries the whole day's forecast beside the takings so far (7 Dec 2026)", () => {
+    // Chloe read the so-far takings on today's row as the forecast.
+    const pos = [...history(), ...lockedPos(), { date: "2026-11-15", venue: "BURLEIGH" as const, exGst: 2000, source: "API" as const }]
+    const v = burleigh(rows({ pos, rosterDays: rosterDays([7000, 7000, 7000, 7000, 8000, 6000, 4000]) }))
+    const today = v.days[4]
+    assert.equal(today.state, "today")
+    assert.equal(today.revenue, 2000)
+    assert.equal(today.forecast, 8000)
+    // Only today: a finished day is actual and a day ahead already shows its forecast as revenue.
+    assert.deepEqual(v.days.filter((d) => d.forecast != null).map((d) => d.date), [today.date])
+    // No roster forecast: the usual takings for that weekday stand in.
+    const usual = burleigh(rows({ pos }))
+    assert.equal(usual.forecastFrom, "usual")
+    assert.equal(usual.days[4].forecast, 5000)
+    // The roster puts $0 on today (shut): no forecast on the row, so the page never prints "$0 for the whole day".
+    const shut = burleigh(rows({ pos, rosterDays: rosterDays([7000, 7000, 7000, 7000, 0, 6000, 4000]) }))
+    assert.equal(shut.forecastFrom, "roster")
+    assert.equal("forecast" in shut.days[4], false)
+  })
+
   test("no roster forecast, or only part of the week: the page's own usual takings, as before", () => {
     const none = burleigh(rows())
     assert.equal(none.forecastFrom, "usual")

@@ -80,6 +80,8 @@ export interface LiveDayRow {
   labourSoFar?: number
   /** Ex GST. Actual for locked, so far for today, forecast for ahead. */
   revenue: number
+  /** Today only: the whole day's sales forecast (the roster's when it sent one), so "so far" is never read as the forecast. */
+  forecast?: number
   pct: number | null
   /** Paid leave inside `labour` that day. */
   paidLeave: number
@@ -433,6 +435,7 @@ export function buildLiveLabourSnapshot(rows: LiveLabourRows, now: Date): LiveSn
       if (share != null && usual != null) revenueRestOfDay = usual * (1 - share)
     }
     remainingForecast += revenueRestOfDay
+    const todayForecast = usualDay(todayAest) ?? fallbackDay()
     const revenueProjected = revenueToDate + remainingForecast
 
     // Week to date vs the same span last week, from the same rows the
@@ -486,6 +489,7 @@ export function buildLiveLabourSnapshot(rows: LiveLabourRows, now: Date): LiveSn
         labour: round2(labour),
         ...(state === "today" ? { labourSoFar: round2(clocked + sal) } : {}),
         revenue: round2(revenue),
+        ...(state === "today" && todayForecast > 0 ? { forecast: round2(todayForecast) } : {}),
         pct: revenue > 0 ? (labour / revenue) * 100 : null,
         paidLeave: round2(leave),
         workingPct: revenue > 0 ? ((labour - leave) / revenue) * 100 : null,

@@ -147,7 +147,7 @@ function WageCard({ v }: { v: LiveVenueSnapshot }) {
         )}
         <div className="border-t border-[var(--tk-line)] pt-3">
           <div className="text-[16px] font-semibold">Day by day</div>
-          <div className="text-[13px] leading-snug text-[var(--tk-ink-soft)]">Wages on takings ex GST. Today is the whole day&apos;s wages on takings so far, so it falls as the tills fill</div>
+          <div className="text-[13px] leading-snug text-[var(--tk-ink-soft)]">Wages on takings ex GST. Today is the whole day&apos;s wages on takings so far, not the forecast, so it falls as the tills fill</div>
           <table className="mt-2 w-full text-[15px] tabular-nums">
             <tbody>
               {v.days.map((d) => (
@@ -158,7 +158,7 @@ function WageCard({ v }: { v: LiveVenueSnapshot }) {
                 >
                   <td className="rounded-l-lg py-1.5 pl-2 font-semibold">
                     {d.dayName}
-                    {d.state === "today" ? ", now" : d.state === "ahead" ? ", roster" : ""}
+                    {d.state === "today" ? ", so far" : d.state === "ahead" ? ", forecast" : ""}
                   </td>
                   <td className="py-1.5 text-right">{money(d.labour - d.paidLeave)}</td>
                   <td className="py-1.5 text-right">{d.revenue > 0 ? money(d.revenue) : "no takings yet"}</td>
@@ -171,7 +171,8 @@ function WageCard({ v }: { v: LiveVenueSnapshot }) {
             .filter((d) => d.state === "today" && d.labourSoFar != null)
             .map((d) => (
               <div key={d.date} className="mt-1 text-[13px] text-[var(--tk-ink-soft)]">
-                Today: {money((d.labourSoFar ?? 0) - d.paidLeave)} of the {money(d.labour - d.paidLeave)} is already in, {money(d.labour - (d.labourSoFar ?? 0))} still rostered to run
+                {d.forecast != null ? `Today: ${d.revenue > 0 ? `${money(d.revenue)} taken so far` : "no takings yet"}. ${v.forecastFrom === "roster" ? "The roster's forecast" : "The usual takings"} for the whole day: ${money(d.forecast)}. Wages: ` : "Today: "}
+                {money((d.labourSoFar ?? 0) - d.paidLeave)} of the {money(d.labour - d.paidLeave)} is already in, {money(d.labour - (d.labourSoFar ?? 0))} still rostered to run
               </div>
             ))}
         </div>
