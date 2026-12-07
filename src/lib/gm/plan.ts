@@ -88,7 +88,7 @@ export const GM_ITEMS: GmItem[] = [
     theme: "rosters",
     pillar: "profitable",
     title: "Both weeks rostered inside band before publishing",
-    hint: "Chefs + KP 11.5 to 12%. FOH + Barista 20.5 to 21%. Pastry 4.75 to 5.25%. Fix it on the roster, not after payroll.",
+    hint: "Chefs + KP 11.5 to 12%. FOH + Barista 20.5 to 21%. Pastry 4.75 to 5.25%. Summer, 26 Dec to 25 Jan: 10 to 10.5%, 18 to 18.5%, 4 to 4.5%. Fix it on the roster, not after payroll.",
   },
   {
     slug: "open-shifts",

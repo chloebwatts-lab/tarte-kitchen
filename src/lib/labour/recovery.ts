@@ -30,9 +30,9 @@ import type { LiveVenueSnapshot } from "@/lib/labour/live"
 
 const r2 = (n: number) => Math.round(n * 100) / 100
 
-/** The venue's wage % target: its department band tops added up. Null without bands. */
-export function venueWageTarget(venue: Venue): number | null {
-  const bands = bucketTargets(venue)
+/** The venue's wage % target: its department band tops added up (summer weeks: the summer bands). Null without bands. */
+export function venueWageTarget(venue: Venue, weekStartWed?: string | Date | null): number | null {
+  const bands = bucketTargets(venue, weekStartWed)
   if (!bands.length) return null
   return Math.round(bands.reduce((s, b) => s + b.max, 0) * 100) / 100
 }

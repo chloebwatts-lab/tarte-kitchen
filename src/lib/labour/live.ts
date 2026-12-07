@@ -449,7 +449,7 @@ export function buildLiveLabourSnapshot(rows: LiveLabourRows, now: Date): LiveSn
 
     const overallProjectedPct = revenueProjected > 0 ? (labourProjected / revenueProjected) * 100 : null
 
-    const buckets: LiveBucketRow[] = bucketTargets(venue).map((t) => {
+    const buckets: LiveBucketRow[] = bucketTargets(venue, weekStartKey).map((t) => {
       const spent = bucketSpent[t.key]
       const total = spent + bucketRoster[t.key]
       const pct = revenueProjected > 0 ? (total / revenueProjected) * 100 : null

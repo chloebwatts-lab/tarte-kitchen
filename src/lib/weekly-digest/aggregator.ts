@@ -42,6 +42,7 @@ import {
   type MaintenanceSection,
 } from "@/lib/maintenance/digest"
 import { buildSeoSection, type SeoSection } from "@/lib/seo/scoreboard"
+import { cogsTargetFor } from "@/lib/targets/summer"
 
 const SINGLE_VENUES: Venue[] = [
   Venue.BURLEIGH,
@@ -996,7 +997,7 @@ async function buildCogsFromInvoices(week: DigestWeek): Promise<CogsSection> {
   }
   const targetFor = (v: Venue) => {
     const t = targets.find((x) => x.venue === v)
-    return t ? Number(t.targetPct) : null
+    return cogsTargetFor(v, week.start, t ? Number(t.targetPct) : null)
   }
   const caveat =
     `Provisional: supplier invoices received at accounts@ so far, ex GST, before late invoices` +

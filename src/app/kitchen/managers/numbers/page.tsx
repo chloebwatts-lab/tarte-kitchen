@@ -8,7 +8,7 @@ import { AutoRefresh } from "@/components/kitchen/AutoRefresh"
 import { getLiveLabourSnapshot } from "@/lib/actions/labour-live"
 import { getCurrentWeekSpend } from "@/lib/spend/current-week"
 import type { LiveVenueSnapshot } from "@/lib/labour/live"
-import { doneRange, recoveryCopy, recoveryPlan, restRange } from "@/lib/labour/recovery"
+import { doneRange, recoveryCopy, recoveryPlan, restRange, venueWageTarget } from "@/lib/labour/recovery"
 import type { BucketSpendData } from "@/lib/spend/types"
 
 /**
@@ -80,8 +80,9 @@ function dayRange(days: number): string {
  * team inside its band and the week on target. Wording is recoveryCopy
  * (src/lib/labour/recovery.ts), tested there.
  */
-function RecoveryBlock({ v }: { v: LiveVenueSnapshot }) {
-  const plan = recoveryPlan(v)
+function RecoveryBlock({ v, weekStart }: { v: LiveVenueSnapshot; weekStart: string }) {
+  // Summer weeks (26 Dec to 25 Jan) are held to the summer bands: src/lib/targets/summer.ts.
+  const plan = recoveryPlan(v, venueWageTarget(v.venue, weekStart))
   if (!plan) return null
   const copy = recoveryCopy(plan, { lockedDays: v.locked.days, revenueStillToCome: v.revenueStillToCome })
   const rest = restRange(v.locked.days)
@@ -120,7 +121,7 @@ function RecoveryBlock({ v }: { v: LiveVenueSnapshot }) {
   )
 }
 
-function WageCard({ v }: { v: LiveVenueSnapshot }) {
+function WageCard({ v, weekStart }: { v: LiveVenueSnapshot; weekStart: string }) {
   const bandTone = (s: string): Tone => (s === "ok" ? "ok" : s === "amber" ? "amber" : s === "red" ? "red" : "none")
   return (
     <Card title={v.label}>
@@ -189,7 +190,7 @@ function WageCard({ v }: { v: LiveVenueSnapshot }) {
             <Chip tone={bandTone(b.workingStatus)}>{pct(b.workingPct)}</Chip>
           </div>
         ))}
-        <RecoveryBlock v={v} />
+        <RecoveryBlock v={v} weekStart={weekStart} />
       </div>
     </Card>
   )
@@ -263,7 +264,7 @@ export default async function WagesCogsPage() {
       <h2 className="tk-display pt-1 text-[24px] font-bold" style={{ letterSpacing: "-0.02em" }}>Wages</h2>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {labour.venues.map((v) => (
-          <WageCard key={v.venue} v={v} />
+          <WageCard key={v.venue} v={v} weekStart={labour.weekStart} />
         ))}
       </div>
 

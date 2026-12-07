@@ -9,6 +9,8 @@ import { Venue, type ChecklistCadence } from "@/generated/prisma/client"
 import { addDays, todayAest, ymd } from "@/lib/commitments/weeks"
 import { startOfTarteWeekUtc } from "@/lib/dates"
 import { bucketStatus, bucketTargets, type Bucket } from "@/lib/labour/buckets"
+import { venueWageTarget } from "@/lib/labour/recovery"
+import { cogsTargetFor, isSummerWeek } from "@/lib/targets/summer"
 import { recodeLabourWeek } from "@/lib/labour/recode"
 import { getConnection, listRosterBetween } from "@/lib/deputy/client"
 import { labourSource, labourSourceLabel } from "@/lib/labour/source"
@@ -345,7 +347,7 @@ export async function getWeekNumbers(): Promise<{ wages: WeekNumbers; cogs: Week
     if (pct) {
       wages.weekLabel = weekLabel(latestActual.weekStartWed)
       let total = 0
-      for (const t of bucketTargets(VENUE)) {
+      for (const t of bucketTargets(VENUE, latestActual.weekStartWed)) {
         const v = pct[t.key]
         total += v
         const s = bucketStatus(v, t)
@@ -357,12 +359,14 @@ export async function getWeekNumbers(): Promise<{ wages: WeekNumbers; cogs: Week
           status: s === "no-target" ? "none" : s,
         })
       }
+      // Summer weeks (26 Dec to 25 Jan) are held to the summer bands' total: src/lib/targets/summer.ts.
+      const top = isSummerWeek(latestActual.weekStartWed) ? (venueWageTarget(VENUE, latestActual.weekStartWed) ?? 38) : 38
       wages.tiles.unshift({
         key: "venue",
         label: "Venue, ex admin",
         value: `${total.toFixed(1)}%`,
-        target: "38% or under",
-        status: total <= 38 ? "ok" : total <= 39 ? "amber" : "red",
+        target: `${top}% or under`,
+        status: total <= top ? "ok" : total <= top + 1 ? "amber" : "red",
       })
     }
   }
@@ -374,13 +378,14 @@ export async function getWeekNumbers(): Promise<{ wages: WeekNumbers; cogs: Week
   const cogs: WeekNumbers = { weekLabel: null, tiles: [] }
   if (c?.cogsPct != null) {
     const v = Number(c.cogsPct)
+    const cogsTop = cogsTargetFor(VENUE, c.weekStartWed, COGS_TARGET_PCT) ?? COGS_TARGET_PCT
     cogs.weekLabel = weekLabel(c.weekStartWed)
     cogs.tiles.push({
       key: "cogs",
       label: "COGS",
       value: `${v.toFixed(1)}%`,
-      target: `${COGS_TARGET_PCT}% or under`,
-      status: v <= COGS_TARGET_PCT ? "ok" : v <= COGS_TARGET_PCT + 1 ? "amber" : "red",
+      target: `${cogsTop}% or under`,
+      status: v <= cogsTop ? "ok" : v <= cogsTop + 1 ? "amber" : "red",
     })
   }
   return { wages, cogs }

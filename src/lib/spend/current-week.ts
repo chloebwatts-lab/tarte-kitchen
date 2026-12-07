@@ -27,6 +27,7 @@
 import { db } from "@/lib/db"
 import { Venue } from "@/generated/prisma/client"
 import { buildSpendSnapshot, snapshotWindow } from "./snapshot"
+import { cogsTargetFor } from "@/lib/targets/summer"
 import type { CurrentWeekSpendSnapshot } from "./types"
 
 export async function getCurrentWeekSpend(): Promise<CurrentWeekSpendSnapshot> {
@@ -124,7 +125,8 @@ export async function getCurrentWeekSpend(): Promise<CurrentWeekSpendSnapshot> {
     {
       invoices,
       forecasts,
-      targets,
+      // Summer weeks (26 Dec to 25 Jan) run to the summer COGS targets: src/lib/targets/summer.ts.
+      targets: targets.map((t) => ({ ...t, targetPct: cogsTargetFor(t.venue, start, Number(t.targetPct)) ?? Number(t.targetPct) })),
       cogsSupplierHistory,
       unassignedRaw,
       latestInvoiceByAlias,

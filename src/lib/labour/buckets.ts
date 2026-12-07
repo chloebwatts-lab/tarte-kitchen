@@ -10,6 +10,7 @@
  */
 
 import type { Venue } from "@/generated/prisma/client"
+import { summerBand } from "@/lib/targets/summer"
 
 export type Bucket = "chefsKp" | "fohBarista" | "pastry" | "other"
 
@@ -93,7 +94,18 @@ export function bucketFor(venue: Venue, area: string | null): Bucket {
   return "other"
 }
 
-export function bucketTargets(venue: Venue): BucketTarget[] {
+/**
+ * The bands a week is graded on. Pass the week's Wednesday: summer weeks
+ * (26 Dec to 25 Jan, src/lib/targets/summer.ts) get the summer bands.
+ */
+export function bucketTargets(venue: Venue, weekStartWed?: string | Date | null): BucketTarget[] {
+  return usualBucketTargets(venue).map((t) => {
+    const s = summerBand(venue, t.key, weekStartWed)
+    return s ? { ...t, min: s.min, max: s.max } : t
+  })
+}
+
+function usualBucketTargets(venue: Venue): BucketTarget[] {
   // Mirrors WAGE_TARGETS in src/lib/weekly-digest/aggregator.ts. Kept
   // duplicated rather than imported to avoid the digest module pulling
   // in the labour-live module's prisma imports at build time.
