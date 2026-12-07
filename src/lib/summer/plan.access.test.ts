@@ -2,7 +2,7 @@ import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 import type { MatchPerson } from "@/lib/access/match"
 import { isBurleighSalesPerson } from "@/lib/sales/burleigh-sales-access"
-import { isSummerCurrumbinPerson, mayOpenSummer, parseSummerPlan, sectionsFor, type SummerAccess, type SummerPlan } from "./plan"
+import { isSummerCurrumbinPerson, mayOpenSummer, mayOpenSummerVenue, parseSummerPlan, sectionsFor, summerTiles, SUMMER_PLAN_HREF, SUMMER_VENUE_HREF, type SummerAccess, type SummerPlan } from "./plan"
 
 /**
  * Pre-push guard for the Summer plan (7 Dec 2026). Who sees which venue's
@@ -237,5 +237,65 @@ describe("Summer plan: table rows", () => {
         JSON.stringify(table)
       )
     }
+  })
+})
+
+describe("Summer plan: one page per venue, and the old address redirects safely", () => {
+  const ALL: SummerAccess[] = []
+  for (const owner of [false, true]) for (const burleigh of [false, true]) for (const currumbin of [false, true]) ALL.push({ owner, burleigh, currumbin })
+
+  test("the old /kitchen/summer always has somewhere to go that will not bounce back", () => {
+    for (const a of ALL) {
+      const tiles = summerTiles(a)
+      const who = JSON.stringify(a)
+      // requireSummer lets them in exactly when there is a first tile to redirect to.
+      assert.equal(tiles.length > 0, mayOpenSummer(a), who)
+      for (const t of tiles) {
+        // The venue page's own guard (requireSummerVenue) lets them through, so no second redirect.
+        assert.equal(mayOpenSummerVenue(a, t.venue), true, who)
+        assert.equal(t.href, SUMMER_VENUE_HREF[t.venue], who)
+        // Never the old address itself, or the redirect would loop.
+        assert.notEqual(t.href, SUMMER_PLAN_HREF, who)
+        assert.ok(t.href.startsWith(`${SUMMER_PLAN_HREF}/`), who)
+      }
+    }
+  })
+
+  test("Vinicius on Currumbin, Jose on Burleigh, or a manager with no grant: no tile, no page, no section", () => {
+    const p = parseSummerPlan(twoVenues)
+    assert.ok(p)
+    const vini = staffAccess(vinicius)
+    const jo = staffAccess(jose)
+    const manager = staffAccess(georgia, '["Vinicius Sequeira"]')
+    assert.deepEqual(summerTiles(vini).map((t) => t.venue), ["BURLEIGH"])
+    assert.equal(mayOpenSummerVenue(vini, "BEACH_HOUSE"), false)
+    assert.deepEqual(sectionsFor(p, vini, "BEACH_HOUSE"), [])
+    assert.deepEqual(summerTiles(jo).map((t) => t.venue), ["BEACH_HOUSE"])
+    assert.equal(mayOpenSummerVenue(jo, "BURLEIGH"), false)
+    assert.deepEqual(sectionsFor(p, jo, "BURLEIGH"), [])
+    assert.deepEqual(summerTiles(manager), [])
+    for (const v of ["BURLEIGH", "BEACH_HOUSE"] as const) {
+      assert.equal(mayOpenSummerVenue(manager, v), false, v)
+      assert.deepEqual(sectionsFor(p, manager, v), [], v)
+    }
+  })
+
+  test("a venue page shows only its own venue, even for an owner, and keeps stored order", () => {
+    const doubled = parseSummerPlan(
+      JSON.stringify({
+        madeOn: "7 Dec 2026",
+        sections: [
+          { venue: "BEACH_HOUSE", title: "Currumbin seafood", blocks: [] },
+          { venue: "BURLEIGH", title: "Burleigh", blocks: [] },
+          { venue: "BEACH_HOUSE", title: "Currumbin bagels", blocks: [] },
+        ],
+      })
+    )
+    assert.ok(doubled)
+    assert.deepEqual(sectionsFor(doubled, OWNER, "BEACH_HOUSE").map((s) => s.title), ["Currumbin seafood", "Currumbin bagels"])
+    assert.deepEqual(sectionsFor(doubled, OWNER, "BURLEIGH").map((s) => s.title), ["Burleigh"])
+    // A grantee for both, not an owner, still gets only the page's venue.
+    const both: SummerAccess = { owner: false, burleigh: true, currumbin: true }
+    assert.deepEqual(sectionsFor(doubled, both, "BURLEIGH").map((s) => s.venue), ["BURLEIGH"])
   })
 })

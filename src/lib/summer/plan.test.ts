@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { isSummerCurrumbinPerson, mayOpenSummer, parseSummerPlan, sectionsFor } from "./plan"
+import { isSummerCurrumbinPerson, mayOpenSummer, mayOpenSummerVenue, parseSummerPlan, sectionsFor, summerTiles, SUMMER_VENUE_HREF } from "./plan"
 
 const plan = JSON.stringify({
   madeOn: "7 Dec 2026",
@@ -59,4 +59,28 @@ test("Currumbin list matches Jose by full name or first name, nobody else", () =
   assert.equal(isSummerCurrumbinPerson({ id: "x2", name: "Jose Rincon" }), true)
   assert.equal(isSummerCurrumbinPerson({ id: "x3", name: "Vinicius Sequeira" }), false)
   assert.equal(isSummerCurrumbinPerson(null), false)
+})
+
+test("each venue has its own tile and page: Vini gets Burleigh, Jose gets Currumbin, owners both", () => {
+  const owner = { owner: true, burleigh: false, currumbin: false }
+  const vini = { owner: false, burleigh: true, currumbin: false }
+  const jose = { owner: false, burleigh: false, currumbin: true }
+  const nobody = { owner: false, burleigh: false, currumbin: false }
+  assert.deepEqual(summerTiles(owner).map((t) => t.href), [SUMMER_VENUE_HREF.BURLEIGH, SUMMER_VENUE_HREF.BEACH_HOUSE])
+  assert.deepEqual(summerTiles(vini).map((t) => t.title), ["Burleigh summer plan"])
+  assert.deepEqual(summerTiles(jose).map((t) => t.title), ["Currumbin summer plan"])
+  assert.deepEqual(summerTiles(nobody), [])
+  assert.equal(mayOpenSummerVenue(vini, "BEACH_HOUSE"), false)
+  assert.equal(mayOpenSummerVenue(jose, "BURLEIGH"), false)
+  assert.equal(mayOpenSummerVenue(owner, "BURLEIGH"), true)
+})
+
+test("a venue page shows only that venue, and never one the person may not open", () => {
+  const p = parseSummerPlan(plan)!
+  const owner = { owner: true, burleigh: false, currumbin: false }
+  const jose = { owner: false, burleigh: false, currumbin: true }
+  assert.deepEqual(sectionsFor(p, owner, "BURLEIGH").map((s) => s.venue), ["BURLEIGH"])
+  assert.deepEqual(sectionsFor(p, owner, "BEACH_HOUSE").map((s) => s.venue), ["BEACH_HOUSE"])
+  assert.deepEqual(sectionsFor(p, jose, "BURLEIGH"), [])
+  assert.deepEqual(sectionsFor(p, jose, "BEACH_HOUSE").map((s) => s.venue), ["BEACH_HOUSE"])
 })

@@ -139,7 +139,34 @@ export function mayOpenSummer(a: SummerAccess): boolean {
   return a.owner || a.burleigh || a.currumbin
 }
 
-/** The sections this person may see, in stored order. */
-export function sectionsFor(plan: SummerPlan, a: SummerAccess): SummerSection[] {
-  return plan.sections.filter((s) => a.owner || (s.venue === "BURLEIGH" ? a.burleigh : s.venue === "BEACH_HOUSE" ? a.currumbin : false))
+/** One venue's plan: owners, or that venue's own grant. Nothing else opens it. */
+export function mayOpenSummerVenue(a: SummerAccess, venue: SummerVenue): boolean {
+  if (a.owner) return true
+  if (venue === "BURLEIGH") return a.burleigh
+  if (venue === "BEACH_HOUSE") return a.currumbin
+  return false
+}
+
+/** Each venue has its own page and its own Staff tools tile (Chloe, 7 Dec 2026). */
+export const SUMMER_VENUE_HREF: Record<SummerVenue, string> = {
+  BURLEIGH: "/kitchen/summer/burleigh",
+  BEACH_HOUSE: "/kitchen/summer/currumbin",
+}
+export const SUMMER_VENUE_NAME: Record<SummerVenue, string> = { BURLEIGH: "Burleigh", BEACH_HOUSE: "Currumbin" }
+
+const TILE_SUB: Record<SummerVenue, string> = {
+  BURLEIGH: "Christmas to mid January: how busy, cooks, prep days, what to order",
+  BEACH_HOUSE: "Christmas to mid January: seafood and bagels to order",
+}
+
+/** The Staff tools tiles this person gets, Burleigh first. */
+export function summerTiles(a: SummerAccess): { venue: SummerVenue; title: string; sub: string; href: string }[] {
+  return (["BURLEIGH", "BEACH_HOUSE"] as SummerVenue[])
+    .filter((v) => mayOpenSummerVenue(a, v))
+    .map((v) => ({ venue: v, title: `${SUMMER_VENUE_NAME[v]} summer plan`, sub: TILE_SUB[v], href: SUMMER_VENUE_HREF[v] }))
+}
+
+/** The sections this person may see, in stored order; only `venue`'s when given. */
+export function sectionsFor(plan: SummerPlan, a: SummerAccess, venue?: SummerVenue): SummerSection[] {
+  return plan.sections.filter((s) => (venue === undefined || s.venue === venue) && mayOpenSummerVenue(a, s.venue))
 }

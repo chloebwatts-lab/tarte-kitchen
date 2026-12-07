@@ -9,7 +9,7 @@ import { copyVisibleTools } from "@/lib/manager-quiet"
 import { forgetThisDevice, trustThisDevice } from "@/app/staff-login/actions"
 import { BarChart3, Sun } from "lucide-react"
 import { summerAccess } from "@/lib/summer/summer-auth"
-import { mayOpenSummer, SUMMER_PLAN_HREF } from "@/lib/summer/plan"
+import { summerTiles } from "@/lib/summer/plan"
 import { mayOpenBurleighSales } from "@/lib/sales/burleigh-sales-auth"
 import { BURLEIGH_SALES_HREF } from "@/lib/sales/burleigh-sales-access"
 
@@ -37,8 +37,9 @@ export default async function StaffAccessPage() {
     tiles.push({ title: "Burleigh sales", sub: "Today so far and the last two weeks, from Square", href: BURLEIGH_SALES_HREF, icon: BarChart3, locked: false })
   }
   // Named grant: the Christmas to mid January plan, per venue (Chloe, 7 Dec 2026).
-  if (mayOpenSummer(await summerAccess())) {
-    tiles.push({ title: "Summer plan", sub: "Christmas to mid January: how busy, what to order, when to prep", href: SUMMER_PLAN_HREF, icon: Sun, locked: false })
+  // Burleigh and Currumbin each get their own tile (Chloe, 7 Dec 2026).
+  for (const t of summerTiles(await summerAccess())) {
+    tiles.push({ title: t.title, sub: t.sub, href: t.href, icon: Sun, locked: false })
   }
   return (
     <div className="relative min-h-screen overflow-hidden" style={{ background: "var(--tk-sage)" }}>
