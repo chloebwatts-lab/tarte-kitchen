@@ -141,5 +141,5 @@ export function mayOpenSummer(a: SummerAccess): boolean {
 
 /** The sections this person may see, in stored order. */
 export function sectionsFor(plan: SummerPlan, a: SummerAccess): SummerSection[] {
-  return plan.sections.filter((s) => a.owner || (s.venue === "BURLEIGH" ? a.burleigh : a.currumbin))
+  return plan.sections.filter((s) => a.owner || (s.venue === "BURLEIGH" ? a.burleigh : s.venue === "BEACH_HOUSE" ? a.currumbin : false))
 }
