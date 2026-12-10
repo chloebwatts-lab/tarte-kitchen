@@ -6,7 +6,9 @@
  * drafts), classified by eventSalesByDay, then the window's rows for that
  * org's venues replaced in one transaction so a voided or re-dated invoice
  * drops out. One org failing leaves its rows as they were and does not stop
- * the other.
+ * the other. Currumbin's invoices come with the Inbox app's booking for each
+ * function (Bookings), so a Tea Garden function lands on Tea Garden even when
+ * the Xero text never says so; bookingsRead says whether that lookup worked.
  */
 import { db } from "@/lib/db"
 import type { Venue } from "@/generated/prisma/client"
@@ -23,6 +25,8 @@ export interface EventSyncResult {
   eventCodes: string[]
   days: number
   exGst: number
+  /** Currumbin: whether the Inbox app sent each function's booking. */
+  bookingsRead?: boolean
   skipped?: string
   error?: string
 }
@@ -33,7 +37,7 @@ export async function fetchOrgSales(
   from: string,
   toExclusive: string,
   env: Record<string, string | undefined> = process.env,
-): Promise<{ accounts: XeroRevenueAccount[]; invoices: XeroSale[] }> {
+): Promise<{ accounts: XeroRevenueAccount[]; invoices: XeroSale[]; bookingsRead: boolean }> {
   const base = (env.INBOX_BILLS_URL ?? "").replace(/\/$/, "")
   const res = await fetch(`${base}/sales`, {
     method: "POST",
@@ -42,9 +46,9 @@ export async function fetchOrgSales(
     cache: "no-store",
     signal: AbortSignal.timeout(180_000),
   })
-  const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; accounts?: XeroRevenueAccount[]; invoices?: XeroSale[] }
+  const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; accounts?: XeroRevenueAccount[]; invoices?: XeroSale[]; bookingsRead?: boolean }
   if (res.status !== 200 || !json.ok) throw new Error(`Inbox sales ${org}: ${json.error ?? res.status}`)
-  return { accounts: json.accounts ?? [], invoices: json.invoices ?? [] }
+  return { accounts: json.accounts ?? [], invoices: json.invoices ?? [], bookingsRead: json.bookingsRead === true }
 }
 
 export async function syncEventSales(days: number, now = new Date()): Promise<EventSyncResult[]> {
@@ -55,7 +59,9 @@ export async function syncEventSales(days: number, now = new Date()): Promise<Ev
   const results: EventSyncResult[] = []
   for (const org of EVENT_ORGS) {
     try {
-      const { accounts, invoices } = await fetchOrgSales(org, from, to)
+      const { accounts, invoices, bookingsRead } = await fetchOrgSales(org, from, to)
+      // Still stored on the Xero text alone: the venue split may be off, the total is right.
+      if (org === "Tarte Currumbin" && !bookingsRead) console.error("[sync-event-sales] Tarte Currumbin: booking spaces not read, venue from the Xero text only")
       const codes = eventAccountCodes(accounts)
       if (!codes.size) {
         // No account named for events in this org (Burleigh may not run
@@ -79,6 +85,7 @@ export async function syncEventSales(days: number, now = new Date()): Promise<Ev
         eventCodes: accounts.filter((a) => codes.has(a.Code)).map((a) => `${a.Code} ${a.Name}`),
         days: rows.length,
         exGst: Math.round(rows.reduce((s, r) => s + r.exGst, 0) * 100) / 100,
+        ...(org === "Tarte Currumbin" ? { bookingsRead } : {}),
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
