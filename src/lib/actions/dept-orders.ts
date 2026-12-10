@@ -31,7 +31,8 @@ import {
   getSendingState,
   HEARTBEAT_STALE_MS,
   loadEmailSuppliers,
-  lookbackDate,
+  inPlay,
+  IN_FLIGHT_MS,
   pendingLines,
   raiseAndSend,
   sendOrderPush,
@@ -102,6 +103,8 @@ export type DeptHub = {
   sending: { mode: SendingMode }
   /** Sending is on and the automatic sender has gone quiet. */
   senderDown: boolean
+  /** Where the orders stand could not be read: the page says so, it never shows a clean sheet. */
+  boardError: boolean
 }
 
 export type DeptFormRow = {
@@ -173,6 +176,8 @@ export type DeptForm = {
   /** Suppliers the app emails itself: when the section has to approve by. Keyed by supplier id. */
   deadlines: Record<string, { text: string; tone: "plain" | "bad" }>
   sending: { mode: SendingMode }
+  /** Where the orders stand could not be read: the page says so, it never shows "all ordered". */
+  boardError: boolean
 }
 
 
@@ -295,10 +300,16 @@ export async function getDeptOrderHub(venue: Venue): Promise<DeptHub> {
   const itemById = new Map(items.map((i) => [i.id, i]))
   const waiting = new Set<string>()
   const sent = new Set<string>()
+  // A line counts as placed only when its order has really gone (emailed and
+  // taken by Gmail, or placed by hand): not a trial's, not one whose email
+  // has not gone or bounced.
+  const stateByOrder = new Map((board?.cards ?? []).flatMap((c) => (c.orderId ? [[c.orderId, c.state] as const] : [])))
   for (const l of approvedLines) {
     const sup = itemById.get(l.approvedItemId)?.supplier.id
     if (!sup) continue
-    if (l.orderedAt) sent.add(sup)
+    const st = l.purchaseOrderId ? stateByOrder.get(l.purchaseOrderId) : undefined
+    const gone = l.orderedAt != null && (board ? st === "sent" || st === "placed" : true)
+    if (gone) sent.add(sup)
     else waiting.add(sup)
   }
 
@@ -314,6 +325,7 @@ export async function getDeptOrderHub(venue: Venue): Promise<DeptHub> {
     neverApproved: stale.map((x) => ({ dept: x.dept, day: fmtDayRel(x.date, new Date()), lines: x.lines })),
     sending: { mode: board?.sending.mode ?? "off" },
     senderDown: board?.cron.stale ?? false,
+    boardError: board == null,
   }
 }
 
@@ -439,8 +451,10 @@ export async function getDeptForm(params: {
     suppliers: supplierInfo(insights),
     money: showPrices && insights?.money ? { ...insights.money, todayIdx: insights.todayIdx, otherSections } : null,
     cards: deptCards(board?.cards ?? [], dept, showPrices),
-    deadlines: sendingState.active ? deadlinesFor(emailSuppliers, venue, new Set(mine.map((it) => it.supplier.id))) : {},
+    // Only while suppliers are really emailed: in a trial the chef orders the usual way, to the usual times.
+    deadlines: sendingState.live ? deadlinesFor(emailSuppliers, venue, new Set(mine.map((it) => it.supplier.id))) : {},
     sending: { mode: sendingState.mode },
+    boardError: board == null,
   }
 }
 
@@ -601,8 +615,13 @@ export async function saveDeptLine(params: {
   const waitingLine = () => db.deptOrderLine.findFirst({ where: { requestId: request.id, approvedItemId, orderedAt: null } })
   let existing = await waitingLine()
 
+  const stillOpen = { orderedAt: null, request: { status: "OPEN" as const } }
+  const tooLate = { ok: false, error: "Already approved. Reopen it to make changes." }
   if (!quantity || quantity <= 0) {
-    if (existing) await db.deptOrderLine.delete({ where: { id: existing.id } })
+    if (existing) {
+      const gone = await db.deptOrderLine.deleteMany({ where: { id: existing.id, ...stillOpen } })
+      if (gone.count !== 1) return tooLate
+    }
   } else {
     if (!existing) {
       try {
@@ -623,14 +642,22 @@ export async function saveDeptLine(params: {
       }
     }
     if (existing) {
-      await db.deptOrderLine.update({
-        where: { id: existing.id },
+      const changed = await db.deptOrderLine.updateMany({
+        where: { id: existing.id, ...stillOpen },
         data: {
           quantity: new Decimal(quantity),
           note: params.note !== undefined ? params.note : existing.note,
           enteredBy: params.enteredBy ?? existing.enteredBy,
         },
       })
+      if (changed.count !== 1) return tooLate
+    } else {
+      // Added in the same second the section was approved: nobody checked it, so it does not ride along.
+      const now = await db.deptOrderRequest.findUnique({ where: { id: request.id }, select: { status: true } })
+      if (now?.status === "APPROVED") {
+        await db.deptOrderLine.deleteMany({ where: { requestId: request.id, approvedItemId, orderedAt: null } })
+        return tooLate
+      }
     }
   }
 
@@ -649,8 +676,10 @@ export async function approveDeptRequest(params: {
   if (!name) return { ok: false, error: "Put your name in first" }
 
   const request = await findOrCreateRequest(params.venue, params.dept)
-  await db.deptOrderRequest.update({
-    where: { id: request.id },
+  // A second tap, or an iPad that has not refreshed, changes nothing: moving
+  // the approval time could turn an order that is on track into a late one.
+  const approved = await db.deptOrderRequest.updateMany({
+    where: { id: request.id, status: "OPEN" },
     data: {
       status: "APPROVED",
       approvedBy: name,
@@ -658,6 +687,7 @@ export async function approveDeptRequest(params: {
       notes: params.notes ?? request.notes,
     },
   })
+  if (approved.count !== 1) return { ok: true, form: await getDeptForm({ venue: params.venue, dept: params.dept }) }
 
   // One-stop ordering: suppliers that take email and have confirmed their
   // cut-off get their order now (only once an owner has switched sending
@@ -715,17 +745,18 @@ export async function reopenDeptRequest(params: {
 export async function bringForwardUnapproved(params: { venue: Venue; dept: OrderDept }): Promise<{ ok: boolean; error?: string; moved?: number }> {
   await assertTier("STAFF")
   const today = todayAest()
-  const old = await db.deptOrderRequest.findFirst({
+  const olds = await db.deptOrderRequest.findMany({
     where: { venue: params.venue, dept: params.dept, status: "OPEN", requestDate: { gte: new Date(today.getTime() - 2 * 86_400_000), lt: today }, lines: { some: {} } },
     orderBy: { requestDate: "desc" },
     include: { lines: true },
   })
-  if (!old) return { ok: false, error: "Nothing to bring forward" }
+  if (!olds.length) return { ok: false, error: "Nothing to bring forward" }
   const target = await findOrCreateRequest(params.venue, params.dept)
   if (target.status === "APPROVED") return { ok: false, error: "Today's order is already approved. Reopen it first, then bring these in." }
   let moved = 0
   await db.$transaction(async (tx) => {
-    for (const l of old.lines) {
+    // Newest day first: for an item on more than one day, the latest number stands.
+    for (const l of olds.flatMap((o) => o.lines)) {
       if (l.orderedAt) continue
       const open = await tx.deptOrderLine.findFirst({ where: { requestId: target.id, approvedItemId: l.approvedItemId, orderedAt: null } })
       // Already on today's order: today's number stands.
@@ -817,7 +848,8 @@ async function waitingLines(p: { venue: Venue; supplierId: string; lineIds: stri
       id: { in: p.lineIds },
       orderedAt: null,
       item: { supplierId: p.supplierId },
-      request: { venue: p.venue, status: "APPROVED", requestDate: { gte: lookbackDate(new Date()) } },
+      request: { venue: p.venue, status: "APPROVED" },
+      ...inPlay(new Date()),
     },
     include: { item: true },
   })
@@ -846,7 +878,7 @@ export async function placeOrderByHand(params: {
   await assertTier("STAFF")
   const by = params.by.trim()
   if (!by) return { ok: false, error: "Put your name in first" }
-  const lineRows = await waitingLines(params)
+  let lineRows = await waitingLines(params)
   if (lineRows.length === 0) return { ok: false, error: "Nothing left to place for that supplier. Refresh the page.", cards: await freshCards(params.venue, params.dept) }
 
   if (!params.dept && !params.force) {
@@ -870,6 +902,17 @@ export async function placeOrderByHand(params: {
         venueLabel: VENUE_LABEL[params.venue].replace(/\s*\(.*\)$/, ""),
         lines: lineRows.map((l) => ({ name: l.item.name, packSize: l.item.packSize, quantity: Number(l.quantity) })),
       }),
+    }
+  }
+
+  // A trial: the supplier is never emailed and the chef has placed it the
+  // usual way. The test email for these lines still goes to our own inbox
+  // (so the trial shows every order), and the order is recorded as placed.
+  if (await placedInTrial({ venue: params.venue, supplierId: params.supplierId, lineIds: lineRows.map((l) => l.id), by })) {
+    lineRows = await waitingLines(params)
+    if (lineRows.length === 0) {
+      touched()
+      return { ok: true, tone: "ok", note: `${supplier.name} order recorded as placed.`, cards: await freshCards(params.venue, params.dept) }
     }
   }
 
@@ -898,7 +941,8 @@ export async function placeOrderByHand(params: {
     if (cur) cur.qty += Number(l.quantity)
     else merged.set(l.approvedItemId, { item: l.item, qty: Number(l.quantity) })
   }
-  for (const { item, qty } of merged.values()) {
+  try {
+   for (const { item, qty } of merged.values()) {
     const description = item.packSize ? `${item.name} (${item.packSize})` : item.name
     const packPrice = Number(item.packPrice)
     const existing = await db.purchaseOrderLine.findFirst({ where: { orderId, description } })
@@ -912,17 +956,68 @@ export async function placeOrderByHand(params: {
     }
     if (existing) await db.purchaseOrderLine.update({ where: { id: existing.id }, data })
     else await db.purchaseOrderLine.create({ data: { orderId, ...data } })
-  }
-  const lines = await db.purchaseOrderLine.findMany({ where: { orderId }, select: { lineTotal: true } })
-  await db.purchaseOrder.update({ where: { id: orderId }, data: { subtotal: new Decimal(lines.reduce((s, l) => s + Number(l.lineTotal), 0)) } })
+   }
+   const lines = await db.purchaseOrderLine.findMany({ where: { orderId }, select: { lineTotal: true } })
+   await db.purchaseOrder.update({ where: { id: orderId }, data: { subtotal: new Decimal(lines.reduce((s, l) => s + Number(l.lineTotal), 0)) } })
 
-  // Placed by hand: submitted in ONE write with no address, so nothing can
-  // ever email it (the admin submit would copy Supplier.email, the invoice
-  // sender).
-  await submitDeptOrder({ orderId, by, emailTo: null, placedVia })
+   // Placed by hand: submitted in ONE write with no address, so nothing can
+   // ever email it (the admin submit would copy Supplier.email, the invoice
+   // sender).
+   await submitDeptOrder({ orderId, by, emailTo: null, placedVia })
+  } catch (e) {
+    // The shared draft could not be finished (someone had it open in admin).
+    // The lines are claimed, so they can never be emailed; put them on an
+    // order of their own so they still show as placed, not vanish.
+    console.error("[dept-orders] placed-by-hand draft failed, recording on its own order", e)
+    await db.$transaction(async (tx) => {
+      const rows = [...merged.values()].map(({ item, qty }) => {
+        const packPrice = Number(item.packPrice)
+        return { description: item.packSize ? `${item.name} (${item.packSize})` : item.name, quantity: new Decimal(qty), unit: "pack", unitPrice: new Decimal(packPrice), lineTotal: new Decimal(Math.round(packPrice * qty * 100) / 100), ingredientId: item.ingredientId }
+      })
+      const own = await tx.purchaseOrder.create({
+        data: {
+          supplierId: params.supplierId,
+          venue: params.venue,
+          status: "SUBMITTED",
+          orderDate: todayAest(),
+          subtotal: new Decimal(rows.reduce((t, r) => t + Number(r.lineTotal), 0)),
+          submittedAt: new Date(),
+          submittedBy: by,
+          placedVia,
+          emailTo: null,
+        },
+        select: { id: true },
+      })
+      await tx.purchaseOrderLine.createMany({ data: rows.map((r) => ({ orderId: own.id, ...r })) })
+      await tx.deptOrderLine.updateMany({ where: { id: { in: [...claimedIds] }, purchaseOrderId: orderId }, data: { purchaseOrderId: own.id } })
+    })
+  }
 
   touched()
   return { ok: true, tone: "ok", note: `${supplier.name} order recorded as placed.`, cards: await freshCards(params.venue, params.dept) }
+}
+
+/**
+ * "Placed" during a trial, for lines the app would email once it is on:
+ * raise the trial order (its email goes to our own inbox, never the
+ * supplier) and mark it placed by hand. True when it took any lines.
+ */
+async function placedInTrial(p: { venue: Venue; supplierId: string; lineIds: string[]; by: string }): Promise<boolean> {
+  const s = await sortedFor(p)
+  if ("error" in s || s.state.mode !== "trial" || !s.lines.length) return false
+  let took = false
+  for (const g of groupByOutlet(s.cfg, s.lines)) {
+    try {
+      const r = await raiseAndSend({ supplier: s.es, venue: p.venue, outlet: g.outlet, lines: g.lines, delivery: nextDelivery(s.cfg.schedule, s.now), extra: false, by: p.by, mode: "trial", now: s.now })
+      if (!r.orderId) continue
+      took = true
+      // Only a trial's order: it is ours to close.
+      await db.purchaseOrder.updateMany({ where: { id: r.orderId, trial: true, status: "SUBMITTED" }, data: { placedVia: "BY_HAND", submittedBy: p.by, emailCc: null } })
+    } catch (e) {
+      console.error("[dept-orders] trial order on Placed failed", e)
+    }
+  }
+  return took
 }
 
 /** Sending is off: the email this supplier would get for what is on the sheet now. Sends and saves nothing. */
@@ -996,6 +1091,7 @@ export async function sendOrderNow(params: { venue: Venue; supplierId: string; l
   if ("error" in s) return { ok: false, error: s.error }
   let sent = 0
   let failed = 0
+  let sending = 0
   let deliveryDate: string | null = null
   for (const g of groupByOutlet(s.cfg, s.lines)) {
     const sentFor = await sentDeliveries({ venue: params.venue, supplierId: s.es.id, account: g.outlet.account, trial: s.state.mode === "trial", now: s.now })
@@ -1006,9 +1102,11 @@ export async function sendOrderNow(params: { venue: Venue; supplierId: string; l
     deliveryDate = sort.delivery.date
     if (r.outcome === "sent") sent++
     if (r.outcome === "failed") failed++
+    if (r.outcome === "sending") sending++
   }
   touched()
-  if (!sent && !failed) return { ok: false, error: "Nothing was ready to send. Refresh the page.", cards: await freshCards(params.venue, params.dept) }
+  if (!sent && !failed && !sending) return { ok: false, error: "Nothing was ready to send. Refresh the page.", cards: await freshCards(params.venue, params.dept) }
+  if (!sent && !failed) return { ok: true, tone: "wait", note: `It is being sent to ${s.es.name} right now. It turns green when it has gone.`, cards: await freshCards(params.venue, params.dept) }
   return {
     ok: true,
     tone: failed ? "bad" : "ok",
@@ -1023,7 +1121,7 @@ export async function sendOrderNow(params: { venue: Venue; supplierId: string; l
 async function raisedOrder(venue: Venue, orderId: string) {
   return db.purchaseOrder.findFirst({
     where: { id: orderId, venue, status: "SUBMITTED", placedVia: "EMAIL", deptOrderLines: { some: {} } },
-    select: { id: true, trial: true, emailSentAt: true, emailBouncedAt: true, supplier: { select: { name: true, orderChannel: true } } },
+    select: { id: true, trial: true, emailSentAt: true, emailBouncedAt: true, emailTriedAt: true, emailError: true, supplier: { select: { name: true, orderChannel: true } } },
   })
 }
 
@@ -1049,7 +1147,7 @@ export async function resendOrderEmail(params: { venue: Venue; orderId: string; 
       r.outcome === "sent"
         ? `${o.trial ? "TRIAL: emailed to our own inbox, not the supplier." : `Emailed to ${o.supplier.name}.`}`
         : r.outcome === "busy"
-          ? "It is being sent right now. Give it a minute, then tap Send again if it is still red."
+          ? "The last try may still be going through. Give it two minutes: if it turns green it has gone, if it is still red tap Send again."
           : `It still did not go. Order it another way now, then tap I ordered it another way.`,
     cards: await freshCards(params.venue, params.dept),
   }
@@ -1068,13 +1166,25 @@ export async function markOrderPlacedByHand(params: { venue: Venue; orderId: str
   const o = await raisedOrder(params.venue, params.orderId)
   if (!o) return { ok: false, error: "That order is no longer waiting. Refresh the page.", cards: await freshCards(params.venue, params.dept) }
   if (!o.trial && o.emailSentAt && !o.emailBouncedAt) return { ok: false, error: `The email has gone to ${o.supplier.name} after all. Do not order it again.`, cards: await freshCards(params.venue, params.dept) }
-  // Only if the email still has not gone: a retry may be landing this second.
+  // Only if the email has not gone AND no try is in the air: a try that is
+  // landing this second would otherwise send the order the chef has just
+  // placed himself. (A trial's email only ever goes to our own inbox.)
+  const notInFlight = [{ emailTriedAt: null }, { emailError: { not: null } }, { emailTriedAt: { lt: new Date(Date.now() - IN_FLIGHT_MS) } }]
   const done = await db.purchaseOrder.updateMany({
-    where: { id: o.id, placedVia: "EMAIL", OR: [{ trial: true }, { emailSentAt: null }, { emailBouncedAt: { not: null } }] },
+    where: { id: o.id, status: "SUBMITTED", placedVia: "EMAIL", OR: [{ trial: true, emailSentAt: { not: null } }, { emailBouncedAt: { not: null } }, { emailSentAt: null, OR: notInFlight }] },
     data: { placedVia: "BY_HAND", submittedBy: by, submittedAt: new Date(), emailTo: null, emailCc: null },
   })
   touched()
-  if (done.count !== 1) return { ok: false, error: `The email has just gone to ${o.supplier.name}. Do not order it again.`, cards: await freshCards(params.venue, params.dept) }
+  if (done.count !== 1) {
+    const after = await db.purchaseOrder.findUnique({ where: { id: o.id }, select: { emailSentAt: true } })
+    return {
+      ok: false,
+      error: after?.emailSentAt
+        ? `The email has just gone to ${o.supplier.name}. Do not order it again.`
+        : `The email to ${o.supplier.name} is being sent this minute. Wait two minutes: if it turns green it has gone and you do not need to order it. If it is still red, tap this again.`,
+      cards: await freshCards(params.venue, params.dept),
+    }
+  }
   return { ok: true, tone: "ok", note: `${o.supplier.name} order recorded as placed.`, cards: await freshCards(params.venue, params.dept) }
 }
 

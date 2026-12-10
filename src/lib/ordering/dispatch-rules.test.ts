@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { classifyReply, closedDatesFor, emailSupplierFrom, groupByOutlet, mergeLines, orderMessageId, orderRef, outletFor, parseSending, scheduleProblem, sortPending, trialRecipient, type PendingLine } from "./dispatch-rules"
+import { classifyReply, closedDatesFor, emailSupplierFrom, groupByOutlet, mergeLines, orderMessageId, orderRef, outletFor, parseSending, scheduleProblem, sendInDoubt, sortPending, trialRecipient, type PendingLine } from "./dispatch-rules"
 import { aestInstant, parseHm, type SupplierSchedule } from "./schedule"
 
 const row = {
@@ -332,7 +332,7 @@ test("a ticked supplier is still not emailed while its settings cannot be relied
   const ok = { ...row, orderConfirmedAt: at }
   assert.equal(scheduleProblem(ok), null)
   assert.equal(emailSupplierFrom(ok)!.confirmed, true)
-  const bad: Array<[string, Partial<typeof row> & { orderVenues?: unknown }]> = [
+  const bad: Array<[string, Record<string, unknown>]> = [
     ["no cut-off", { orderCutoff: null }],
     ["cut-off typed as 4pm", { orderCutoff: "4pm" }],
     ["batch with no time", { orderBatchAt: null }],
@@ -347,7 +347,7 @@ test("a ticked supplier is still not emailed while its settings cannot be relied
     ["a venue that is not an object", { orderVenues: { BURLEIGH: "x" } }],
   ]
   for (const [why, patch] of bad) {
-    const r = { ...ok, ...patch } as typeof ok
+    const r = { ...ok, ...patch } as unknown as Parameters<typeof emailSupplierFrom>[0]
     assert.ok(scheduleProblem(r), why)
     const s = emailSupplierFrom(r)
     assert.ok(s, why)
@@ -366,4 +366,17 @@ test("a person replying about a failed delivery is a reply to read, not a bounce
   assert.equal(classifyReply("Mail Delivery Subsystem <mailer-daemon@googlemail.com>", "Re: anything"), "bounce")
   assert.equal(classifyReply("noreply@example.com", "Undeliverable: Order: Tarte Bakery"), "bounce")
   assert.equal(classifyReply("noreply@example.com", "Message blocked"), "bounce")
+})
+
+test("after a failed try: a plain refusal is a clean no, anything else may have gone", () => {
+  // Gmail answered no: it did not take the email.
+  for (const e of ["Gmail send failed (400): bad request", "Gmail send failed (401): invalid credentials", "Gmail send failed (403): rate limit", "Gmail send failed (429): slow down", "No Gmail connection, connect in Settings", "Could not check Sent: Gmail search failed: 500", "The order has no email on it", "Supplier emails were switched off before this went"]) {
+    assert.equal(sendInDoubt(e), false, e)
+  }
+  // A timeout, a dropped line, a server error: Gmail may have it. Nobody sends again until Sent has had time to show it.
+  for (const e of ["The operation was aborted due to timeout", "fetch failed", "Gmail send failed (500): backend error", "Gmail send failed (503): unavailable", "socket hang up", "something nobody expected"]) {
+    assert.equal(sendInDoubt(e), true, e)
+  }
+  assert.equal(sendInDoubt(null), false)
+  assert.equal(sendInDoubt(""), false)
 })

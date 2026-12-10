@@ -13,7 +13,7 @@ const GMAIL_API = "https://www.googleapis.com/gmail/v1/users/me"
 export async function findSentByMessageId(messageId: string): Promise<{ id: string; threadId: string } | null> {
   const token = await getValidGmailAccessToken()
   const bare = messageId.replace(/^<|>$/g, "")
-  const hits = await searchMessages(token, `rfc822msgid:${bare}`, 1)
+  const hits = await searchMessages(token, `rfc822msgid:${bare}`, 1, 15_000)
   return hits[0] ?? null
 }
 

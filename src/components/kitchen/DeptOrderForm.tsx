@@ -51,6 +51,7 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
   const [notes, setNotes] = useState(initialForm.notes ?? "")
   const [notesState, setNotesState] = useState<"idle" | "saving" | "saved">("idle")
   const [cards, setCards] = useState<OrderCard[]>(initialForm.cards)
+  const [boardError, setBoardError] = useState(initialForm.boardError)
   const [deadlines, setDeadlines] = useState(initialForm.deadlines)
   const [result, setResult] = useState<CardActionResult | null>(null)
   const timers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
@@ -251,6 +252,7 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
   }
 
   function syncFrom(form: DeptForm) {
+    setBoardError(form.boardError)
     setRows(form.rows)
     setCards(form.cards)
     setDeadlines(form.deadlines)
@@ -285,8 +287,13 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
   if (locked) {
     const byHand = cards.filter((c) => c.state === "manual" || c.state === "trial").length
     const stillGoing = cards.filter((c) => c.state === "waiting" || c.state === "ready").length
-    const head =
-      cards.length === 0
+    // Something is on this order but its cards cannot be shown: never a green tick.
+    const hasLines = rows.some((r) => (r.quantity ?? 0) > 0 || r.ordered > 0)
+    const unknown = boardError || (cards.length === 0 && hasLines)
+    const replies = cards.filter((c) => c.reply).length
+    const head = unknown
+      ? { title: "Cannot show this order", color: "#b3261e", sub: "Refresh the page. If it stays like this, check each order with the supplier." }
+      : cards.length === 0
         ? { title: "Nothing needed ✓", color: "var(--tk-done)", sub: `${DEPT_LABEL[initialForm.dept]} has nothing to order today` }
         : bad.length > 0
           ? { title: `${bad.length} order${bad.length === 1 ? "" : "s"} NOT sent`, color: "#b3261e", sub: `Approved, but it has not all gone. Sort the red ${bad.length === 1 ? "one" : "ones"} below now.` }
@@ -294,14 +301,16 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
             ? { title: "Approved", color: "var(--tk-charcoal)", sub: `${byHand} order${byHand === 1 ? "" : "s"} still to place by hand. See below.` }
             : stillGoing > 0
               ? { title: "Approved", color: "var(--tk-charcoal)", sub: "It goes to the supplier at the time shown below." }
-              : { title: "Approved ✓ All ordered", color: "var(--tk-done)", sub: "Everything on this order has gone." }
+              : replies > 0
+                ? { title: "Approved", color: "var(--tk-charcoal)", sub: `${replies === 1 ? "A supplier has" : `${replies} suppliers have`} replied about the order. Read it below.` }
+                : { title: "Approved ✓ All ordered", color: "var(--tk-done)", sub: "Everything on this order has gone." }
     return (
       <div className="space-y-5">
-        <div className="rounded-[24px] border bg-white p-8 text-center" style={{ borderColor: bad.length ? "#e9b3ad" : "var(--tk-line)", borderWidth: bad.length ? 2 : 1 }}>
+        <div className="rounded-[24px] border bg-white p-8 text-center" style={{ borderColor: bad.length || unknown ? "#e9b3ad" : "var(--tk-line)", borderWidth: bad.length || unknown ? 2 : 1 }}>
           <div className="tk-display" style={{ fontSize: 40, fontWeight: 700, letterSpacing: "-0.03em", color: head.color }}>
             {head.title}
           </div>
-          <p className="mt-2 text-[17px] font-medium" style={{ color: bad.length ? "#b3261e" : "var(--tk-charcoal)" }}>
+          <p className="mt-2 text-[17px] font-medium" style={{ color: bad.length || unknown ? "#b3261e" : "var(--tk-charcoal)" }}>
             {head.sub}
           </p>
           <p className="mt-1 text-[14px] text-[var(--tk-ink-soft)]">

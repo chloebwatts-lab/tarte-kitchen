@@ -65,7 +65,9 @@ export function getHeader(message: GmailMessage, name: string): string | undefin
 export async function searchMessages(
   accessToken: string,
   query: string,
-  maxResults = 50
+  maxResults = 50,
+  /** Give up on a hung request after this long (supplier orders: a look in Sent must never hang). */
+  timeoutMs?: number
 ): Promise<Array<{ id: string; threadId: string }>> {
   const out: Array<{ id: string; threadId: string }> = []
   let pageToken: string | undefined
@@ -80,6 +82,7 @@ export async function searchMessages(
 
     const res = await fetch(url.toString(), {
       headers: { Authorization: `Bearer ${accessToken}` },
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     })
     if (!res.ok) {
       throw new Error(`Gmail search failed: ${res.status} ${await res.text()}`)

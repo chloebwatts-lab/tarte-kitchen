@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { bouncedWords, deadlineWords, heldWords, manualWords, placedWords, readyWords, sentWords, trialWords, unsentWords, waitingWords, whenText } from "./card-text"
+import { bouncedWords, deadlineWords, heldWords, manualWords, OVERDUE_MIN, placedWords, readyWords, sentWords, trialPendingWords, trialWords, unsentWords, waitingWords, whenText } from "./card-text"
 import { aestInstant, nextDelivery, parseHm, type SupplierSchedule } from "./schedule"
 
 // Thursday 10 Dec 2026, Brisbane.
@@ -111,4 +111,31 @@ test("a same-morning cut-off reads plainly in the evening: tomorrow, by 9am", ()
     text: "Approve by 9am today for delivery today. Emailed as soon as you approve.",
     tone: "plain",
   })
+})
+
+
+test("a due order that has sat for 20 minutes is NOT sent, in red; before that it is a wait", () => {
+  const d = nextDelivery(BIDFOOD, thu("15:40"))
+  const soon = readyWords({ supplier: "Bidfood", delivery: d, now: thu("15:40"), cronStale: false, overdueMin: OVERDUE_MIN - 1 })
+  assert.equal(soon.tone, "wait")
+  assert.match(soon.headline, /^Not sent yet\./)
+  const late = readyWords({ supplier: "Bidfood", delivery: d, now: thu("15:55"), cronStale: false, overdueMin: 25 })
+  assert.equal(late.tone, "bad")
+  assert.match(late.headline, /^NOT sent\. Bidfood's order for tomorrow has not gone\./)
+  assert.match(late.detail!, /waiting 25 minutes\. Tap Send now, or order it another way/)
+  // No figure given: never red by accident.
+  assert.equal(readyWords({ supplier: "Bidfood", delivery: d, now: thu("15:40"), cronStale: true }).tone, "wait")
+})
+
+test("in a trial nothing reads as going to the supplier", () => {
+  const pending = trialPendingWords({ supplier: "Bidfood" })
+  assert.equal(pending.headline, "TRIAL. Bidfood will NOT get this from the app.")
+  assert.equal(pending.detail, "Place this order the usual way, then tap Placed.")
+  assert.notEqual(pending.tone, "ok")
+  // A trial order whose test email has not reached our inbox yet is still just a trial order to the chef.
+  const unsent = trialWords({ supplier: "Bidfood", at: null, now: thu("15:40") })
+  assert.equal(unsent.headline, "TRIAL. Bidfood has NOT got this order.")
+  assert.equal(unsent.detail, "Place this order the usual way, then tap Placed.")
+  assert.notEqual(unsent.tone, "ok")
+  for (const w of [pending, unsent]) assert.doesNotMatch(`${w.headline} ${w.detail}`, /Goes to|Emailed to|undefined|null/)
 })

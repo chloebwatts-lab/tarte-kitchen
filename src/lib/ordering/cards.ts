@@ -17,14 +17,15 @@ import {
   placedWords,
   readyWords,
   sentWords,
+  trialPendingWords,
   trialWords,
   unsentWords,
   waitingWords,
   type CardTone,
 } from "./card-text"
-import { approvedSince, cronHeartbeat, getSendingState, HEARTBEAT_STALE_MS, loadEmailSuppliers, lookbackDate, sentDeliveries } from "./dispatch"
+import { approvedSince, cronHeartbeat, getSendingState, HEARTBEAT_STALE_MS, inPlay, loadEmailSuppliers, lookbackDate, sentDeliveries } from "./dispatch"
 import { groupByOutlet, sortPending, type EmailSupplier, type SendingMode } from "./dispatch-rules"
-import { aestParts, closesAt, deliveryOn } from "./schedule"
+import { aestInstant, aestParts, closesAt, deliveryOn } from "./schedule"
 
 export type CardState = "manual" | "ready" | "waiting" | "held" | "unsent" | "bounced" | "sent" | "trial" | "placed"
 
@@ -103,6 +104,8 @@ type LineRow = {
   dept: OrderDept
   approvedAt: Date | null
   requestDate: Date
+  /** When the line last changed: a line handed back from an order that did not go counts from then. */
+  touchedAt: Date
   item: { id: string; name: string; packSize: string | null; packPrice: number; supplierCode: string | null }
 }
 
@@ -119,11 +122,21 @@ function mergeCardLines(rows: LineRow[]): CardLine[] {
   return [...by.values()].map((l) => ({ ...l, lineTotal: Math.round(l.quantity * l.packPrice * 100) / 100 })).sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** Minutes a due order has been due and not gone: since it was approved, or since its batch time if that is later. */
+function dueFor(rows: Array<{ approvedAt: Date | null; touchedAt: Date }>, sendAt: Date | null, now: Date): number {
+  // The latest of: approved, its batch time, and the last time a person acted on it (say, "email it for the later day").
+  const approved = Math.max(0, ...rows.map((r) => Math.max(r.approvedAt?.getTime() ?? 0, r.touchedAt.getTime())))
+  const from = Math.max(approved, sendAt?.getTime() ?? 0)
+  return from > 0 ? (now.getTime() - from) / 60_000 : 0
+}
+
 const sum = (lines: CardLine[]) => Math.round(lines.reduce((s, l) => s + l.lineTotal, 0) * 100) / 100
 const TONE_RANK: Record<CardTone, number> = { bad: 0, wait: 1, plain: 2, ok: 3 }
 
 export async function buildOrderBoard(venue: Venue, now = new Date()): Promise<OrderBoard> {
   const today = new Date(`${aestParts(now).date}T00:00:00Z`)
+  /** Midnight this morning, Brisbane, as an instant. */
+  const dayStart = aestInstant(aestParts(now).date, 0)
   const [sending, emailSuppliers, heartbeat] = await Promise.all([getSendingState(), loadEmailSuppliers(), cronHeartbeat()])
   const cronStale = sending.active && (!heartbeat || now.getTime() - heartbeat.getTime() > HEARTBEAT_STALE_MS)
   const venueLabel = VENUE_LABEL[venue].replace(/\s*\(.*\)$/, "")
@@ -134,6 +147,7 @@ export async function buildOrderBoard(venue: Venue, now = new Date()): Promise<O
     note: true,
     enteredBy: true,
     lateOkFor: true,
+    updatedAt: true,
     request: { select: { dept: true, approvedAt: true, requestDate: true } },
     item: { select: { id: true, name: true, packSize: true, packPrice: true, supplierCode: true, supplierId: true } },
   } as const
@@ -143,6 +157,7 @@ export async function buildOrderBoard(venue: Venue, now = new Date()): Promise<O
     note: string | null
     enteredBy: string | null
     lateOkFor: string | null
+    updatedAt: Date
     request: { dept: OrderDept; approvedAt: Date | null; requestDate: Date }
     item: { id: string; name: string; packSize: string | null; packPrice: unknown; supplierCode: string | null }
   }): LineRow => ({
@@ -154,6 +169,7 @@ export async function buildOrderBoard(venue: Venue, now = new Date()): Promise<O
     dept: l.request.dept,
     approvedAt: l.request.approvedAt,
     requestDate: l.request.requestDate,
+    touchedAt: l.updatedAt,
     item: { id: l.item.id, name: l.item.name, packSize: l.item.packSize, packPrice: Number(l.item.packPrice), supplierCode: l.item.supplierCode },
   })
 
@@ -162,7 +178,7 @@ export async function buildOrderBoard(venue: Venue, now = new Date()): Promise<O
     // never lost at midnight; older days only count for suppliers the app
     // sends itself (anything else from yesterday was placed by hand).
     db.deptOrderLine.findMany({
-      where: { orderedAt: null, request: { venue, status: "APPROVED", requestDate: { gte: lookbackDate(now) } } },
+      where: { orderedAt: null, request: { venue, status: "APPROVED" }, ...inPlay(now) },
       select: lineSelect,
       orderBy: { createdAt: "asc" },
     }),
@@ -253,8 +269,10 @@ export async function buildOrderBoard(venue: Venue, now = new Date()): Promise<O
     const auto = !!(es && cfg && es.confirmed && sending.active)
     const mine = auto ? all.filter((r) => r.approvedAt && (!since || r.approvedAt.getTime() >= since.getTime())) : []
     const mineIds = new Set(mine.map((r) => r.id))
-    // Everything else is the chef's to place: today's lines only.
-    const byHand = all.filter((r) => !mineIds.has(r.id) && r.requestDate.getTime() >= today.getTime())
+    // Everything else is the chef's to place: today's lines, and any line
+    // handed back today from an order that did not go (whatever day it was
+    // first asked for), so a hand-back never drops out of sight.
+    const byHand = all.filter((r) => !mineIds.has(r.id) && (r.requestDate.getTime() >= today.getTime() || r.touchedAt.getTime() >= dayStart.getTime()))
 
     if (byHand.length) {
       const b = base({ supplierId, name: meta.name, channel, rows: byHand, es })
@@ -283,6 +301,21 @@ export async function buildOrderBoard(venue: Venue, now = new Date()): Promise<O
       const groupRows = mine.filter((r) => g.lines.some((x) => x.id === r.id))
       const sort = sortPending(cfg.schedule, groupRows, now, sentFor)
       const common = { outlet: multi ? g.outlet.name : null, account: g.outlet.account, orderId: null, by: null, emailTo: es.to, cc: es.cc, reply: null }
+      if (sending.mode === "trial") {
+        // A trial: nothing here goes to the supplier, whatever its timing
+        // would be. One card that says so, with Placed on it.
+        const b = base({ supplierId, name: es.name, channel, rows: groupRows, es })
+        cards.push({
+          ...b,
+          ...common,
+          key: `trial|${supplierId}|${g.outlet.account ?? ""}`,
+          state: "trial",
+          ...trialPendingWords({ supplier: es.name }),
+          deliveryDate: sort.delivery.date,
+          can: { placed: true, emailFor: null, sendNow: false, resend: false, preview: false },
+        })
+        continue
+      }
       if (sort.held.length) {
         const rows = sort.held.map((h) => h.line)
         const b = base({ supplierId, name: es.name, channel, rows, es })
@@ -305,7 +338,7 @@ export async function buildOrderBoard(venue: Venue, now = new Date()): Promise<O
           ...common,
           key: `ready|${supplierId}|${g.outlet.account ?? ""}`,
           state: sort.waiting ? "waiting" : "ready",
-          ...(sort.waiting ? waitingWords({ supplier: es.name, delivery: sort.delivery, now }) : readyWords({ supplier: es.name, delivery: sort.delivery, now, cronStale })),
+          ...(sort.waiting ? waitingWords({ supplier: es.name, delivery: sort.delivery, now }) : readyWords({ supplier: es.name, delivery: sort.delivery, now, cronStale, overdueMin: dueFor(sort.ready, sort.delivery.sendAt, now) })),
           deliveryDate: sort.delivery.date,
           can: { placed: true, emailFor: null, sendNow: true, resend: false, preview: false },
         })
@@ -328,6 +361,12 @@ export async function buildOrderBoard(venue: Venue, now = new Date()): Promise<O
     if (o.placedVia !== "EMAIL") {
       state = "placed"
       words = placedWords({ by: o.submittedBy, at: o.submittedAt, via: o.placedVia, now })
+    } else if (o.trial && !o.emailBouncedAt) {
+      // A trial's order, whether or not its test email has reached our inbox:
+      // the supplier has not got it, the chef places it the usual way.
+      state = "trial"
+      words = trialWords({ supplier: o.supplier.name, at: o.emailSentAt, now })
+      can = { ...none, placed: true }
     } else if (!o.emailSentAt) {
       const cfg = es?.venues[venue]
       state = "unsent"
@@ -345,11 +384,6 @@ export async function buildOrderBoard(venue: Venue, now = new Date()): Promise<O
       state = "bounced"
       words = bouncedWords({ supplier: o.supplier.name, fallback: b.fallback })
       // No "send again": the address is not taking mail. It has to be ordered another way.
-      can = { ...none, placed: true }
-    } else if (o.trial) {
-      state = "trial"
-      words = trialWords({ supplier: o.supplier.name, at: o.emailSentAt, now })
-      // The supplier has not got it: the chef places it the usual way and taps Placed.
       can = { ...none, placed: true }
     } else {
       state = "sent"

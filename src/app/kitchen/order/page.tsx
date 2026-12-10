@@ -93,6 +93,14 @@ export default async function DeptOrderHubPage({
         </Link>
       ) : null}
 
+      {hub.boardError ? (
+        <div className="mt-4 flex items-start gap-3 rounded-[18px] border-2 px-5 py-4" style={{ borderColor: "#e9b3ad", background: "#fbeeec", color: "#b3261e" }}>
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" strokeWidth={2} />
+          <div className="text-[16px] font-semibold leading-snug">
+            Cannot read where the orders stand right now. Refresh the page. If this stays, check each order with the supplier.
+          </div>
+        </div>
+      ) : null}
       {hub.senderDown ? (
         <div className="flex items-start gap-3 rounded-[16px] px-5 py-4 text-[15px] font-semibold leading-snug" style={{ background: "#fbe9e7", color: "#b3261e" }}>
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />

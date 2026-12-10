@@ -285,6 +285,21 @@ export function orderMessageId(orderId: string, attempt: number): string {
   return `<order-${orderId.replace(/[^a-zA-Z0-9]/g, "")}-${attempt}@kitchen.tarte.com.au>`
 }
 
+/**
+ * After a failed try: could Gmail have taken the email anyway? Only a plain
+ * refusal (a 4xx answer, no mailbox connected, our own checks) is a clean
+ * no. A timeout, a dropped line or a server error is in doubt, and nobody
+ * sends again until Sent has had time to show it.
+ */
+export function sendInDoubt(error: string | null | undefined): boolean {
+  const e = (error ?? "").trim()
+  if (!e) return false
+  if (/^Gmail send failed \(4\d\d\)/.test(e)) return false
+  if (/^(No Gmail connection|Could not check Sent|The order has no email on it|Supplier emails (are|were) switched off)/.test(e)) return false
+  if (/bench stand-in/.test(e)) return false
+  return true
+}
+
 /** A bounce or an auto-reply that is not a person answering the order. */
 export function classifyReply(from: string, subject: string): "bounce" | "auto" | "reply" {
   const f = from.toLowerCase()

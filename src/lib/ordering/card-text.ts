@@ -45,13 +45,24 @@ export function waitingWords(p: { supplier: string; delivery: Delivery; now: Dat
 }
 
 /** Approved and due, but not picked up yet (the send on approve fell over, or the run has not come round). */
-export function readyWords(p: { supplier: string; delivery: Delivery; now: Date; cronStale: boolean }): CardWords {
+export function readyWords(p: { supplier: string; delivery: Delivery; now: Date; cronStale: boolean; /** Minutes it has been due and not gone. */ overdueMin?: number }): CardWords {
+  // Due for 20 minutes and still here: a run has come and gone without sending it. That is a failure, not a wait.
+  if ((p.overdueMin ?? 0) >= OVERDUE_MIN) {
+    return {
+      headline: `NOT sent. ${p.supplier}'s order for ${fmtDayRel(p.delivery.date, p.now)} has not gone.`,
+      detail: `It has been waiting ${Math.round(p.overdueMin ?? 0)} minutes. Tap Send now, or order it another way and tap "I ordered it another way".`,
+      tone: "bad",
+    }
+  }
   return {
     headline: `Not sent yet. It is due to go to ${p.supplier} for delivery ${fmtDayRel(p.delivery.date, p.now)}.`,
     detail: p.cronStale ? "The automatic sender is not running. Tap Send now." : "It goes on the next run, within 15 minutes. Tap Send now to send it straight away.",
     tone: "wait",
   }
 }
+
+/** A due order that has sat this long without going is shown as not sent. */
+export const OVERDUE_MIN = 20
 
 /** The order is raised and its email has not gone. */
 export function unsentWords(p: { supplier: string; attempts: number; closes: Date | null; sendingOn: boolean; fallback: string | null; now: Date }): CardWords {
@@ -81,10 +92,19 @@ export function sentWords(p: { supplier: string; at: Date; deliveryDate: string 
   }
 }
 
-export function trialWords(p: { supplier: string; at: Date; now: Date }): CardWords {
+export function trialWords(p: { supplier: string; at: Date | null; now: Date }): CardWords {
   return {
     headline: `TRIAL. ${p.supplier} has NOT got this order.`,
-    detail: `The email went to our own inbox at ${whenText(p.at, p.now)} as a test. Place this order the usual way.`,
+    detail: p.at ? `The email went to our own inbox at ${whenText(p.at, p.now)} as a test. Place this order the usual way.` : "Place this order the usual way, then tap Placed.",
+    tone: "wait",
+  }
+}
+
+/** In a trial, lines the app would email once it is on: nothing goes to the supplier, so the card must never read as "it goes at 3:30pm". */
+export function trialPendingWords(p: { supplier: string }): CardWords {
+  return {
+    headline: `TRIAL. ${p.supplier} will NOT get this from the app.`,
+    detail: "Place this order the usual way, then tap Placed.",
     tone: "wait",
   }
 }
