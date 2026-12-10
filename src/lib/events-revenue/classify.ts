@@ -28,8 +28,10 @@
  *         Bookings since 10 Dec 2026;
  *      2. the booking's package name;
  *      3. the Xero text: the line's tracking, the line, the reference;
- *      4. a restaurant table booking is Beach House;
- *      5. otherwise Beach House (the Hideout is upstairs at Beach House).
+ *      4. otherwise Beach House: a restaurant table booking, or nothing to
+ *         go on (the Hideout is upstairs at Beach House).
+ *    The booking is read per invoice: every event line on it goes to the
+ *    booking's venue, even one tracked elsewhere in Xero.
  *    Until 10 Dec 2026 only step 3 ran, and Tea Garden high teas whose Xero
  *    reference only carries the TARTE numbers landed on Beach House.
  */
@@ -99,8 +101,8 @@ export function lineExGst(line: XeroSaleLine, lineAmountTypes: string | undefine
 
 /**
  * Which venue an event line belongs to: the booking's space, then its
- * package, then the Xero text (tracking, the line, the reference), then a
- * restaurant table booking is Beach House, else Beach House.
+ * package, then the Xero text (tracking, the line, the reference), else
+ * Beach House (a restaurant table booking lands here too).
  */
 export function eventVenue(org: EventOrg, sale: Pick<XeroSale, "Reference" | "Bookings">, line: XeroSaleLine): Venue {
   if (org === "Tarte Bakery") return "BURLEIGH"
