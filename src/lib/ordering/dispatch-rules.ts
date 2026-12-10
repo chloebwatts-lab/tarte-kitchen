@@ -6,7 +6,7 @@
  */
 import type { OrderDept, Prisma, Venue } from "@/generated/prisma/client"
 import { emailOrderTarget } from "./channels"
-import { nextDelivery, QLD_PUBLIC_HOLIDAYS, soonestDelivery, type Delivery, type SendMode, type SupplierSchedule } from "./schedule"
+import { nextDelivery, parseHm, QLD_PUBLIC_HOLIDAYS, soonestDelivery, type Delivery, type SendMode, type SupplierSchedule } from "./schedule"
 
 /** Where each venue takes deliveries. A venue missing here is never auto-sent. */
 export const ORDER_SITES: Partial<Record<Venue, { name: string; address: string }>> = {
@@ -27,7 +27,8 @@ export type SendingMode = "off" | "trial" | "live"
 
 export function parseSending(value: string | null | undefined): { mode: SendingMode; live: boolean; active: boolean; since: Date | null } {
   const off = { mode: "off" as const, live: false, active: false, since: null }
-  const m = /^(live|trial):(.+)$/.exec(value ?? "")
+  // Only the exact value the switch writes counts: anything hand-typed or cut short is off.
+  const m = /^(live|trial):(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)$/.exec(value ?? "")
   if (!m) return off
   const since = new Date(m[2])
   if (Number.isNaN(since.getTime())) return off
@@ -88,7 +89,35 @@ export function closedDatesFor(own: readonly string[] | null | undefined, holida
   return [...closed].sort()
 }
 
-const weekdays = (v: unknown): number[] => (Array.isArray(v) ? v.filter((d): d is number => Number.isInteger(d) && d >= 1 && d <= 7) : [])
+const isWeekday = (d: unknown): d is number => Number.isInteger(d) && (d as number) >= 1 && (d as number) <= 7
+const weekdays = (v: unknown): number[] => (Array.isArray(v) ? v.filter(isWeekday) : [])
+
+/**
+ * Why the app must not email this supplier by itself, or null when its
+ * settings can be relied on. A supplier is only "confirmed" with a cut-off
+ * the app can read, a batch time that falls before it, and delivery days it
+ * understands: a mistyped setting keeps it "place it yourself", it never
+ * turns into "delivers any day, no cut-off".
+ */
+export function scheduleProblem(row: { orderCutoff: string | null; orderSendMode: string | null; orderBatchAt: string | null; orderVenues: unknown }): string | null {
+  const cutoff = parseHm(row.orderCutoff)
+  if (cutoff == null) return "It has no email cut-off time"
+  if (row.orderSendMode === "BATCH") {
+    const batch = parseHm(row.orderBatchAt)
+    if (batch == null) return "Its once-a-day send has no time"
+    if (batch >= cutoff) return "Its send time is not before its cut-off"
+  }
+  const cfg = row.orderVenues
+  if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return "It has no venue set up"
+  const sites = Object.entries(cfg as Record<string, unknown>).filter(([v]) => ORDER_SITES[v as Venue])
+  if (sites.length === 0) return "It has no venue set up"
+  for (const [, c] of sites) {
+    if (!c || typeof c !== "object" || Array.isArray(c)) return "A venue's settings cannot be read"
+    const days = (c as VenueCfg).deliveryDays as unknown
+    if (days !== undefined && days !== null && (!Array.isArray(days) || !days.every(isWeekday))) return "A venue's delivery days cannot be read"
+  }
+  return null
+}
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
 
 export function emailSupplierFrom(row: {
@@ -130,7 +159,7 @@ export function emailSupplierFrom(row: {
       depts,
     }
   }
-  return { id: row.id, name: row.name, to, cc: text(row.orderCc), orderNote: row.orderNote, sendMode, confirmed: row.orderConfirmedAt != null, confirmedAt: row.orderConfirmedAt ?? null, venues }
+  return { id: row.id, name: row.name, to, cc: text(row.orderCc), orderNote: row.orderNote, sendMode, confirmed: row.orderConfirmedAt != null && scheduleProblem(row) == null, confirmedAt: row.orderConfirmedAt ?? null, venues }
 }
 
 /** The account a department's lines go on at this venue. */
@@ -260,7 +289,9 @@ export function orderMessageId(orderId: string, attempt: number): string {
 export function classifyReply(from: string, subject: string): "bounce" | "auto" | "reply" {
   const f = from.toLowerCase()
   const s = subject.toLowerCase()
-  if (/mailer-daemon|postmaster|mail delivery subsystem/.test(f) || /undeliver|delivery status notification|delivery (has )?failed|returned mail|address not found|message not delivered|blocked/.test(s)) return "bounce"
+  if (/mailer-daemon|postmaster|mail delivery subsystem/.test(f)) return "bounce"
+  // By subject alone only when it is not a person replying: "Re: ... delivery failed to arrive" is a reply to read.
+  if (!/^\s*(re|fw|fwd)\s*:/.test(s) && /undeliver|delivery status notification|delivery (has )?failed|returned mail|address not found|message not delivered|message blocked/.test(s)) return "bounce"
   if (/^(auto(matic)?[ -]?reply|out of (the )?office|autoreply)/.test(s)) return "auto"
   return "reply"
 }

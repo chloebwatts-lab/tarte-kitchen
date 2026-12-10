@@ -374,7 +374,16 @@ export async function getDeptForm(params: {
     tier,
   })
 
-  const mine = items.filter((it) => it.resolvedDept === dept)
+  // This section's items, plus anything already on its order today: an item
+  // moved to another form (or taken off the list) after it was put on still
+  // shows, so nobody approves a line they cannot see.
+  const onOrder = new Set((request?.lines ?? []).map((l) => l.approvedItemId))
+  const known = new Set(items.map((it) => it.id))
+  const strays = [...onOrder].filter((id) => !known.has(id))
+  const extra = strays.length
+    ? (await db.approvedSupplierItem.findMany({ where: { id: { in: strays } }, include: { supplier: { select: { id: true, name: true } } } })).map((it) => ({ ...it, resolvedDept: dept }))
+    : []
+  const mine = [...items.filter((it) => it.resolvedDept === dept || onOrder.has(it.id)), ...extra]
   const insights = await safeInsights({
     venue,
     items: items.map(toInsightItem),
@@ -1238,6 +1247,7 @@ export async function setSupplierChannel(params: {
   }
   const mode = params.orderSendMode === "BATCH" ? "BATCH" : params.orderSendMode === "ON_APPROVE" ? "ON_APPROVE" : null
   if (mode === "BATCH" && !batchAt) return { ok: false, error: "A once-a-day send needs its time" }
+  if (mode === "BATCH" && cutoff && batchAt && (parseHm(batchAt) ?? 0) >= (parseHm(cutoff) ?? 0)) return { ok: false, error: "The once-a-day send time has to be before the cut-off" }
   const deskDays = params.orderDeskDays === undefined ? undefined : [...new Set(params.orderDeskDays.filter((d) => Number.isInteger(d) && d >= 1 && d <= 7))].sort()
   const closedDates = params.orderClosedDates === undefined ? undefined : [...new Set(params.orderClosedDates.map((d) => d.trim()).filter(Boolean))].sort()
   if (closedDates?.some((d) => !/^\+?\d{4}-\d{2}-\d{2}$/.test(d))) return { ok: false, error: "Closed days are dates like 2026-12-25, one per line" }
@@ -1247,6 +1257,8 @@ export async function setSupplierChannel(params: {
     if (params.confirmed) {
       if (channel !== "EMAIL") return { ok: false, error: "Only an email supplier can be confirmed for automatic emails" }
       if (!current?.orderVenues) return { ok: false, error: "This supplier has no venue accounts or delivery days set up yet" }
+      // Confirmed means the cut-off is known: without one the app cannot tell an order that is too late.
+      if (params.orderCutoff !== undefined && !cutoff) return { ok: false, error: "Put in the supplier's email cut-off time before ticking Confirmed" }
       // Keep the first time it was confirmed: only sections approved after it are emailed.
       confirmedAt = current.orderConfirmedAt ?? new Date()
     } else confirmedAt = null

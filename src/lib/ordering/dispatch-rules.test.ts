@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { classifyReply, closedDatesFor, emailSupplierFrom, groupByOutlet, mergeLines, orderMessageId, orderRef, outletFor, parseSending, sortPending, trialRecipient, type PendingLine } from "./dispatch-rules"
+import { classifyReply, closedDatesFor, emailSupplierFrom, groupByOutlet, mergeLines, orderMessageId, orderRef, outletFor, parseSending, scheduleProblem, sortPending, trialRecipient, type PendingLine } from "./dispatch-rules"
 import { aestInstant, parseHm, type SupplierSchedule } from "./schedule"
 
 const row = {
@@ -311,4 +311,59 @@ test("a same-morning cut-off still holds a real miss: approved in time for today
   const satToo: SupplierSchedule = { ...SAME_DAY, deliveryDays: [1, 2, 3, 4, 5, 6] }
   const late = sortPending(satToo, [L("a", friAt("18:00"))], friAt("18:00"), new Set())
   assert.deepEqual([late.held[0]?.why, late.held[0]?.wanted, late.delivery.date], ["late", "2026-12-12", "2026-12-14"])
+})
+
+
+// ─── A mistyped setting never switches emails on ────────────────────────────
+
+test("the switch only reads the exact value it writes: a hand-typed one is off", () => {
+  for (const v of ["live:1", "live:0", "live:2026", "live:Dec 5", "live:2026-12-10", "live:2026-12-10T08:00:00", "live:2026-12-10 08:00:00Z", "trial:yesterday", "LIVE:2026-12-10T08:00:00.000Z", " live:2026-12-10T08:00:00.000Z"]) {
+    assert.equal(parseSending(v).mode, "off", v)
+    assert.equal(parseSending(v).active, false, v)
+  }
+  const iso = new Date("2026-12-10T08:03:09.533Z").toISOString()
+  assert.equal(parseSending(`live:${iso}`).live, true)
+  assert.equal(parseSending(`trial:${iso}`).mode, "trial")
+  assert.equal(parseSending("live:2026-12-10T08:03:09Z").since?.toISOString(), "2026-12-10T08:03:09.000Z")
+})
+
+test("a ticked supplier is still not emailed while its settings cannot be relied on", () => {
+  const at = new Date("2026-12-10T02:00:00Z")
+  const ok = { ...row, orderConfirmedAt: at }
+  assert.equal(scheduleProblem(ok), null)
+  assert.equal(emailSupplierFrom(ok)!.confirmed, true)
+  const bad: Array<[string, Partial<typeof row> & { orderVenues?: unknown }]> = [
+    ["no cut-off", { orderCutoff: null }],
+    ["cut-off typed as 4pm", { orderCutoff: "4pm" }],
+    ["batch with no time", { orderBatchAt: null }],
+    ["batch time typed as 3:30pm", { orderBatchAt: "3:30pm" }],
+    ["batch after the cut-off", { orderBatchAt: "17:00" }],
+    ["batch at the cut-off", { orderBatchAt: "16:00" }],
+    ["no venues", { orderVenues: null }],
+    ["venues a string", { orderVenues: "BURLEIGH" }],
+    ["only an unknown venue", { orderVenues: { NOWHERE: { account: "1" } } }],
+    ["delivery days a string", { orderVenues: { BURLEIGH: { account: "1", deliveryDays: "2,5" } } }],
+    ["delivery day 8", { orderVenues: { BURLEIGH: { account: "1", deliveryDays: [1, 8] } } }],
+    ["a venue that is not an object", { orderVenues: { BURLEIGH: "x" } }],
+  ]
+  for (const [why, patch] of bad) {
+    const r = { ...ok, ...patch } as typeof ok
+    assert.ok(scheduleProblem(r), why)
+    const s = emailSupplierFrom(r)
+    assert.ok(s, why)
+    assert.equal(s!.confirmed, false, why)
+    // The date it was ticked is kept, so fixing the setting does not reach back to older approvals.
+    assert.equal(s!.confirmedAt?.toISOString(), at.toISOString(), why)
+  }
+  // An emailed-on-approval supplier needs no batch time, and no delivery days listed means any day.
+  assert.equal(scheduleProblem({ orderCutoff: "11:30", orderSendMode: "ON_APPROVE", orderBatchAt: null, orderVenues: { BURLEIGH: { account: null } } }), null)
+})
+
+test("a person replying about a failed delivery is a reply to read, not a bounce", () => {
+  assert.equal(classifyReply("Sam <orders@example.com>", "Re: Order: Tarte Bakery, delivery failed to arrive"), "reply")
+  assert.equal(classifyReply("Sam <orders@example.com>", "RE: Order: Tarte Bakery, account blocked"), "reply")
+  assert.equal(classifyReply("Sam <orders@example.com>", "Fwd: address not found for the driver"), "reply")
+  assert.equal(classifyReply("Mail Delivery Subsystem <mailer-daemon@googlemail.com>", "Re: anything"), "bounce")
+  assert.equal(classifyReply("noreply@example.com", "Undeliverable: Order: Tarte Bakery"), "bounce")
+  assert.equal(classifyReply("noreply@example.com", "Message blocked"), "bounce")
 })
