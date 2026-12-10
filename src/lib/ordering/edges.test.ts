@@ -548,3 +548,13 @@ test("classifyReply: spacing, case and sender decide bounce versus a person", ()
   assert.equal(classifyReply("Sam <orders@example.com>", "Thanks, the lane was blocked this morning"), "reply")
   assert.equal(classifyReply("", ""), "reply")
 })
+
+test("scheduleProblem: a send mode that is not exactly BATCH or ON_APPROVE is a problem", () => {
+  for (const m of ["batch", "Batch", "on_approve", "ON APPROVE", " BATCH", "BATCH ", "IMMEDIATE"]) {
+    assert.ok(scheduleProblem(sched({ orderSendMode: m, orderBatchAt: null })), `mode ${JSON.stringify(m)}`)
+  }
+  // No mode at all still means on approval, and the two real modes pass.
+  assert.equal(scheduleProblem(sched({ orderSendMode: null, orderBatchAt: null })), null)
+  assert.equal(scheduleProblem(sched({ orderSendMode: "ON_APPROVE", orderBatchAt: null })), null)
+  assert.equal(scheduleProblem(sched({ orderSendMode: "BATCH" })), null)
+})

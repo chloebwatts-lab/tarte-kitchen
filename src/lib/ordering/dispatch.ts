@@ -490,7 +490,7 @@ export async function attemptSend(orderId: string, now: Date, minAgeMs: number):
   try {
     ref = await deliver({ to: o.emailTo, cc: o.emailCc, subject: o.emailSubject, body: o.emailBody, messageId })
   } catch (e) {
-    return fail(e instanceof Error ? e.message : String(e))
+    return fail(keep(e instanceof Error ? e.message : String(e)))
   }
   // Gmail has it. Whatever happens below, it is sent.
   try {

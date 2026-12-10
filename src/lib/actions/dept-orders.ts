@@ -1174,11 +1174,17 @@ export async function markOrderPlacedByHand(params: { venue: Venue; orderId: str
   // A trial's order is always ours to close: its email only ever goes to our own inbox.
   const settled = o.trial || o.emailBouncedAt != null
   let done = { count: 0 }
+  // The chef has ordered it himself, but nobody could confirm whether the email also went: say so.
+  let unsure = false
   if (settled || !tryInAir(o, new Date())) {
     // A try that may have gone: one look in Sent before the chef is told to order it himself.
-    if (!settled && mayHaveGone(o) && (await checkSent(o.id)) === "sent") {
-      touched()
-      return { ok: false, error: `The email has gone to ${o.supplier.name} after all. Do not order it again.`, cards: await freshCards(params.venue, params.dept) }
+    if (!settled && mayHaveGone(o)) {
+      const inSent = await checkSent(o.id)
+      if (inSent === "sent") {
+        touched()
+        return { ok: false, error: `The email has gone to ${o.supplier.name} after all. Do not order it again.`, cards: await freshCards(params.venue, params.dept) }
+      }
+      unsure = inSent === "unknown"
     }
     done = await db.purchaseOrder.updateMany({
       // emailAttempts as just read: a try claimed since then bumps it, and this then does nothing.
@@ -1194,6 +1200,14 @@ export async function markOrderPlacedByHand(params: { venue: Venue; orderId: str
       error: after?.emailSentAt
         ? `The email has just gone to ${o.supplier.name}. Do not order it again.`
         : `The email to ${o.supplier.name} is being sent this minute. Wait two minutes: if it turns green it has gone and you do not need to order it. If it is still red, tap this again.`,
+      cards: await freshCards(params.venue, params.dept),
+    }
+  }
+  if (unsure) {
+    return {
+      ok: true,
+      tone: "wait",
+      note: `${o.supplier.name} order recorded as placed. The app could not confirm whether its email also went: ring ${o.supplier.name} and tell them to ignore a second copy.`,
       cards: await freshCards(params.venue, params.dept),
     }
   }
