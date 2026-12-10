@@ -20,9 +20,18 @@
  *    approves drafts promptly since Louise left. Voided and deleted invoices
  *    never arrive (the door asks Xero for live statuses only) and are
  *    refused here too.
- *  - Venue: Tarte Bakery is Burleigh. Tarte Currumbin is Tea Garden when the
- *    line's tracking, the line, or the invoice reference says Tea Garden,
- *    otherwise Beach House (the Hideout is upstairs at Beach House).
+ *  - Venue: Tarte Bakery is Burleigh. A Tarte Currumbin function goes on the
+ *    venue it was at, in this order (the same order as the Thursday payroll
+ *    report, tarte-loose-ends reports/weekly-cards/method/events.mjs):
+ *      1. the booking's space in the Inbox app (The Hideout or Beach House is
+ *         Beach House, Tea Garden is Tea Garden), sent with each invoice as
+ *         Bookings since 10 Dec 2026;
+ *      2. the booking's package name;
+ *      3. the Xero text: the line's tracking, the line, the reference;
+ *      4. a restaurant table booking is Beach House;
+ *      5. otherwise Beach House (the Hideout is upstairs at Beach House).
+ *    Until 10 Dec 2026 only step 3 ran, and Tea Garden high teas whose Xero
+ *    reference only carries the TARTE numbers landed on Beach House.
  */
 import type { Venue } from "@/generated/prisma/client"
 
@@ -43,6 +52,15 @@ export interface XeroSaleLine {
   TaxAmount?: number
   Tracking?: Array<{ Name?: string; Option?: string }>
 }
+/** The Inbox app's booking behind an invoice (tarte-inbox kitchen-bills.ts SaleBooking). */
+export interface SaleBooking {
+  Number?: string
+  /** The Hideout, Beach House, Tea Garden, or blank for a restaurant table booking. */
+  Space?: string
+  Package?: string
+  /** private_hire, table_booking, ... */
+  Type?: string
+}
 export interface XeroSale {
   InvoiceID: string
   Status: string
@@ -52,6 +70,8 @@ export interface XeroSale {
   Date: string | null
   LineAmountTypes?: string
   LineItems: XeroSaleLine[]
+  /** Currumbin only: the function bookings this invoice is for. */
+  Bookings?: SaleBooking[]
 }
 
 export interface EventSalesDay { date: string; venue: Venue; exGst: number; invoices: number }
@@ -59,7 +79,7 @@ export interface EventSalesDay { date: string; venue: Venue; exGst: number; invo
 const LIVE_STATUSES = new Set(["DRAFT", "SUBMITTED", "AUTHORISED", "PAID"])
 const EVENT_ACCOUNT = /\bevents?\b|\bfunctions?\b/i
 const TEA_GARDEN = /\btea\s*garden\b/i
-const BEACH_HOUSE = /\bbeach\s*house\b|\bhideout\b/i
+const BEACH_HOUSE = /\bbeach\s*house\b|\bhideout\b|\brestaurant\b/i
 const YMD = /^\d{4}-\d{2}-\d{2}$/
 
 const round2 = (n: number) => Math.round(n * 100) / 100
@@ -77,9 +97,18 @@ export function lineExGst(line: XeroSaleLine, lineAmountTypes: string | undefine
   return round2(amount)
 }
 
-/** Which venue an event line belongs to: tracking first, then the line, then the reference. */
-export function eventVenue(org: EventOrg, sale: Pick<XeroSale, "Reference">, line: XeroSaleLine): Venue {
+/**
+ * Which venue an event line belongs to: the booking's space, then its
+ * package, then the Xero text (tracking, the line, the reference), then a
+ * restaurant table booking is Beach House, else Beach House.
+ */
+export function eventVenue(org: EventOrg, sale: Pick<XeroSale, "Reference" | "Bookings">, line: XeroSaleLine): Venue {
   if (org === "Tarte Bakery") return "BURLEIGH"
+  const bookings = sale.Bookings ?? []
+  for (const text of [bookings.map((b) => b.Space ?? "").join(" "), bookings.map((b) => b.Package ?? "").join(" ")]) {
+    if (TEA_GARDEN.test(text)) return "TEA_GARDEN"
+    if (BEACH_HOUSE.test(text)) return "BEACH_HOUSE"
+  }
   const said = [
     ...(line.Tracking ?? []).map((t) => t.Option ?? ""),
     line.Description ?? "",

@@ -16,6 +16,7 @@ const sale = (over: Partial<XeroSale>): XeroSale => ({
   Reference: over.Reference ?? "",
   LineAmountTypes: over.LineAmountTypes ?? "Inclusive",
   LineItems: over.LineItems ?? [],
+  ...(over.Bookings ? { Bookings: over.Bookings } : {}),
 })
 
 test("event account codes: names that say event or function, nothing else", () => {
@@ -30,7 +31,7 @@ test("line ex GST: inclusive takes the tax off, exclusive and no-tax stand as th
   assert.equal(lineExGst({ LineAmount: Number.NaN }, "Inclusive"), 0)
 })
 
-test("venue: Burleigh org is Burleigh; Currumbin reads tracking, then the line, then the reference", () => {
+test("venue with no booking: Burleigh org is Burleigh; Currumbin reads tracking, then the line, then the reference", () => {
   assert.equal(eventVenue("Tarte Bakery", {}, { Description: "Tea Garden high tea" }), "BURLEIGH")
   assert.equal(eventVenue("Tarte Currumbin", {}, { Tracking: [{ Name: "Venue", Option: "Tea Garden" }], Description: "Private High Tea in The Hideout" }), "TEA_GARDEN")
   assert.equal(eventVenue("Tarte Currumbin", { Reference: "Tea Garden booking" }, { Description: "Private High Tea in The Hideout" }), "BEACH_HOUSE")
@@ -145,4 +146,56 @@ test("Burleigh's event lines are Burleigh whatever they say, and an empty accoun
     sale({ LineItems: [{ AccountCode: "210", Description: "Tea Garden style high tea at Burleigh", LineAmount: 880, TaxAmount: 80 }, { AccountCode: "220", LineAmount: 500, TaxAmount: 0 }] }),
   ], accounts)
   assert.deepEqual(rows, [{ date: "2026-11-07", venue: "BURLEIGH", exGst: 800, invoices: 1 }])
+})
+
+// The booking's space from the Inbox app (10 Dec 2026). Xero references carry
+// only the TARTE numbers, so a Tea Garden high tea used to land on Beach House.
+test("venue: a Tea Garden booking whose Xero text never says Tea Garden is Tea Garden", () => {
+  const s = {
+    Reference: "TARTE-2026-00901 + TARTE-2026-00905 | EVENT 2026-12-05",
+    Bookings: [
+      { Number: "TARTE-2026-00901", Space: "Tea Garden", Package: "Private Outdoor Tea Garden High Tea", Type: "private_hire" },
+      { Number: "TARTE-2026-00905", Space: "Tea Garden", Package: "Private Outdoor Tea Garden High Tea", Type: "private_hire" },
+    ],
+  }
+  assert.equal(eventVenue("Tarte Currumbin", s, { Description: "High tea, 30 guests" }), "TEA_GARDEN")
+  // Without the booking the same invoice falls to Beach House: the old behaviour.
+  assert.equal(eventVenue("Tarte Currumbin", { Reference: s.Reference }, { Description: "High tea, 30 guests" }), "BEACH_HOUSE")
+})
+
+test("venue: the booking space beats the Xero text; the package is read when the space is blank", () => {
+  assert.equal(eventVenue("Tarte Currumbin", { Reference: "Tea Garden overflow", Bookings: [{ Space: "The Hideout", Package: "Private High Tea in The Hideout" }] }, { Description: "High Tea - Tea Garden" }), "BEACH_HOUSE")
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "Beach House", Package: "Family Style Lunch" }] }, { Description: "Lunch" }), "BEACH_HOUSE")
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "", Package: "Set Brunch in the Tea Garden", Type: "table_booking" }] }, { Description: "Set brunch 20 pax" }), "TEA_GARDEN")
+  // A restaurant table booking with nothing else to go on is Beach House.
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "", Package: "Set Lunch", Type: "table_booking" }] }, { Description: "Set lunch 12 pax" }), "BEACH_HOUSE")
+  // A booking with no space or package falls through to the Xero text.
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "", Package: "" }] }, { Description: "High Tea - Tea Garden" }), "TEA_GARDEN")
+  // Burleigh stays Burleigh whatever a booking says.
+  assert.equal(eventVenue("Tarte Bakery", { Bookings: [{ Space: "Tea Garden" }] }, { Description: "High tea" }), "BURLEIGH")
+})
+
+test("a week like w/e 8 Dec 2026: booked Tea Garden functions count on Tea Garden, the rest on Beach House", () => {
+  const ev = (id: string, date: string, ref: string, exGst: number, space?: string): XeroSale =>
+    sale({
+      InvoiceID: id,
+      Date: date,
+      Reference: ref,
+      LineAmountTypes: "Exclusive",
+      LineItems: [{ AccountCode: "41500", Description: "Function", LineAmount: exGst, TaxAmount: exGst / 10 }],
+      ...(space === undefined ? {} : { Bookings: [{ Number: ref.slice(0, 16), Space: space, Package: "", Type: space ? "private_hire" : "table_booking" }] }),
+    })
+  const rows = eventSalesByDay("Tarte Currumbin", [
+    ev("tg-sat", "2026-12-05", "TARTE-2026-00901 | EVENT 2026-12-05", 889.73, "Tea Garden"),
+    ev("bh-sat", "2026-12-05", "TARTE-2026-00911 | EVENT 2026-12-05", 1200, "The Hideout"),
+    ev("table-sat", "2026-12-05", "TARTE-2026-00921 | EVENT 2026-12-05", 300, ""),
+    ev("tg-sun", "2026-12-06", "TARTE-2026-00931 | EVENT 2026-12-06", 2500, "Tea Garden"),
+    ev("noslip", "2026-12-06", "Walk-in function", 400),
+  ], CURRUMBIN_ACCOUNTS)
+  assert.deepEqual(rows, [
+    { date: "2026-12-05", venue: "BEACH_HOUSE", exGst: 1500, invoices: 2 },
+    { date: "2026-12-05", venue: "TEA_GARDEN", exGst: 889.73, invoices: 1 },
+    { date: "2026-12-06", venue: "BEACH_HOUSE", exGst: 400, invoices: 1 },
+    { date: "2026-12-06", venue: "TEA_GARDEN", exGst: 2500, invoices: 1 },
+  ])
 })
