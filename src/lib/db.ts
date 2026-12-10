@@ -9,9 +9,12 @@ const globalForPrisma = globalThis as unknown as {
 function createPrismaClient() {
   const connectionString = process.env.DATABASE_URL
   const needsSsl = connectionString?.includes("sslmode=require")
+  // DATABASE_POOL_MAX: only for a single-connection bench database (PGlite).
+  const max = Number(process.env.DATABASE_POOL_MAX)
   const pool = new Pool({
     connectionString,
     ...(needsSsl && { ssl: { rejectUnauthorized: false } }),
+    ...(Number.isInteger(max) && max > 0 ? { max } : {}),
   })
   const adapter = new PrismaPg(pool)
   return new PrismaClient({ adapter })

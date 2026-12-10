@@ -50,10 +50,8 @@ export default async function EodOrderSheetPage({
           Order sheet
         </div>
         <p className="mt-2 max-w-2xl text-[16px] leading-snug text-[var(--tk-ink-soft)]">
-          Every section&apos;s approved list for {venueLabel}, regrouped by
-          supplier. Each supplier gets one order covering all sections. Check
-          it, then send it, or place it in the supplier&apos;s app and tap
-          Placed.
+          Every supplier&apos;s order for {venueLabel} and where it stands.
+          Green has gone. Red has not: sort it out now.
         </p>
         <p className="mt-1 text-[14px] text-[var(--tk-ink-soft)]">
           {sheet.dateLabel}

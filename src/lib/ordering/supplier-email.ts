@@ -35,6 +35,12 @@ export interface OrderEmailInput {
   lines: OrderEmailLine[]
   /** Free text for the end, e.g. a section's order notes. */
   notes?: string | null
+  /** An earlier order has already gone for this delivery: this one adds to it. */
+  extra?: boolean
+  /** Trial run: the supplier address this would have gone to. The email goes to us instead. */
+  trialFor?: string | null
+  /** Our short reference for the order, printed at the foot. */
+  orderRef?: string | null
 }
 
 /** Units the order quantity is counted in directly: "2.5 kg", "6 bunch". */
@@ -62,9 +68,12 @@ export function qtyText(quantity: number, packSize: string | null): string {
 
 export function supplierOrderEmail(input: OrderEmailInput): { subject: string; body: string } {
   const acct = input.account?.trim() || null
-  const subject = [`Order: ${input.venueName}`, acct ? `account ${acct}` : null, `delivery ${fmtDay(input.deliveryDate)}`]
-    .filter(Boolean)
-    .join(", ")
+  const trial = input.trialFor?.trim() || null
+  const subject =
+    (trial ? `TRIAL, not sent to ${greetingFor(input.supplierName, input.greeting)}: ` : "") +
+    [`${input.extra ? "Extra order" : "Order"}: ${input.venueName}`, acct ? `account ${acct}` : null, `delivery ${fmtDay(input.deliveryDate)}`]
+      .filter(Boolean)
+      .join(", ")
 
   const rows = input.lines.map((l) => {
     const code = l.code?.trim() ? `[${l.code.trim()}] ` : ""
@@ -73,9 +82,13 @@ export function supplierOrderEmail(input: OrderEmailInput): { subject: string; b
   })
 
   const body = [
+    trial ? `TRIAL RUN. This email was NOT sent to the supplier. It would have gone to ${trial}.` : null,
+    trial ? `` : null,
     `Hi ${greetingFor(input.supplierName, input.greeting)},`,
     ``,
-    `Please deliver the order below.`,
+    input.extra
+      ? `Please add the order below to the one we sent earlier for the same delivery. It is extra, not a replacement.`
+      : `Please deliver the order below.`,
     ``,
     `Venue: ${input.venueName}`,
     acct ? `Account: ${acct}` : null,
@@ -90,6 +103,8 @@ export function supplierOrderEmail(input: OrderEmailInput): { subject: string; b
     ``,
     `Thanks,`,
     input.venueName,
+    input.orderRef?.trim() ? `` : null,
+    input.orderRef?.trim() ? `Our ref: ${input.orderRef.trim()}` : null,
   ]
     .filter((x) => x !== null)
     .join("\n")

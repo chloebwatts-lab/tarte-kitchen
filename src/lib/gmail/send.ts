@@ -55,6 +55,8 @@ export async function sendEmail(params: {
    *  sending. Subjects on the private list (sent-tidy-rules.ts) are
    *  trashed without this flag too. */
   privateCopy?: boolean
+  /** Our own Message-ID header ("<...@kitchen.tarte.com.au>"), so a retry can find the email in Sent (supplier orders). */
+  messageId?: string
 }): Promise<SentRef> {
   const connection = await getActiveGmailConnection()
   if (!connection) {
@@ -73,6 +75,7 @@ export async function sendEmail(params: {
     ...(ccList ? [`Cc: ${ccList}`] : []),
     `From: ${connection.email}`,
     `Subject: ${stripHeaderNewlines(params.subject)}`,
+    ...(params.messageId ? [`Message-ID: ${stripHeaderNewlines(params.messageId)}`] : []),
     `MIME-Version: 1.0`,
     `Content-Type: text/plain; charset="UTF-8"`,
     ``,
@@ -93,6 +96,8 @@ export async function sendEmail(params: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ raw: base64 }),
+    // A hung connection must fail (and be retried), not hold an order for minutes.
+    signal: AbortSignal.timeout(45_000),
   })
   if (!res.ok) {
     const text = await res.text()

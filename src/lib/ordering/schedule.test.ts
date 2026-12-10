@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { aestInstant, aestParts, batchState, cutoffText, fmtDay, fmtTime, isoWeekday, nextDelivery, parseHm, type SupplierSchedule } from "./schedule"
+import { aestInstant, aestParts, batchState, closesAt, cutoffText, deliveryOn, fmtClock, fmtDay, fmtDayRel, fmtDeadline, fmtTime, isoWeekday, nextDelivery, parseHm, soonestDelivery, type SupplierSchedule } from "./schedule"
 
 // Friday 4 Dec 2026 at a Brisbane wall-clock time
 const fri = (hm: string) => aestInstant("2026-12-04", parseHm(hm)!)
@@ -37,9 +37,14 @@ test("Bidfood batch: waits before 3:30, sends once in the window, then later lin
   const s = batchState(BIDFOOD_BURLEIGH, thu("15:31"), new Set())
   assert.equal(s.state, "send")
   assert.equal(s.delivery.date, "2026-12-04")
-  const gone = batchState(BIDFOOD_BURLEIGH, thu("15:50"), new Set(["2026-12-04"]))
-  assert.equal(gone.state, "gone")
-  assert.equal(gone.state === "gone" && gone.next.date, "2026-12-07")
+  // after the batch a late line still goes at once, as an extra, right up to the cut-off
+  const extra = batchState(BIDFOOD_BURLEIGH, thu("15:55"), new Set(["2026-12-04"]))
+  assert.equal(extra.state, "send")
+  assert.equal(extra.state === "send" && extra.extra, true)
+  assert.equal(extra.delivery.date, "2026-12-04")
+  // a first batch that is late (the 3:30 run was missed) still goes right up to the cut-off
+  const first = batchState(BIDFOOD_BURLEIGH, thu("15:58"), new Set())
+  assert.equal(first.state === "send" && first.extra, false)
   // after 4pm the next delivery is the following one, and its batch waits
   const late = batchState(BIDFOOD_BURLEIGH, thu("17:00"), new Set(["2026-12-04"]))
   assert.equal(late.state, "waiting")
@@ -87,10 +92,10 @@ test("Beach House Bidfood: no Friday batch; Saturday 3:30 sends for Sunday, then
   const sat = batchState(BIDFOOD_BH, at("2026-12-05", "15:30"), none)
   assert.equal(sat.state, "send")
   assert.equal(sat.delivery.date, "2026-12-06")
-  // a line approved at 3:45 after Saturday's batch went waits for Monday's
-  const gone = batchState(BIDFOOD_BH, at("2026-12-05", "15:45"), new Set(["2026-12-06"]))
-  assert.equal(gone.state, "gone")
-  assert.equal(gone.state === "gone" && gone.next.date, "2026-12-07")
+  // a line approved at 3:45 after Saturday's batch went still goes, as an extra for Sunday
+  const extra = batchState(BIDFOOD_BH, at("2026-12-05", "15:45"), new Set(["2026-12-06"]))
+  assert.equal(extra.state === "send" && extra.extra, true)
+  assert.equal(extra.delivery.date, "2026-12-06")
   // nothing approved by Saturday 4pm: Sunday is missed, Monday's batch is Sunday 3:30
   const after = batchState(BIDFOOD_BH, at("2026-12-05", "16:00"), none)
   assert.equal(after.state, "waiting")
@@ -142,5 +147,63 @@ test("a batch supplier with no send time sends at the next run (and only once pe
   const NO_TIME: SupplierSchedule = { ...BIDFOOD_BURLEIGH, batchAt: null }
   const s = batchState(NO_TIME, at("2026-12-03", "09:00"), new Set())
   assert.equal(s.state, "send")
-  assert.equal(batchState(NO_TIME, at("2026-12-03", "09:15"), new Set([s.delivery.date])).state, "gone")
+  const again = batchState(NO_TIME, at("2026-12-03", "09:15"), new Set([s.delivery.date]))
+  assert.equal(again.state === "send" && again.extra, true)
+})
+
+test("a desk that shuts for the weekend: Monday's order has to be in by Friday's cut-off", () => {
+  const WEEKDAY_DESK: SupplierSchedule = { ...BIDFOOD_BH, deskDays: [1, 2, 3, 4, 5] }
+  // Friday 10am: Sunday's delivery, emailed Friday 3:30pm for the Friday 4pm cut-off
+  const d = nextDelivery(WEEKDAY_DESK, fri("10:00"))
+  assert.equal(d.date, "2026-12-06")
+  assert.equal(d.cutoffAt?.toISOString(), aestInstant("2026-12-04", 960).toISOString())
+  assert.equal(d.sendAt?.toISOString(), aestInstant("2026-12-04", 930).toISOString())
+  // Saturday: nobody reads Sunday's or Monday's email any more, so email lands Tuesday
+  const sat = nextDelivery(WEEKDAY_DESK, at("2026-12-05", "10:00"))
+  assert.equal(sat.date, "2026-12-08")
+  assert.equal(sat.cutoffAt?.toISOString(), aestInstant("2026-12-07", 960).toISOString())
+  // ...while the truck still comes Sunday: the sheet has to say "use the website"
+  assert.equal(soonestDelivery(WEEKDAY_DESK, at("2026-12-05", "10:00")), "2026-12-06")
+  // midweek the two agree
+  assert.equal(soonestDelivery(WEEKDAY_DESK, at("2026-12-02", "10:00")), nextDelivery(WEEKDAY_DESK, at("2026-12-02", "10:00")).date)
+})
+
+test("Christmas: no delivery and nobody on the desk on a closed date", () => {
+  const XMAS: SupplierSchedule = { ...BIDFOOD_BURLEIGH, deskDays: [1, 2, 3, 4, 5], closedDates: ["2026-12-25", "2026-12-26", "2026-12-28"] }
+  // Wed 23 Dec 10am: Thursday 24th as normal
+  assert.equal(nextDelivery(XMAS, at("2026-12-23", "10:00")).date, "2026-12-24")
+  // Thu 24 Dec 10am: Friday 25th and Monday 28th are closed, so Tuesday 29th,
+  // and its cut-off is today 4pm (the desk is shut from the 25th to the 28th)
+  const d = nextDelivery(XMAS, at("2026-12-24", "10:00"))
+  assert.equal(d.date, "2026-12-29")
+  assert.equal(d.cutoffAt?.toISOString(), aestInstant("2026-12-24", 960).toISOString())
+  // Thu 24 Dec 5pm: Tuesday's email has closed too, so Wednesday 30th
+  assert.equal(nextDelivery(XMAS, at("2026-12-24", "17:00")).date, "2026-12-30")
+  assert.equal(soonestDelivery(XMAS, at("2026-12-24", "17:00")), "2026-12-29")
+})
+
+test("no cut-off time on file: a desk day already behind us cannot take the order", () => {
+  const NO_CUTOFF: SupplierSchedule = { cutoff: null, cutoffSameDay: false, sendMode: "ON_APPROVE", batchAt: null, deliveryDays: [1, 2, 3, 4, 5, 6], deskDays: [1, 2, 3, 4, 5] }
+  // Saturday: Monday's order had to be in on Friday, so Tuesday
+  assert.equal(nextDelivery(NO_CUTOFF, at("2026-12-05", "10:00")).date, "2026-12-08")
+  // Friday: Saturday's order goes today
+  assert.equal(nextDelivery(NO_CUTOFF, fri("10:00")).date, "2026-12-05")
+})
+
+test("one delivery's own cut-off, and when an unsent order for it is no use any more", () => {
+  const d = deliveryOn(BIDFOOD_BURLEIGH, "2026-12-07")
+  assert.equal(d.cutoffDay, "2026-12-06")
+  assert.equal(closesAt(d).toISOString(), aestInstant("2026-12-06", 960).toISOString())
+  const WEEKDAY_DESK: SupplierSchedule = { ...BIDFOOD_BURLEIGH, deskDays: [1, 2, 3, 4, 5] }
+  assert.equal(deliveryOn(WEEKDAY_DESK, "2026-12-07").cutoffDay, "2026-12-04")
+  // no time on file: the end of the cut-off day
+  assert.equal(closesAt(deliveryOn(PACIFIC, "2026-12-05")).toISOString(), aestInstant("2026-12-05", 0).toISOString())
+})
+
+test("times and days in words", () => {
+  assert.equal(fmtClock(aestInstant("2026-12-04", 942)), "3:42pm")
+  assert.equal(fmtDayRel("2026-12-04", fri("10:00")), "today")
+  assert.equal(fmtDayRel("2026-12-05", fri("10:00")), "tomorrow")
+  assert.equal(fmtDayRel("2026-12-08", fri("10:00")), "Tue 8 Dec")
+  assert.equal(fmtDeadline(aestInstant("2026-12-04", 960), fri("10:00")), "4pm today")
 })

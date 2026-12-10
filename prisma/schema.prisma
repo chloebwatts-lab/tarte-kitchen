@@ -59,7 +59,19 @@ model Supplier {
   orderBatchAt  String?
   /// Per venue: { "BEACH_HOUSE": { "account": "123456", "deliveryDays": [1,2,3,4,5,7] } }.
   /// ISO weekdays (1 = Mon). A venue missing here is never auto-sent.
+  /// Optional per venue: "name" (what the supplier calls the outlet) and
+  /// "depts": { "PASTRY": { "account": "...", "name": "..." } } when a
+  /// department orders on its own account (Jensens: bakery and cafe).
   orderVenues   Json?
+  /// When the supplier's cut-off and delivery days for emailed orders were
+  /// confirmed. Until set the app never emails it on its own: the order
+  /// sheet tells the chef to place that order the usual way. Only sections
+  /// approved after this moment are ever emailed.
+  orderConfirmedAt DateTime?
+  /// ISO weekdays the supplier's order desk reads email. Empty = every day.
+  orderDeskDays    Int[]    @default([])
+  /// Dates (yyyy-mm-dd) the supplier does not deliver, e.g. Christmas closures.
+  orderClosedDates String[] @default([])
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1566,6 +1578,30 @@ model PurchaseOrder {
   placedVia    String?
   /// Cc on the emailed order (department orders only).
   emailCc      String?
+  /// The supplier account and outlet name this order went on (Jensens has a
+  /// bakery and a cafe account at each venue).
+  account      String?
+  outlet       String?
+  /// Trial run: the email went to our own mailbox, never to the supplier.
+  trial        Boolean   @default(false)
+  /// Our Message-ID header, and Gmail's ids once it has gone: lets a retry
+  /// check the email is not already in Sent, and lets the app watch the
+  /// thread for a bounce or the supplier's reply.
+  emailMessageId String?
+  emailGmailId   String?
+  emailThreadId  String?
+  emailAttempts  Int       @default(0)
+  /// When the last try started: two runs never send the same order at once.
+  emailTriedAt   DateTime?
+  emailError     String?
+  /// When the kitchen was told this order did not go.
+  emailAlertedAt DateTime?
+  emailBouncedAt DateTime?
+  /// The supplier's latest reply on the order's thread.
+  replyAt        DateTime?
+  replyFrom      String?
+  replySnippet   String?
+  replyCheckedAt DateTime?
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
@@ -1576,6 +1612,7 @@ model PurchaseOrder {
 
   @@index([supplierId, status])
   @@index([venue, orderDate])
+  @@index([placedVia, emailSentAt])
 }
 
 model PurchaseOrderLine {
@@ -2980,10 +3017,17 @@ model DeptOrderLine {
   purchaseOrderId String?
   purchaseOrder   PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
   orderedAt       DateTime?
+  /// The delivery date (yyyy-mm-dd) a person accepted after being told the
+  /// supplier's email cut-off had passed. Without it a late line is held
+  /// and shown in red, never quietly moved to a later delivery.
+  lateOkFor       String?
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
 
-  @@unique([requestId, approvedItemId])
+  /// One WAITING line per item per request is enforced by a partial unique
+  /// index in the migration (orderedAt IS NULL), which Prisma cannot model.
+  /// Lines already on an order stay, and an extra goes on a new line.
+  @@index([requestId, approvedItemId])
   @@index([approvedItemId])
   @@index([purchaseOrderId])
 }

@@ -1,11 +1,12 @@
 /**
  * The pure half of one-stop ordering (dispatch.ts): the delivery sites, the
- * sending switch's stored value, email-supplier settings and merging
- * section lines into one order. No database, so it is tested.
+ * sending switch's stored value, email-supplier settings, which account a
+ * section's lines go on, and merging section lines into one order. No
+ * database, so it is tested.
  */
 import type { OrderDept, Prisma, Venue } from "@/generated/prisma/client"
 import { emailOrderTarget } from "./channels"
-import type { SendMode, SupplierSchedule } from "./schedule"
+import { nextDelivery, QLD_PUBLIC_HOLIDAYS, soonestDelivery, type Delivery, type SendMode, type SupplierSchedule } from "./schedule"
 
 /** Where each venue takes deliveries. A venue missing here is never auto-sent. */
 export const ORDER_SITES: Partial<Record<Venue, { name: string; address: string }>> = {
@@ -13,11 +14,41 @@ export const ORDER_SITES: Partial<Record<Venue, { name: string; address: string 
   BURLEIGH: { name: "Tarte Bakery", address: "2 West Street, Burleigh Heads QLD 4220" },
 }
 
-export function parseSending(value: string | null | undefined): { live: boolean; since: Date | null } {
-  const m = /^live:(.+)$/.exec(value ?? "")
-  if (!m) return { live: false, since: null }
-  const since = new Date(m[1])
-  return Number.isNaN(since.getTime()) ? { live: false, since: null } : { live: true, since }
+/**
+ * The supplier email switch (AppSetting supplierOrderSending):
+ *  - off:   nothing is raised or sent; every run is a dry run.
+ *  - trial: everything runs for real (orders raised, lines claimed, retries,
+ *           alerts) but every email goes to our own mailbox, never to a
+ *           supplier. The chef still places each order the usual way.
+ *  - live:  suppliers are emailed.
+ * `live` is true only for live; `active` for trial and live.
+ */
+export type SendingMode = "off" | "trial" | "live"
+
+export function parseSending(value: string | null | undefined): { mode: SendingMode; live: boolean; active: boolean; since: Date | null } {
+  const off = { mode: "off" as const, live: false, active: false, since: null }
+  const m = /^(live|trial):(.+)$/.exec(value ?? "")
+  if (!m) return off
+  const since = new Date(m[2])
+  if (Number.isNaN(since.getTime())) return off
+  const mode = m[1] as "live" | "trial"
+  return { mode, live: mode === "live", active: true, since }
+}
+
+/** The account and name a section's lines go to the supplier under. */
+export interface Outlet {
+  account: string | null
+  /** What the supplier calls it: "Tarte Bakery - Currumbin". */
+  name: string
+}
+
+export interface EmailSupplierVenue {
+  account: string | null
+  /** The supplier's name for this venue's main account; our own venue name when not set. */
+  name: string
+  schedule: SupplierSchedule
+  /** Departments that order on their own account (Jensens: Pastry is the bakery account). */
+  depts: Partial<Record<OrderDept, Outlet>>
 }
 
 export interface EmailSupplier {
@@ -27,10 +58,38 @@ export interface EmailSupplier {
   cc: string | null
   orderNote: string | null
   sendMode: SendMode
-  venues: Partial<Record<Venue, { account: string | null; schedule: SupplierSchedule }>>
+  /**
+   * Cut-off and delivery days confirmed with the supplier. The app never
+   * emails an unconfirmed supplier on its own: a wrong guess at a cut-off is
+   * an order that looks sent and does not arrive.
+   */
+  confirmed: boolean
+  /** Only sections approved after this are emailed. */
+  confirmedAt: Date | null
+  venues: Partial<Record<Venue, EmailSupplierVenue>>
 }
 
-type VenueCfg = { account?: string | null; deliveryDays?: number[] }
+type DeptCfg = { account?: string | null; name?: string | null }
+type VenueCfg = { account?: string | null; name?: string | null; deliveryDays?: number[]; depts?: Record<string, DeptCfg> }
+
+const DEPTS: readonly OrderDept[] = ["KITCHEN", "PASTRY", "COFFEE_BAR", "FRONT_OF_HOUSE"]
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * Days nobody delivers or reads the order email: Queensland public holidays
+ * plus the supplier's own closures. "+yyyy-mm-dd" in the supplier's list
+ * means it DOES deliver on that public holiday.
+ */
+export function closedDatesFor(own: readonly string[] | null | undefined, holidays: readonly string[] = QLD_PUBLIC_HOLIDAYS): string[] {
+  const list = (own ?? []).map((d) => d.trim()).filter(Boolean)
+  const open = new Set(list.filter((d) => d.startsWith("+")).map((d) => d.slice(1)))
+  const closed = new Set<string>(holidays.filter((d) => !open.has(d)))
+  for (const d of list) if (DATE_RE.test(d)) closed.add(d)
+  return [...closed].sort()
+}
+
+const weekdays = (v: unknown): number[] => (Array.isArray(v) ? v.filter((d): d is number => Number.isInteger(d) && d >= 1 && d <= 7) : [])
+const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
 
 export function emailSupplierFrom(row: {
   id: string
@@ -44,22 +103,42 @@ export function emailSupplierFrom(row: {
   orderSendMode: string | null
   orderBatchAt: string | null
   orderVenues: Prisma.JsonValue | null
+  orderConfirmedAt?: Date | null
+  orderDeskDays?: number[] | null
+  orderClosedDates?: string[] | null
 }): EmailSupplier | null {
   const to = emailOrderTarget(row)
   if (!to) return null
   const sendMode: SendMode = row.orderSendMode === "BATCH" ? "BATCH" : "ON_APPROVE"
+  const closedDates = closedDatesFor(row.orderClosedDates)
+  const deskDays = weekdays(row.orderDeskDays)
   const venues: EmailSupplier["venues"] = {}
   const cfg = (row.orderVenues && typeof row.orderVenues === "object" && !Array.isArray(row.orderVenues) ? row.orderVenues : {}) as Record<string, VenueCfg>
   for (const [v, c] of Object.entries(cfg)) {
-    if (!(v in ORDER_SITES)) continue
-    const days = Array.isArray(c?.deliveryDays) ? c.deliveryDays.filter((d) => Number.isInteger(d) && d >= 1 && d <= 7) : []
+    const site = ORDER_SITES[v as Venue]
+    if (!site) continue
+    const depts: EmailSupplierVenue["depts"] = {}
+    for (const d of DEPTS) {
+      const dc = c?.depts?.[d]
+      if (!dc || typeof dc !== "object") continue
+      depts[d] = { account: text(dc.account), name: text(dc.name) ?? site.name }
+    }
     venues[v as Venue] = {
-      account: typeof c?.account === "string" && c.account.trim() ? c.account.trim() : null,
-      schedule: { cutoff: row.orderCutoff, cutoffSameDay: row.cutoffSameDay, sendMode, batchAt: row.orderBatchAt, deliveryDays: days },
+      account: text(c?.account),
+      name: text(c?.name) ?? site.name,
+      schedule: { cutoff: row.orderCutoff, cutoffSameDay: row.cutoffSameDay, sendMode, batchAt: row.orderBatchAt, deliveryDays: weekdays(c?.deliveryDays), deskDays, closedDates },
+      depts,
     }
   }
-  return { id: row.id, name: row.name, to, cc: row.orderCc?.trim() || null, orderNote: row.orderNote, sendMode, venues }
+  return { id: row.id, name: row.name, to, cc: text(row.orderCc), orderNote: row.orderNote, sendMode, confirmed: row.orderConfirmedAt != null, confirmedAt: row.orderConfirmedAt ?? null, venues }
 }
+
+/** The account a department's lines go on at this venue. */
+export function outletFor(cfg: EmailSupplierVenue, dept: OrderDept): Outlet {
+  return cfg.depts[dept] ?? { account: cfg.account, name: cfg.name }
+}
+
+export const outletKey = (o: Outlet): string => `${o.account ?? ""}|${o.name}`
 
 export interface PendingLine {
   id: string
@@ -67,7 +146,24 @@ export interface PendingLine {
   quantity: number
   note: string | null
   approvedItemId: string
+  /** When a person approved the section this line is on. */
+  approvedAt: Date | null
+  /** The delivery date a person accepted after being told the email cut-off had passed. */
+  lateOkFor: string | null
   item: { name: string; packSize: string | null; packPrice: number; supplierCode: string | null; ingredientId: string | null }
+}
+
+/** One group of lines per supplier account: Jensens' bakery and cafe each get their own order. */
+export function groupByOutlet(cfg: EmailSupplierVenue, lines: PendingLine[]): Array<{ outlet: Outlet; lines: PendingLine[] }> {
+  const by = new Map<string, { outlet: Outlet; lines: PendingLine[] }>()
+  for (const l of lines) {
+    const outlet = outletFor(cfg, l.dept)
+    const key = outletKey(outlet)
+    const g = by.get(key) ?? { outlet, lines: [] }
+    g.lines.push(l)
+    by.set(key, g)
+  }
+  return [...by.values()]
 }
 
 /** One order line per item, quantities from every section added up. */
@@ -84,3 +180,87 @@ export function mergeLines(lines: PendingLine[]): Array<PendingLine["item"] & { 
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** A line the app must not send without a person deciding: the day it was wanted cannot be reached by email. */
+export interface HeldLine<T> {
+  line: T
+  /**
+   * late: approved after the email cut-off for the delivery it was wanted on.
+   * missed: approved in time, but nothing went before the cut-off (the run
+   * was down, or the email failed until it was too late).
+   */
+  why: "late" | "missed"
+  /** The delivery it was wanted for. */
+  wanted: string
+}
+
+export interface PendingSort<T> {
+  /** The delivery an email can still reach. */
+  delivery: Delivery
+  /** Good to go for `delivery`. */
+  ready: T[]
+  /** BATCH, before its time: `ready` waits for delivery.sendAt. */
+  waiting: boolean
+  /** An order has already been emailed for `delivery`: this one adds to it. */
+  extra: boolean
+  held: Array<HeldLine<T>>
+}
+
+/**
+ * Sort a supplier's approved, unsent lines at a venue into what goes now,
+ * what waits for the batch, and what a person has to decide.
+ *
+ * The rule that keeps stock coming: the app never quietly moves a line to a
+ * later delivery. A line approved after the cut-off for the next delivery,
+ * or one that should have gone and did not, is HELD and shown in red until
+ * someone picks "email it for <the later day>" (lateOkFor) or places it
+ * another way.
+ */
+export function sortPending<T extends { approvedAt: Date | null; lateOkFor: string | null }>(
+  s: SupplierSchedule,
+  lines: T[],
+  now: Date,
+  sentFor: ReadonlySet<string>
+): PendingSort<T> {
+  const delivery = nextDelivery(s, now)
+  const ready: T[] = []
+  const held: Array<HeldLine<T>> = []
+  for (const line of lines) {
+    if (line.lateOkFor) {
+      if (line.lateOkFor >= delivery.date) ready.push(line)
+      else held.push({ line, why: "missed", wanted: line.lateOkFor })
+      continue
+    }
+    const at = line.approvedAt ?? now
+    const promised = nextDelivery(s, at).date
+    const soonest = soonestDelivery(s, at)
+    if (promised > soonest) held.push({ line, why: "late", wanted: soonest })
+    else if (promised < delivery.date) held.push({ line, why: "missed", wanted: promised })
+    else ready.push(line)
+  }
+  const waiting = s.sendMode === "BATCH" && delivery.sendAt != null && now.getTime() < delivery.sendAt.getTime()
+  return { delivery, ready, waiting, extra: sentFor.has(delivery.date), held }
+}
+
+/** Where a trial run's emails go instead of the supplier: our own mailbox. */
+export function trialRecipient(env: Record<string, string | undefined> = process.env): string {
+  return env.SUPPLIER_ORDER_TRIAL_TO?.trim() || "accounts@tarte.com.au"
+}
+
+/** A short reference printed on the order email: "TK-7F3K9Q". Lets a retry find the email in Sent, and a supplier quote it. */
+export function orderRef(orderId: string): string {
+  return `TK-${orderId.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase()}`
+}
+
+/** Our own Message-ID for an order's email, so a retry can check Gmail's Sent before sending again. */
+export function orderMessageId(orderId: string, attempt: number): string {
+  return `<order-${orderId.replace(/[^a-zA-Z0-9]/g, "")}-${attempt}@kitchen.tarte.com.au>`
+}
+
+/** A bounce or an auto-reply that is not a person answering the order. */
+export function classifyReply(from: string, subject: string): "bounce" | "auto" | "reply" {
+  const f = from.toLowerCase()
+  const s = subject.toLowerCase()
+  if (/mailer-daemon|postmaster|mail delivery subsystem/.test(f) || /undeliver|delivery status notification|delivery (has )?failed|returned mail|address not found|message not delivered|blocked/.test(s)) return "bounce"
+  if (/^(auto(matic)?[ -]?reply|out of (the )?office|autoreply)/.test(s)) return "auto"
+  return "reply"
+}
