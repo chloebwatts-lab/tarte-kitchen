@@ -4,8 +4,8 @@ import { useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   Check,
+  FlaskConical,
   Loader2,
-  Lock,
   Minus,
   Pencil,
   Plus,
@@ -19,9 +19,12 @@ import {
   saveDeptLine,
   saveDeptNotes,
   saveItemPar,
+  type CardActionResult,
   type DeptForm,
   type DeptFormRow,
 } from "@/lib/actions/dept-orders"
+import type { OrderCard } from "@/lib/ordering/cards"
+import { OrderCards, ResultStrip } from "@/components/kitchen/OrderCards"
 import { DEPT_LABEL } from "@/lib/departments"
 import { useRememberedName } from "@/components/kitchen/use-remembered-name"
 import { orderBudget, type OrderPart } from "@/lib/ordering/budget"
@@ -47,7 +50,10 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
   const [noteOpen, setNoteOpen] = useState<string | null>(null)
   const [notes, setNotes] = useState(initialForm.notes ?? "")
   const [notesState, setNotesState] = useState<"idle" | "saving" | "saved">("idle")
-  const [sentNote, setSentNote] = useState<string | null>(null)
+  const [cards, setCards] = useState<OrderCard[]>(initialForm.cards)
+  const [boardError, setBoardError] = useState(initialForm.boardError)
+  const [deadlines, setDeadlines] = useState(initialForm.deadlines)
+  const [result, setResult] = useState<CardActionResult | null>(null)
   const timers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const notesRef = useRef(initialForm.notes ?? "")
 
@@ -58,6 +64,8 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
 
 
   const added = rows.filter((r) => (r.quantity ?? 0) > 0)
+  // Part of today's order has already gone: anything added now is an extra.
+  const alreadyOrdered = rows.some((r) => r.ordered > 0)
   const total = added.reduce((s, r) => s + (r.quantity ?? 0) * r.packPrice, 0)
   // Managers only. Without the managers password the prices arrive as 0.
   const showPrices = initialForm.showPrices
@@ -77,7 +85,6 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
     if (!money) return null
     const bySupplier = new Map<string, number>()
     for (const r of added) {
-      if (r.orderedAt) continue
       bySupplier.set(r.supplierId, (bySupplier.get(r.supplierId) ?? 0) + (r.quantity ?? 0) * r.packPrice)
     }
     for (const [sid, amt] of Object.entries(money.otherSections)) bySupplier.set(sid, (bySupplier.get(sid) ?? 0) + amt)
@@ -208,7 +215,7 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
   }
 
   function bump(row: DeptFormRow, delta: number) {
-    if (locked || row.orderedAt) return
+    if (locked) return
     const next = Math.max(0, (row.quantity ?? 0) + delta)
     patch(row.approvedItemId, {
       quantity: next || null,
@@ -234,15 +241,26 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
       setStatus("APPROVED")
       setApprovedBy(name.trim())
       setError(null)
-      const bits = [
-        res.sentTo?.length ? `Emailed to ${res.sentTo.join(", ")}.` : null,
-        res.waiting?.length ? `Waiting: ${res.waiting.join(", ")}.` : null,
-        res.failed?.length ? `Not sent, check the order sheet: ${res.failed.join(", ")}.` : null,
-      ].filter(Boolean)
-      setSentNote(bits.length ? bits.join(" ") : null)
+      setResult(null)
+      // What really happened, read back from the server: what has gone, what
+      // is waiting, and anything that needs a choice.
+      if (res.form) syncFrom(res.form)
+      if (typeof window !== "undefined") window.scrollTo({ top: 0 })
     } else {
       setError(res.error ?? "Couldn't approve")
     }
+  }
+
+  function syncFrom(form: DeptForm) {
+    setBoardError(form.boardError)
+    setRows(form.rows)
+    setCards(form.cards)
+    setDeadlines(form.deadlines)
+  }
+
+  function onCardResult(r: CardActionResult) {
+    setResult(r)
+    if (r.cards) setCards(r.cards)
   }
 
   async function handleReopen() {
@@ -256,29 +274,47 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
       setStatus("OPEN")
       setApprovedBy(null)
       setError(null)
+      setResult(null)
+      if (res.form) syncFrom(res.form)
     } else {
       setError(res.error ?? "Couldn't reopen")
     }
   }
 
+  const sendingMode = initialForm.sending.mode
+  const bad = cards.filter((c) => c.tone === "bad")
+
   if (locked) {
+    const byHand = cards.filter((c) => c.state === "manual" || c.state === "trial").length
+    const stillGoing = cards.filter((c) => c.state === "waiting" || c.state === "ready").length
+    // Something is on this order but its cards cannot be shown: never a green tick.
+    const hasLines = rows.some((r) => (r.quantity ?? 0) > 0 || r.ordered > 0)
+    const unknown = boardError || (cards.length === 0 && hasLines)
+    const replies = cards.filter((c) => c.reply).length
+    const head = unknown
+      ? { title: "Cannot show this order", color: "#b3261e", sub: "Refresh the page. If it stays like this, check each order with the supplier." }
+      : cards.length === 0
+        ? { title: "Nothing needed ✓", color: "var(--tk-done)", sub: `${DEPT_LABEL[initialForm.dept]} has nothing to order today` }
+        : bad.length > 0
+          ? { title: `${bad.length} order${bad.length === 1 ? "" : "s"} NOT sent`, color: "#b3261e", sub: `Approved, but it has not all gone. Sort the red ${bad.length === 1 ? "one" : "ones"} below now.` }
+          : byHand > 0
+            ? { title: "Approved", color: "var(--tk-charcoal)", sub: `${byHand} order${byHand === 1 ? "" : "s"} still to place by hand. See below.` }
+            : stillGoing > 0
+              ? { title: "Approved", color: "var(--tk-charcoal)", sub: "It goes to the supplier at the time shown below." }
+              : replies > 0
+                ? { title: "Approved", color: "var(--tk-charcoal)", sub: `${replies === 1 ? "A supplier has" : `${replies} suppliers have`} replied about the order. Read it below.` }
+                : { title: "Approved ✓ All ordered", color: "var(--tk-done)", sub: "Everything on this order has gone." }
     return (
       <div className="space-y-5">
-        <div className="rounded-[24px] border border-[var(--tk-line)] bg-white p-10 text-center">
-          <div
-            className="tk-display text-[var(--tk-done)]"
-            style={{ fontSize: 44, fontWeight: 700, letterSpacing: "-0.03em" }}
-          >
-            {added.length > 0 ? "Approved ✓" : "Nothing needed ✓"}
+        <div className="rounded-[24px] border bg-white p-8 text-center" style={{ borderColor: bad.length || unknown ? "#e9b3ad" : "var(--tk-line)", borderWidth: bad.length || unknown ? 2 : 1 }}>
+          <div className="tk-display" style={{ fontSize: 40, fontWeight: 700, letterSpacing: "-0.03em", color: head.color }}>
+            {head.title}
           </div>
-          <p className="mt-3 text-[16px] text-[var(--tk-ink-soft)]">
-            {added.length > 0
-              ? `${added.length} item${added.length === 1 ? "" : "s"}${showPrices ? ` · $${total.toFixed(2)}` : ""}`
-              : `${DEPT_LABEL[initialForm.dept]} has nothing to order today`}
-            {approvedBy ? ` · by ${approvedBy}` : ""}
+          <p className="mt-2 text-[17px] font-medium" style={{ color: bad.length || unknown ? "#b3261e" : "var(--tk-charcoal)" }}>
+            {head.sub}
           </p>
           <p className="mt-1 text-[14px] text-[var(--tk-ink-soft)]">
-            {sentNote ?? "It's on the order sheet now. Suppliers that take email get it automatically; the rest are placed from the sheet."}
+            {approvedBy ? `Approved by ${approvedBy}` : ""}
           </p>
           {notes.trim() && notes.trim() !== "Nothing needed today" ? (
             <p className="mx-auto mt-4 max-w-md whitespace-pre-line rounded-[14px] bg-[var(--tk-bg)] px-4 py-3 text-left text-[14px] leading-snug text-[var(--tk-charcoal)]">
@@ -286,61 +322,40 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
               {notes.trim()}
             </p>
           ) : null}
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <button
               onClick={handleReopen}
               disabled={busy}
-              className="inline-flex items-center gap-2 rounded-full border border-[var(--tk-line)] bg-white px-5 py-2.5 text-[14px] font-medium text-[var(--tk-charcoal)] hover:bg-[var(--tk-bg)] disabled:opacity-50"
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-full border border-[var(--tk-line)] bg-white px-5 py-2.5 text-[15px] font-medium text-[var(--tk-charcoal)] hover:bg-[var(--tk-bg)] disabled:opacity-50"
             >
               <Pencil className="h-4 w-4" />
-              Reopen &amp; edit
+              Add or change something
             </button>
             <a
-              href={`/kitchen/order/sheet?venue=${initialForm.venue}`}
-              className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-[14px] font-medium text-white"
+              href={`/kitchen/order?venue=${initialForm.venue}`}
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-full px-5 py-2.5 text-[15px] font-medium text-white"
               style={{ background: "var(--tk-charcoal)" }}
             >
-              Order sheet
+              Back to Ordering
             </a>
           </div>
         </div>
+        {sendingMode === "trial" ? <TrialStrip /> : null}
         {error && <ErrorStrip message={error} />}
-        {added.length > 0 && (
-          <div className="overflow-hidden rounded-[18px] border border-[var(--tk-line)] bg-white">
-            {added.map((r) => (
-              <div
-                key={r.approvedItemId}
-                className="flex items-center gap-3 border-b border-[var(--tk-line)] px-4 py-3 last:border-b-0"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[15px] font-medium text-[var(--tk-charcoal)]">
-                    {r.name}
-                    {r.packSize ? (
-                      <span className="ml-1.5 text-[13px] font-normal text-[var(--tk-ink-soft)]">
-                        {r.packSize}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="text-[13px] text-[var(--tk-ink-soft)]">
-                    {r.supplierName}
-                    {r.enteredBy ? ` · ${r.enteredBy}` : ""}
-                    {r.note ? ` · ${r.note}` : ""}
-                  </div>
-                </div>
-                <div className="shrink-0 text-right tabular-nums">
-                  <div className="text-[15px] font-semibold text-[var(--tk-charcoal)]">
-                    {r.quantity} ×
-                  </div>
-                  {showPrices ? (
-                    <div className="text-[13px] text-[var(--tk-ink-soft)]">
-                      ${((r.quantity ?? 0) * r.packPrice).toFixed(2)}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <ResultStrip result={result} />
+        {cards.length > 0 ? (
+          <>
+            <div className="px-1">
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Your name"
+                className="w-full rounded-[12px] border border-[var(--tk-line)] bg-white px-4 py-2.5 text-[15px] text-[var(--tk-charcoal)] outline-none focus:border-[var(--tk-charcoal)] sm:max-w-[260px]"
+              />
+            </div>
+            <OrderCards venue={initialForm.venue} dept={initialForm.dept} cards={cards} name={name} showPrices={showPrices} onResult={onCardResult} />
+          </>
+        ) : null}
       </div>
     )
   }
@@ -371,6 +386,15 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
       </div>
 
       {error && <ErrorStrip message={error} />}
+
+      {sendingMode === "trial" ? <TrialStrip /> : null}
+
+      {bad.length > 0 ? (
+        <div className="space-y-3">
+          <ResultStrip result={result} />
+          <OrderCards venue={initialForm.venue} dept={initialForm.dept} cards={bad} name={name} showPrices={showPrices} onResult={onCardResult} />
+        </div>
+      ) : null}
 
       {initialForm.tradePct != null && Math.abs(initialForm.tradePct) >= 3 ? (
         <div className="rounded-[16px] bg-[var(--tk-bg)] px-4 py-3 text-[14px] leading-snug text-[var(--tk-charcoal)]">
@@ -422,7 +446,11 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
       )}
 
       {groups.map(([supplierName, supplierRows]) => {
-        const info = suppliers[supplierIdByName.get(supplierName) ?? ""]
+        const supplierId = supplierIdByName.get(supplierName) ?? ""
+        const info = suppliers[supplierId]
+        // A supplier the app emails itself: its own cut-off is the one date on show.
+        const deadline = deadlines[supplierId] ?? null
+        const lands = !deadline && info?.delivery ? `Lands ${info.delivery.nextWeek && info.delivery.label !== "tomorrow" ? `next ${info.delivery.label}` : info.delivery.label}` : ""
         const groupTotal = supplierRows.reduce((s, r) => s + (r.quantity ?? 0) * r.packPrice, 0)
         return (
         <div key={supplierName} className="space-y-2">
@@ -431,12 +459,20 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
               {supplierName}
             </div>
             <div className="text-[12px] text-[var(--tk-ink-soft)] tabular-nums">
-              {info?.delivery ? `Lands ${info.delivery.nextWeek && info.delivery.label !== "tomorrow" ? `next ${info.delivery.label}` : info.delivery.label}` : ""}
+              {lands}
               {showPrices && info?.weekToDate != null
-                ? `${info?.delivery ? " · " : ""}$${Math.round(info.weekToDate).toLocaleString("en-AU")} this week so far`
+                ? `${lands ? " · " : ""}$${Math.round(info.weekToDate).toLocaleString("en-AU")} this week so far`
                 : ""}
               {showPrices && groupTotal > 0 ? ` · this order $${groupTotal.toFixed(2)}` : ""}
             </div>
+            {deadline ? (
+              <div
+                className="basis-full rounded-[10px] px-3 py-1.5 text-[14px] font-semibold leading-snug"
+                style={deadline.tone === "bad" ? { background: "#fbe9e7", color: "#b3261e" } : { background: "var(--tk-bg)", color: "var(--tk-charcoal)" }}
+              >
+                {deadline.text}
+              </div>
+            ) : null}
           </div>
           <div className="overflow-hidden rounded-[18px] border border-[var(--tk-line)] bg-white">
             <div className="flex items-center gap-3 border-b border-[var(--tk-line)] bg-[var(--tk-bg)] px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--tk-ink-mute)]">
@@ -446,7 +482,6 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
             </div>
             {supplierRows.map((row) => {
               const qty = row.quantity ?? 0
-              const sent = row.orderedAt != null
               return (
                 <div
                   key={row.approvedItemId}
@@ -483,7 +518,7 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
                         row={row}
                         qty={qty}
                         dayLabel={suppliers[row.supplierId]?.delivery?.label ?? null}
-                        canAdd={!sent}
+                        canAdd={row.ordered === 0}
                         onAdd={(n) => {
                           patch(row.approvedItemId, { quantity: n, enteredBy: name.trim() || row.enteredBy })
                           persist(row, { quantity: n })
@@ -510,13 +545,8 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
                       </div>
                     )}
 
-                    {sent ? (
-                      <span className="inline-flex w-[152px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[var(--tk-bg)] px-3 py-1.5 text-[12px] font-semibold text-[var(--tk-ink-soft)]">
-                        <Lock className="h-3.5 w-3.5" />
-                        Ordered
-                      </span>
-                    ) : (
-                      <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <div className="flex items-center gap-1.5">
                         <button
                           onClick={() => bump(row, -1)}
                           disabled={qty === 0}
@@ -529,6 +559,7 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
                           inputMode="decimal"
                           value={qty === 0 ? "" : String(qty)}
                           placeholder="0"
+                          aria-label={`How many ${row.name}`}
                           onChange={(e) => {
                             const raw = e.target.value.replace(/[^0-9.]/g, "")
                             const next = raw === "" ? null : Number(raw)
@@ -550,10 +581,15 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
                           <Plus className="h-4 w-4" />
                         </button>
                       </div>
-                    )}
+                      {row.ordered > 0 ? (
+                        <span className="rounded-full bg-[var(--tk-bg)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--tk-ink-soft)]">
+                          {fmtQty(row.ordered)} already ordered{qty > 0 ? `, ${fmtQty(qty)} more` : ""}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
 
-                  {qty > 0 && !sent && (
+                  {qty > 0 && (
                     <div className="px-4 pb-3">
                       {noteOpen === row.approvedItemId || row.note ? (
                         <input
@@ -644,12 +680,12 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
           ) : null}
           {added.length === 0 ? (
             <button
-              onClick={() => handleApprove(true)}
+              onClick={() => handleApprove(!alreadyOrdered)}
               disabled={busy}
-              className="inline-flex items-center gap-2 rounded-full border border-[var(--tk-line)] bg-white px-5 py-3 text-[15px] font-medium text-[var(--tk-charcoal)] disabled:opacity-50"
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-full border border-[var(--tk-line)] bg-white px-5 py-3 text-[15px] font-medium text-[var(--tk-charcoal)] disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
-              Nothing needed today
+              {alreadyOrdered ? "Done, nothing more to add" : "Nothing needed today"}
             </button>
           ) : (
             <button
@@ -663,7 +699,7 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
               ) : (
                 <Send className="h-4 w-4" />
               )}
-              Approve &amp; send to order sheet
+              {alreadyOrdered ? "Approve the extra" : "Approve the order"}
             </button>
           )}
         </div>
@@ -738,6 +774,15 @@ function UsualLine({
           {f}
         </div>
       ))}
+    </div>
+  )
+}
+
+function TrialStrip() {
+  return (
+    <div className="flex items-start gap-3 rounded-[16px] px-5 py-4 text-[15px] font-semibold leading-snug" style={{ background: "var(--tk-gold-soft)", color: "#8a6d1f" }}>
+      <FlaskConical className="mt-0.5 h-5 w-5 shrink-0" />
+      <span>Trial run. No supplier is emailed. Place every order the usual way.</span>
     </div>
   )
 }

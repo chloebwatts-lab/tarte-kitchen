@@ -106,10 +106,10 @@ export function OrderDepartmentsAdmin({
           Ordering Departments
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Each department fills its own order page in staff tools, the head
-          approves it at close, and every approved line is regrouped by
-          supplier into one order each. Set who heads each department, and
-          move any item that&apos;s landed on the wrong form.
+          Each department fills its own order page in staff tools and its
+          head approves it. Nothing is ordered until it is approved. Set who
+          heads each department, and move any item that&apos;s landed on the
+          wrong form.
         </p>
       </div>
 
@@ -177,7 +177,7 @@ export function OrderDepartmentsAdmin({
         <p className="text-xs text-muted-foreground">
           Untick &ldquo;runs here&rdquo; for a department a venue doesn&apos;t
           have. Hidden departments don&apos;t appear on that venue&apos;s staff
-          page and don&apos;t hold up the end-of-day send.
+          page and are never waited on.
         </p>
       </div>
 

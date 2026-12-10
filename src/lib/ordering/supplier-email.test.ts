@@ -77,3 +77,30 @@ test("house style and greetings: no long dashes, no 'Hi The', platform names rep
   const milk = supplierOrderEmail({ supplierName: "EasyVend", greeting: "Independent Dairy Co", venueName: "V", address: "x", account: null, deliveryDate: "2026-12-06", lines: [] })
   assert.match(milk.body, /^Hi Independent Dairy Co,/)
 })
+
+
+test("the order's reference is on the email, at the foot", () => {
+  const { body } = supplierOrderEmail({
+    supplierName: "Bidfood",
+    venueName: "Tarte Bakery",
+    address: "2 West Street, Burleigh Heads QLD 4220",
+    account: "100002",
+    deliveryDate: "2026-12-11",
+    lines: [{ code: "125104", name: "Butter", packSize: "500 g", quantity: 5 }],
+    orderRef: "TK-7F3K9Q",
+  })
+  assert.match(body, /Thanks,\nTarte Bakery\n\nOur ref: TK-7F3K9Q$/)
+})
+
+test("the supplier's own name for the outlet and its account head the order (a bakery account at a cafe venue)", () => {
+  const { subject, body } = supplierOrderEmail({
+    supplierName: "Produce Co",
+    venueName: "Tarte Bakery - Currumbin",
+    address: "2-4 Thrower Drive, Currumbin QLD 4223",
+    account: "A2",
+    deliveryDate: "2026-12-11",
+    lines: [{ code: null, name: "Lemons", packSize: "kg", quantity: 3 }],
+  })
+  assert.equal(subject, "Order: Tarte Bakery - Currumbin, account A2, delivery Fri 11 Dec")
+  assert.match(body, /Venue: Tarte Bakery - Currumbin\nAccount: A2/)
+})
