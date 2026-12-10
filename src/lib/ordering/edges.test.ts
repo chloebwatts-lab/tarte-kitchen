@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { bouncedWords, deadlineWords, heldWords, readyWords, sentWords, trialWords, unsentWords, waitingWords } from "./card-text"
-import { classifyReply, closedDatesFor, emailSupplierFrom, orderMessageId, orderRef, parseSending, sortPending } from "./dispatch-rules"
+import { bouncedWords, deadlineWords, heldWords, OVERDUE_MIN, readyWords, sentWords, trialPendingWords, trialWords, unsentWords, waitingWords } from "./card-text"
+import { classifyReply, closedDatesFor, emailSupplierFrom, orderMessageId, orderRef, parseSending, scheduleProblem, sendInDoubt, sortPending } from "./dispatch-rules"
 import { addDays, aestInstant, aestParts, batchState, closesAt, deliveryOn, fmtClock, fmtDayRel, fmtTime, isoWeekday, nextDelivery, parseHm, QLD_PUBLIC_HOLIDAYS, soonestDelivery, type SupplierSchedule } from "./schedule"
 import { supplierOrderEmail } from "./supplier-email"
 
@@ -429,4 +429,122 @@ test("an order with no lines still carries the date and address (the sender must
   const e = supplierOrderEmail({ ...mail, lines: [] })
   assert.match(e.body, /Delivery date: Friday 11 December 2026/)
   assert.match(e.body, /Deliver to: 1 Test Street/)
+})
+
+// ─── Second pass (test-guard, 10 Dec 2026): settings and failures that must never quietly switch emails on ───
+
+test("parseSending: trailing space or newline, a lowercase z, extra digits, an impossible date: all off", () => {
+  const good = "2026-12-10T08:03:09.533Z"
+  assert.equal(parseSending(`live:${good}`).live, true)
+  for (const v of [`live:${good} `, `live:${good}\n`, `live:${good.toLowerCase()}`, "live:2026-12-10T08:03:09.5339Z", "live:2026-13-10T08:03:09.000Z", "live:2026-12-10T25:03:09.000Z", "live:", "live", "live:live:2026-12-10T08:03:09.000Z", "live:+2026-12-10T08:03:09.000Z", `trial:${good}+10:00`]) {
+    const p = parseSending(v)
+    assert.equal(p.live, false, v)
+    assert.equal(p.active, false, v)
+    assert.equal(p.mode, "off", v)
+    assert.equal(p.since, null, v)
+  }
+})
+
+const sched = (over: Record<string, unknown> = {}) =>
+  ({ orderCutoff: "16:00", orderSendMode: "BATCH", orderBatchAt: "15:30", orderVenues: { BURLEIGH: { account: "100002", deliveryDays: [1, 2, 3] } }, ...over }) as Parameters<typeof scheduleProblem>[0]
+
+test("scheduleProblem: midnight cut-off, a batch one minute before, a batch one minute after", () => {
+  // 00:00 is a real time (zero minutes), not "missing".
+  assert.equal(scheduleProblem(sched({ orderCutoff: "00:00", orderSendMode: "ON_APPROVE", orderBatchAt: null })), null)
+  // A batch cannot be before a midnight cut-off.
+  assert.ok(scheduleProblem(sched({ orderCutoff: "00:00", orderBatchAt: "00:00" })))
+  assert.equal(scheduleProblem(sched({ orderBatchAt: "15:59" })), null)
+  assert.ok(scheduleProblem(sched({ orderBatchAt: "16:01" })))
+  assert.ok(scheduleProblem(sched({ orderBatchAt: "16:00" })))
+  // Unreadable times and clock values off the dial.
+  for (const t of ["24:00", "16:60", "", "  ", "16", "4pm"]) {
+    assert.ok(scheduleProblem(sched({ orderCutoff: t })), `cutoff ${JSON.stringify(t)}`)
+    assert.ok(scheduleProblem(sched({ orderBatchAt: t })), `batch ${JSON.stringify(t)}`)
+  }
+  // A batch time left over from an older setup does not matter once it sends on approval.
+  assert.equal(scheduleProblem(sched({ orderSendMode: "ON_APPROVE", orderBatchAt: "99:99" })), null)
+})
+
+test("scheduleProblem: venues that are empty, wrong shape, or half-broken", () => {
+  assert.ok(scheduleProblem(sched({ orderVenues: null })))
+  assert.ok(scheduleProblem(sched({ orderVenues: undefined })))
+  assert.ok(scheduleProblem(sched({ orderVenues: {} })))
+  assert.ok(scheduleProblem(sched({ orderVenues: [] })))
+  assert.ok(scheduleProblem(sched({ orderVenues: [{ BURLEIGH: {} }] })))
+  assert.ok(scheduleProblem(sched({ orderVenues: 5 })))
+  assert.ok(scheduleProblem(sched({ orderVenues: { BURLEIGH: null } })))
+  assert.ok(scheduleProblem(sched({ orderVenues: { BURLEIGH: [] } })))
+  // One good venue does not hide a broken one next to it.
+  assert.ok(scheduleProblem(sched({ orderVenues: { BURLEIGH: { deliveryDays: [1] }, BEACH_HOUSE: { deliveryDays: "mon" } } })))
+  // An unknown venue key beside a good one is ignored (it is never emailed anyway).
+  assert.equal(scheduleProblem(sched({ orderVenues: { BURLEIGH: { deliveryDays: [1] }, NOWHERE: { deliveryDays: "mon" } } })), null)
+  // Delivery days: missing, null and an empty list all mean "any day" (the app treats them the same way); bad entries do not.
+  for (const d of [undefined, null, []]) assert.equal(scheduleProblem(sched({ orderVenues: { BURLEIGH: { deliveryDays: d } } })), null, JSON.stringify(d))
+  for (const d of [[0], [8], [1.5], ["1"], [null], [1, "2"], {}, 3, true]) assert.ok(scheduleProblem(sched({ orderVenues: { BURLEIGH: { deliveryDays: d } } })), JSON.stringify(d))
+})
+
+test("a supplier with an unreadable schedule is never confirmed, even with the tick", () => {
+  const base = { id: "s9", name: "Test Produce Co", orderChannel: "EMAIL", orderEmail: "orders@example.com", orderCc: null, orderNote: null, cutoffSameDay: false, orderConfirmedAt: new Date("2026-12-01T00:00:00Z"), ...sched() } as unknown as Parameters<typeof emailSupplierFrom>[0]
+  assert.equal(emailSupplierFrom(base)!.confirmed, true)
+  assert.equal(emailSupplierFrom({ ...base, orderCutoff: "00:00", orderBatchAt: "00:00" })!.confirmed, false)
+  assert.equal(emailSupplierFrom({ ...base, orderVenues: null })!.confirmed, false)
+  assert.equal(emailSupplierFrom({ ...base, orderConfirmedAt: null })!.confirmed, false)
+})
+
+test("sendInDoubt: only an exact plain refusal is a clean no; case, prefixes and odd spacing lean towards 'maybe sent'", () => {
+  // Surrounding whitespace is ignored.
+  assert.equal(sendInDoubt("  Gmail send failed (400): bad request \n"), false)
+  // A 5xx, a 3-digit code that is not 4xx, or a code with no number: in doubt.
+  for (const e of ["Gmail send failed (500)", "Gmail send failed (302)", "Gmail send failed (4): x", "Gmail send failed (4000)", "Gmail send failed 400", "Gmail send failed ()"]) assert.equal(sendInDoubt(e), true, e)
+  // Different case or a wrapper in front: cannot be sure it was a refusal, so in doubt (the safe way round: no second email).
+  for (const e of ["gmail send failed (400): x", "GMAIL SEND FAILED (400)", "Error: Gmail send failed (400): x", "Order 12: Gmail send failed (400)", "no gmail connection", "Request timed out. Gmail send failed (400)"]) assert.equal(sendInDoubt(e), true, e)
+  // Whitespace-only is the same as nothing: not in doubt.
+  assert.equal(sendInDoubt("   "), false)
+  assert.equal(sendInDoubt(undefined), false)
+})
+
+test("readyWords: red exactly at the overdue limit, not a second before, and never from junk", () => {
+  const d = nextDelivery(WEEKDAY_BATCH, at("2026-12-10", "15:40"))
+  const now = at("2026-12-10", "16:00")
+  const w = (overdueMin?: number) => readyWords({ supplier: "Test Dairy", delivery: d, now, cronStale: false, overdueMin })
+  assert.equal(OVERDUE_MIN, 20)
+  assert.equal(w(19.99).tone, "wait")
+  assert.equal(w(20).tone, "bad")
+  assert.equal(w(20.01).tone, "bad")
+  assert.equal(w(0).tone, "wait")
+  assert.equal(w(-5).tone, "wait")
+  assert.equal(w(undefined).tone, "wait")
+  assert.equal(w(Number.NaN).tone, "wait")
+  assert.equal(w(Infinity).tone, "bad")
+  // The red card never promises it is on its way.
+  assert.doesNotMatch(`${w(20).headline} ${w(20).detail}`, /next run|within 15 minutes|undefined|NaN/)
+  // 20.4 minutes is shown as 20, never as a figure that contradicts the limit.
+  assert.match(w(20.4).detail!, /waiting 20 minutes/)
+})
+
+test("trial wording: no time and a time, neither ever says it went to the supplier", () => {
+  const now = at("2026-12-10", "15:40")
+  const withTime = trialWords({ supplier: "Test Dairy", at: ms(now, -5 * 60_000), now })
+  const noTime = trialWords({ supplier: "Test Dairy", at: null, now })
+  for (const x of [withTime, noTime, trialPendingWords({ supplier: "Test Dairy" })]) {
+    assert.match(x.headline, /^TRIAL\./)
+    assert.match(x.headline, /NOT/)
+    assert.notEqual(x.tone, "ok")
+    assert.doesNotMatch(`${x.headline} ${x.detail}`, /undefined|null|Invalid Date|NaN/)
+  }
+})
+
+test("classifyReply: spacing, case and sender decide bounce versus a person", () => {
+  // "RE :" with a space: still a person replying, so not a bounce by subject.
+  assert.equal(classifyReply("Sam <orders@example.com>", "RE : Order, delivery failed to arrive"), "reply")
+  assert.equal(classifyReply("Sam <orders@example.com>", "  re: address not found"), "reply")
+  assert.equal(classifyReply("Sam <orders@example.com>", "FW: Undeliverable"), "reply")
+  // A mailer-daemon sender is a bounce whatever the subject says, in any case.
+  assert.equal(classifyReply("MAILER-DAEMON@mail.example.com", "Re: Order: Tarte Bakery"), "bounce")
+  assert.equal(classifyReply("Postmaster <postmaster@example.com>", "RE: hello"), "bounce")
+  // A "Re:" buried later in the subject does not excuse a bounce.
+  assert.equal(classifyReply("noreply@example.com", "Undeliverable: Re: Order"), "bounce")
+  // "blocked" on its own no longer makes a bounce.
+  assert.equal(classifyReply("Sam <orders@example.com>", "Thanks, the lane was blocked this morning"), "reply")
+  assert.equal(classifyReply("", ""), "reply")
 })

@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { classifyReply, closedDatesFor, emailSupplierFrom, groupByOutlet, mergeLines, orderMessageId, orderRef, outletFor, parseSending, scheduleProblem, sendInDoubt, sortPending, trialRecipient, type PendingLine } from "./dispatch-rules"
+import { classifyReply, closedDatesFor, emailSupplierFrom, groupByOutlet, mergeLines, orderMessageId, orderRef, outletFor, parseSending, DOUBT_MARK, IN_DOUBT_MS, IN_FLIGHT_MS, mayHaveGone, scheduleProblem, sendInDoubt, sortPending, trialRecipient, tryInAir, type PendingLine } from "./dispatch-rules"
 import { aestInstant, parseHm, type SupplierSchedule } from "./schedule"
 
 const row = {
@@ -379,4 +379,53 @@ test("after a failed try: a plain refusal is a clean no, anything else may have 
   }
   assert.equal(sendInDoubt(null), false)
   assert.equal(sendInDoubt(""), false)
+})
+
+test("a try that could still be landing blocks every other move on the order", () => {
+  const now = new Date("2026-12-10T05:00:00Z")
+  const ago = (ms: number) => new Date(now.getTime() - ms)
+  // Never tried: nothing in the air.
+  assert.equal(tryInAir({ emailTriedAt: null, emailError: null }, now), false)
+  // Claimed, neither sent nor failed: in the air for the whole window, then not.
+  assert.equal(tryInAir({ emailTriedAt: ago(1_000), emailError: null }, now), true)
+  assert.equal(tryInAir({ emailTriedAt: ago(IN_FLIGHT_MS - 1), emailError: null }, now), true)
+  assert.equal(tryInAir({ emailTriedAt: ago(IN_FLIGHT_MS), emailError: null }, now), false)
+  assert.equal(tryInAir({ emailTriedAt: ago(1_000), emailError: "  " }, now), true)
+  // Timed out a moment ago: Gmail may have it. Nobody hands it back or orders it by hand yet.
+  assert.equal(tryInAir({ emailTriedAt: ago(10_000), emailError: "The operation was aborted due to timeout" }, now), true)
+  assert.equal(tryInAir({ emailTriedAt: ago(IN_DOUBT_MS - 1), emailError: "fetch failed" }, now), true)
+  assert.equal(tryInAir({ emailTriedAt: ago(IN_DOUBT_MS), emailError: "fetch failed" }, now), false)
+  // A plain refusal: Gmail did not take it, the order is free straight away.
+  assert.equal(tryInAir({ emailTriedAt: ago(1_000), emailError: "Gmail send failed (400): bad request" }, now), false)
+  assert.equal(tryInAir({ emailTriedAt: ago(1_000), emailError: "No Gmail connection, connect in Settings" }, now), false)
+  // The doubt window is the shorter one, and both are long enough to matter.
+  assert.ok(IN_DOUBT_MS >= 60_000 && IN_FLIGHT_MS > IN_DOUBT_MS)
+})
+
+test("a send mode nobody can read is a problem, never a quiet email on approval", () => {
+  const ok = { orderCutoff: "16:00", orderSendMode: "BATCH", orderBatchAt: "15:30", orderVenues: { BURLEIGH: { account: "000", deliveryDays: [1, 2, 3] } } }
+  assert.equal(scheduleProblem(ok), null)
+  assert.equal(scheduleProblem({ ...ok, orderSendMode: "ON_APPROVE" }), null)
+  assert.equal(scheduleProblem({ ...ok, orderSendMode: null }), null)
+  for (const bad of ["batch", "Batch", "BATCH ", "ONAPPROVE", "", "DAILY"]) {
+    assert.match(scheduleProblem({ ...ok, orderSendMode: bad }) ?? "", /send mode/, bad)
+  }
+})
+
+test("a later plain failure does not wipe out the doubt from an earlier try", () => {
+  // Never tried: it cannot have gone.
+  assert.equal(mayHaveGone({ emailAttempts: 0, emailError: null }), false)
+  assert.equal(mayHaveGone({ emailAttempts: 0, emailError: "fetch failed" }), false)
+  // Tried and no word at all (the email went but could not be written down, or the server stopped mid-try).
+  assert.equal(mayHaveGone({ emailAttempts: 1, emailError: null }), true)
+  // Tried and timed out.
+  assert.equal(mayHaveGone({ emailAttempts: 1, emailError: "The operation was aborted due to timeout" }), true)
+  // Tried and plainly refused: it did not go.
+  assert.equal(mayHaveGone({ emailAttempts: 2, emailError: "Gmail send failed (403): rate limit" }), false)
+  assert.equal(mayHaveGone({ emailAttempts: 1, emailError: "Could not check Sent: Gmail search failed: 500" }), false)
+  // The same plain failures, on an order whose earlier try may have gone: still in doubt.
+  for (const e of [`Could not check Sent (${DOUBT_MARK}): Gmail search failed: 500`, `Supplier emails were switched off before this went (${DOUBT_MARK})`]) {
+    assert.equal(sendInDoubt(e), true, e)
+    assert.equal(mayHaveGone({ emailAttempts: 1, emailError: e }), true, e)
+  }
 })

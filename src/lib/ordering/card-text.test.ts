@@ -139,3 +139,15 @@ test("in a trial nothing reads as going to the supplier", () => {
   assert.notEqual(unsent.tone, "ok")
   for (const w of [pending, unsent]) assert.doesNotMatch(`${w.headline} ${w.detail}`, /Goes to|Emailed to|undefined|null/)
 })
+
+test("an unsent order the app is not retrying never says it keeps trying", () => {
+  const base = { supplier: "Bidfood", attempts: 1, closes: thu("16:00"), fallback: "Bidfood website, open until 8pm", now: thu("15:40") }
+  const live = unsentWords({ ...base, sendingOn: true })
+  assert.match(live.detail!, /The app keeps trying until/)
+  const stale = unsentWords({ ...base, sendingOn: true, stale: true })
+  assert.doesNotMatch(stale.detail!, /keeps trying/)
+  assert.match(stale.detail!, /not trying this one again by itself\. Tap Send again, or /)
+  const off = unsentWords({ ...base, sendingOn: false, stale: true })
+  assert.match(off.detail!, /switched off, so it will not go/)
+  for (const w of [live, stale, off]) assert.equal(w.tone, "bad")
+})

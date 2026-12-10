@@ -45,16 +45,20 @@ import { DEPT_LABEL } from "@/lib/departments"
 import { supplierOrderDryRunForced } from "./channels"
 import {
   classifyReply,
+  DOUBT_MARK,
   emailSupplierFrom,
   groupByOutlet,
+  IN_DOUBT_MS,
+  IN_FLIGHT_MS,
+  mayHaveGone,
   mergeLines,
   ORDER_SITES,
   orderMessageId,
   orderRef,
   parseSending,
-  sendInDoubt,
   sortPending,
   trialRecipient,
+  tryInAir,
   type EmailSupplier,
   type EmailSupplierVenue,
   type Outlet,
@@ -78,14 +82,7 @@ const GREETING: Record<string, string> = { EasyVend: "Independent Dairy Co" }
 export const LOOKBACK_DAYS = 3
 /** A try that started less than this ago may still be in flight: leave it. */
 const RETRY_AFTER_MS = 3 * 60_000
-/**
- * How long one try can be in the air. The Gmail send gives up at 45 seconds
- * and each look in Sent at 15, so four minutes is well past the slowest
- * try: until then nothing else may send, cancel or hand back the order.
- */
-export const IN_FLIGHT_MS = 4 * 60_000
-/** After a try that may have gone (a timeout, a dropped line), wait this long for it to show in Sent before a person can send again. */
-export const IN_DOUBT_MS = 2 * 60_000
+export { IN_DOUBT_MS, IN_FLIGHT_MS }
 /** A held line gets its push once the approver has had this long to decide on screen. */
 const HELD_ALERT_AFTER_MS = 5 * 60_000
 /** Nudge a section that has lines but has not approved when a deadline is this close. */
@@ -337,7 +334,8 @@ export async function raiseAndSend(p: {
       select: { id: true },
     })
     // Claim: a line another run (or a Placed tap) already took is left out.
-    await tx.deptOrderLine.updateMany({ where: { id: { in: ids }, orderedAt: null }, data: { purchaseOrderId: order.id, orderedAt: p.now } })
+    // And only a line whose section is still approved: one reopened a moment ago waits for its next approval.
+    await tx.deptOrderLine.updateMany({ where: { id: { in: ids }, orderedAt: null, request: { status: "APPROVED" } }, data: { purchaseOrderId: order.id, orderedAt: p.now } })
     const claimed = new Set((await tx.deptOrderLine.findMany({ where: { purchaseOrderId: order.id }, select: { id: true } })).map((c) => c.id))
     const mine = p.lines.filter((l) => claimed.has(l.id))
     if (mine.length === 0) {
@@ -421,10 +419,11 @@ function fakeTransport(): boolean {
 /** Is an earlier try of this order already in Sent? Looks by our Message-ID, then by the order ref in the body. */
 async function findInSent(orderId: string, attempts: number): Promise<{ id: string; threadId: string } | null> {
   if (fakeTransport()) return null
-  for (let n = attempts; n >= Math.max(1, attempts - 3); n--) {
-    const hit = await findSentByMessageId(orderMessageId(orderId, n))
-    if (hit) return hit
-  }
+  // Every try that could have sent, newest first, all at once. (A failed look in Sent is not counted as a try, so this stays a handful.)
+  const tries = Array.from({ length: Math.min(attempts, 8) }, (_, i) => attempts - i)
+  const byId = await Promise.all(tries.map((n) => findSentByMessageId(orderMessageId(orderId, n))))
+  const hit = byId.find((h) => h != null)
+  if (hit) return hit
   const token = await getValidGmailAccessToken()
   const hits = await searchMessages(token, `in:sent "${orderRef(orderId)}" newer_than:7d`, 1, 15_000)
   return hits[0] ?? null
@@ -443,17 +442,20 @@ export async function attemptSend(orderId: string, now: Date, minAgeMs: number):
   if (!o || o.placedVia !== "EMAIL" || o.status !== "SUBMITTED" || o.emailSentAt) return { outcome: "gone" }
   if (!o.emailTo || !o.emailSubject || !o.emailBody) return { outcome: "failed", error: "The order has no email on it" }
   const sinceTry = o.emailTriedAt ? now.getTime() - o.emailTriedAt.getTime() : Infinity
-  // A try is in the air (claimed, and neither sent nor failed yet): never start a second beside it.
-  if (!o.emailError && sinceTry < IN_FLIGHT_MS) return { outcome: "busy" }
-  // The last try may have gone (a timeout, a dropped line): give it time to show in Sent first.
-  if (sendInDoubt(o.emailError) && sinceTry < IN_DOUBT_MS) return { outcome: "busy" }
+  // A try is in the air (claimed, and neither sent nor failed yet), or the
+  // last one may have gone (a timeout, a dropped line) and needs time to
+  // show in Sent: never start a second beside it.
+  if (tryInAir(o, now)) return { outcome: "busy" }
   // The scheduled run spaces its retries out; a person tapping Send again passes 0 and does not wait.
   if (sinceTry < minAgeMs) return { outcome: "busy" }
   // The switch as it stands this second, not as it stood when the run began:
   // a real order only goes while it is On, a trial's only during a trial.
+  // An earlier try may have gone (a timeout, or no word at all): a later plain failure must not wipe that out.
+  const doubt = mayHaveGone(o)
+  const keep = (text: string) => (doubt ? `${text} (${DOUBT_MARK})` : text)
   const state = await getSendingState()
   if (o.trial ? state.mode !== "trial" : state.mode !== "live") {
-    const error = "Supplier emails were switched off before this went"
+    const error = keep("Supplier emails were switched off before this went")
     await db.purchaseOrder.updateMany({ where: { id: o.id, emailSentAt: null }, data: { emailError: error } })
     return { outcome: "failed", error }
   }
@@ -478,7 +480,10 @@ export async function attemptSend(orderId: string, now: Date, minAgeMs: number):
     }
   } catch (e) {
     // Could not look in Sent: do not risk a second copy. Try again next run.
-    return fail(`Could not check Sent: ${e instanceof Error ? e.message : String(e)}`)
+    // Nothing was sent on this try, so it is not counted as one.
+    const error = `${keep("Could not check Sent")}: ${e instanceof Error ? e.message : String(e)}`
+    await db.purchaseOrder.update({ where: { id: o.id }, data: { emailError: error.slice(0, 300), emailAttempts: o.emailAttempts } })
+    return { outcome: "failed", error }
   }
   const messageId = orderMessageId(o.id, attempt)
   let ref: { id?: string; threadId?: string }
@@ -623,6 +628,10 @@ export async function dispatchSupplierOrders(p: {
     report.errors.push(`${what}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300))
   }
   const housekeeping = p.trigger === "cron" && !p.dry
+  // The run as a whole fell over (not just one supplier): it must not look healthy.
+  let broke = false
+  let groups = 0
+  let fell = 0
 
   // First: orders already raised whose email has not gone. One past its
   // cut-off hands its lines back, so the loop below holds them for a person.
@@ -631,6 +640,7 @@ export async function dispatchSupplierOrders(p: {
       report.retried = await retryUnsent({ suppliers, now, trial: mode === "trial", since: state.since, oops })
     } catch (e) {
       oops("retry of unsent orders", e)
+      broke = true
     }
   }
 
@@ -641,10 +651,12 @@ export async function dispatchSupplierOrders(p: {
       if (!s.confirmed && p.trigger !== "preview") continue
       // Each supplier and venue stands alone: one falling over never stops the others.
       let lines: PendingLine[]
+      groups++
       try {
         lines = await pendingLines({ venue: v, supplierId: s.id, now, approvedSince: state.active ? approvedSince(state.since, s) : null })
       } catch (e) {
         oops(`${s.name} ${venueWord(v)}`, e)
+        fell++
         continue
       }
 
@@ -682,7 +694,8 @@ export async function dispatchSupplierOrders(p: {
             if (housekeeping && mode === "live") {
               const newest = Math.max(...held.map((h) => h.line.approvedAt?.getTime() ?? 0))
               if (why === "missed" || now.getTime() - newest >= HELD_ALERT_AFTER_MS) {
-                const n = await alertHeld({ supplier: s, venue: v, why, wanted: held.map((h) => h.wanted).sort()[0], next: sort.delivery.date, trial: false, now })
+                // A push that falls over must never stop this supplier's order going.
+                const n = await alertHeld({ supplier: s, venue: v, why, wanted: held.map((h) => h.wanted).sort()[0], next: sort.delivery.date, trial: false, now }).catch(() => null)
                 if (n) report.nudges.push(n)
               }
             }
@@ -727,7 +740,10 @@ export async function dispatchSupplierOrders(p: {
         console.error("[supplier-orders] reply watch failed", e)
       }
     }
-    await db.appSetting.upsert({ where: { key: HEARTBEAT_KEY }, create: { key: HEARTBEAT_KEY, value: now.toISOString() }, update: { value: now.toISOString() } })
+    // The heartbeat says "the sender is working". A run that could not read
+    // its orders at all does not get one, so the pages show the sender as down.
+    if (groups > 0 && fell === groups) broke = true
+    if (!broke) await db.appSetting.upsert({ where: { key: HEARTBEAT_KEY }, create: { key: HEARTBEAT_KEY, value: now.toISOString() }, update: { value: now.toISOString() } })
   }
   return report
 }
@@ -761,12 +777,12 @@ async function sampleLines(supplierId: string, venue: Venue): Promise<PendingLin
  * to the sheet as held, for a person to decide.
  */
 async function retryUnsent(p: { suppliers: EmailSupplier[]; now: Date; trial: boolean; since: Date | null; oops: (what: string, e: unknown) => void }): Promise<DispatchReport["retried"]> {
-  // Only orders raised since the switch last went on: nothing from an older way of working is ever picked up and sent.
-  const back = lookbackDate(p.now)
-  const from = p.since && p.since.getTime() > back.getTime() ? p.since : back
+  // Only orders raised since the switch last went on are sent again: nothing
+  // from an older way of working is ever picked up and emailed. An older one
+  // is still handed back at its cut-off, so it never sits claimed for good.
   const orders = await db.purchaseOrder.findMany({
-    where: { placedVia: "EMAIL", status: "SUBMITTED", emailSentAt: null, trial: p.trial, submittedAt: { gte: from }, deptOrderLines: { some: {} } },
-    select: { id: true, venue: true, supplierId: true, expectedDate: true, emailTriedAt: true, emailError: true, supplier: { select: { name: true } } },
+    where: { placedVia: "EMAIL", status: "SUBMITTED", emailSentAt: null, trial: p.trial, submittedAt: { gte: lookbackDate(p.now) }, deptOrderLines: { some: {} } },
+    select: { id: true, venue: true, supplierId: true, expectedDate: true, submittedAt: true, emailTriedAt: true, emailError: true, emailAttempts: true, supplier: { select: { name: true } } },
     orderBy: { submittedAt: "asc" },
   })
   const out: DispatchReport["retried"] = []
@@ -780,23 +796,27 @@ async function retryUnsent(p: { suppliers: EmailSupplier[]; now: Date; trial: bo
       // The app no longer emails this supplier here (taken off email, or unticked): it must not send, so the lines go back.
       const stopped = !es || !cfg || !es.confirmed
       if (stopped || (closes && p.now.getTime() >= closes.getTime())) {
-        const inFlight = !o.emailError && o.emailTriedAt != null && p.now.getTime() - o.emailTriedAt.getTime() < IN_FLIGHT_MS
-        if (inFlight) {
-          // A try is in the air this second. Leave it: the next run hands it back, or finds it sent.
+        if (tryInAir(o, p.now)) {
+          // A try is in the air this second, or one may just have gone. Leave it: the next run hands it back, or finds it sent.
           out.push({ orderId: o.id, supplier: o.supplier.name, venue: o.venue, outcome: "busy" })
           continue
         }
         // One last look in Sent before giving the lines back.
-        const r = await attemptSendCheckOnly(o.id)
+        const r = await checkSent(o.id)
         if (r === "sent") {
           out.push({ orderId: o.id, supplier: o.supplier.name, venue: o.venue, outcome: "sent" })
           await alertNowSent(o.id).catch(() => undefined)
           continue
         }
+        // The stock matters most: it goes back to the sheet for a person even when Sent could not be read.
         const n = await releaseOrder(o.id, stopped ? "The app no longer emails this supplier" : "Not sent before the cut-off", p.now)
         out.push({ orderId: o.id, supplier: o.supplier.name, venue: o.venue, outcome: n > 0 ? "released" : "busy" })
+        // But if a try may have gone and nobody could look, say so plainly: ring before ordering twice.
+        if (n > 0 && r === "unknown" && mayHaveGone(o) && !p.trial && o.venue) await alertMaybeSent({ venue: o.venue, supplier: o.supplier.name }).catch(() => undefined)
         continue
       }
+      // Raised before the switch last went on: not sent again by the app (its card says so, and Send again still works).
+      if (p.since && o.submittedAt && o.submittedAt.getTime() < p.since.getTime()) continue
       const r = await attemptSend(o.id, p.now, RETRY_AFTER_MS)
       out.push({ orderId: o.id, supplier: o.supplier.name, venue: o.venue, outcome: r.outcome })
       if (r.outcome === "failed") await alertUnsent(o.id).catch(() => undefined)
@@ -810,19 +830,44 @@ async function retryUnsent(p: { suppliers: EmailSupplier[]; now: Date; trial: bo
 }
 
 /** Is it in Sent after all? Never sends. */
-async function attemptSendCheckOnly(orderId: string): Promise<"sent" | "no"> {
+/**
+ * One look in Gmail's Sent for an order whose email is not marked as gone,
+ * sending nothing. "sent" = it is there (and is now marked so). Used before
+ * an order is handed back or marked ordered another way.
+ */
+export async function checkSent(orderId: string): Promise<"sent" | "no" | "unknown"> {
   const o = await db.purchaseOrder.findUnique({ where: { id: orderId }, select: { id: true, emailAttempts: true, emailSentAt: true } })
   if (!o) return "no"
   if (o.emailSentAt) return "sent"
   if (o.emailAttempts === 0) return "no"
+  let hit: { id: string; threadId: string } | null
   try {
-    const hit = await findInSent(o.id, o.emailAttempts)
-    if (!hit) return "no"
-    await db.purchaseOrder.update({ where: { id: o.id }, data: { emailSentAt: new Date(), emailGmailId: hit.id, emailThreadId: hit.threadId, emailError: null } })
-    return "sent"
-  } catch {
-    return "no"
+    hit = await findInSent(o.id, o.emailAttempts)
+  } catch (e) {
+    // Sent could not be read: that is "do not know", never "not there".
+    console.error("[supplier-orders] could not read Sent", o.id, e)
+    return "unknown"
   }
+  try {
+    if (!hit) return "no"
+    // Only an order that is still an unsent email order: never one a person has just taken over.
+    const set = await db.purchaseOrder.updateMany({
+      where: { id: o.id, status: "SUBMITTED", placedVia: "EMAIL", emailSentAt: null },
+      data: { emailSentAt: new Date(), emailGmailId: hit.id, emailThreadId: hit.threadId, emailError: null },
+    })
+    return set.count === 1 ? "sent" : "no"
+  } catch {
+    return "unknown"
+  }
+}
+
+/** An order handed back at its cut-off when nobody could confirm whether an earlier try went: say so, once. */
+async function alertMaybeSent(p: { venue: Venue; supplier: string }): Promise<void> {
+  await orderAlert(
+    p.venue,
+    `${p.supplier} order: ring them before you re-order`,
+    `${venueWord(p.venue)}: the app could not confirm whether its email reached ${p.supplier}. Ring ${p.supplier} to check before you order it again.`
+  )
 }
 
 /** After a "not sent" alert, the good news: it has gone, do not order it again. */
@@ -845,14 +890,11 @@ export async function releaseOrder(orderId: string, reason: string, now = new Da
       // email order with no try in the air. One that is being sent this second
       // is left alone (its email may be landing), so an order never goes to
       // the supplier AND comes back to the sheet.
+      const o = await tx.purchaseOrder.findUnique({ where: { id: orderId }, select: { emailTriedAt: true, emailError: true, emailAttempts: true } })
+      if (!o || tryInAir(o, now)) return 0
       const cancelled = await tx.purchaseOrder.updateMany({
-        where: {
-          id: orderId,
-          status: "SUBMITTED",
-          placedVia: "EMAIL",
-          emailSentAt: null,
-          OR: [{ emailTriedAt: null }, { emailError: { not: null } }, { emailTriedAt: { lt: new Date(now.getTime() - IN_FLIGHT_MS) } }],
-        },
+        // emailAttempts as just read: a try claimed since then bumps it, and this cancel then does nothing.
+        where: { id: orderId, status: "SUBMITTED", placedVia: "EMAIL", emailSentAt: null, emailAttempts: o.emailAttempts },
         data: { status: "CANCELLED", emailError: reason },
       })
       if (cancelled.count !== 1) return 0
@@ -876,13 +918,20 @@ export async function releaseOrder(orderId: string, reason: string, now = new Da
 async function alertStuck(p: { supplier: EmailSupplier; venue: Venue; trial: boolean; now: Date }) {
   const key = `orderAlert:${p.venue}:${p.supplier.id}:stuck:${aestParts(p.now).date}`
   if (!(await once(key, p.now))) return
-  const r = await orderAlert(
-    p.venue,
-    `${p.trial ? "TRIAL: " : ""}${p.supplier.name} order NOT sent`,
-    `${venueWord(p.venue)}: the app could not send it. Open the order sheet and tap Send now, or order it another way and tap "I ordered it another way".`,
-    { trial: p.trial }
-  )
-  if (r.told === 0) await db.appSetting.delete({ where: { key } }).catch(() => undefined)
+  let told = 0
+  try {
+    told = (
+      await orderAlert(
+        p.venue,
+        `${p.trial ? "TRIAL: " : ""}${p.supplier.name} order NOT sent`,
+        `${venueWord(p.venue)}: the app could not send it. Open the order sheet and tap Send now, or order it another way and tap "I ordered it another way".`,
+        { trial: p.trial }
+      )
+    ).told
+  } finally {
+    // Nobody got it (or the push fell over): it is not "told". The next run tries again.
+    if (told === 0) await db.appSetting.delete({ where: { key } }).catch(() => undefined)
+  }
 }
 
 /** Once per supplier, venue, reason and wanted day: lines are held and nobody has decided. */
@@ -894,9 +943,13 @@ async function alertHeld(p: { supplier: EmailSupplier; venue: Venue; why: "late"
     p.why === "late"
       ? `${venueWord(p.venue)}: it was approved after ${p.supplier.name}'s email cut-off for ${fmtDay(p.wanted)}. Open the order sheet and choose: email it for ${fmtDay(p.next)}, or order it another way.`
       : `${venueWord(p.venue)}: the order for ${fmtDay(p.wanted)} did not go in time. Open the order sheet and choose: email it for ${fmtDay(p.next)}, or order it another way now.`
-  const r = await orderAlert(p.venue, title, body, { trial: p.trial })
-  // Nobody got it: it is not "told". The next run tries again.
-  if (r.told === 0) await db.appSetting.delete({ where: { key } }).catch(() => undefined)
+  let r: { devices: number; sent: number; told: number } | null = null
+  try {
+    r = await orderAlert(p.venue, title, body, { trial: p.trial })
+  } finally {
+    // Nobody got it (or the push fell over): it is not "told". The next run tries again.
+    if (!r || r.told === 0) await db.appSetting.delete({ where: { key } }).catch(() => undefined)
+  }
   return { venue: p.venue, title, devices: r.devices, sent: r.sent }
 }
 
@@ -954,8 +1007,11 @@ async function nudgeUnapproved(p: { suppliers: EmailSupplier[]; now: Date; since
         }
       }
       if (!title) continue
-      if (!(await once(`orderNudge:${v}:${s.id}:${d.date}`, p.now))) continue
-      const r = await sendOrderPush(v, `${p.trial ? "TRIAL: " : ""}${title}`, body)
+      const key = `orderNudge:${v}:${s.id}:${d.date}`
+      if (!(await once(key, p.now))) continue
+      const r = await sendOrderPush(v, `${p.trial ? "TRIAL: " : ""}${title}`, body).catch(() => ({ devices: 0, sent: 0 }))
+      // Nobody got it: the next run tries again.
+      if (r.sent === 0) await db.appSetting.delete({ where: { key } }).catch(() => undefined)
       out.push({ venue: v, title, ...r })
     }
   }

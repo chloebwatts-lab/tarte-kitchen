@@ -42,6 +42,8 @@ export default async function DeptOrderHubPage({
   const venueLabel = VENUE_LABEL[venue].replace(/\s*\(.*\)$/, "")
 
   const hub = await getDeptOrderHub(venue)
+  // The tick means every order has gone, not just that every section approved.
+  const allGone = hub.allIn && hub.suppliersWaiting === 0 && hub.problems.length === 0 && !hub.boardError
 
   return (
     <div className="space-y-8">
@@ -190,11 +192,11 @@ export default async function DeptOrderHubPage({
           <div
             className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px]"
             style={{
-              background: hub.allIn ? "var(--tk-done-soft)" : "var(--tk-gold-soft)",
-              color: hub.allIn ? "var(--tk-done)" : "#8a6d1f",
+              background: allGone ? "var(--tk-done-soft)" : "var(--tk-gold-soft)",
+              color: allGone ? "var(--tk-done)" : "#8a6d1f",
             }}
           >
-            {hub.allIn ? (
+            {allGone ? (
               <Check className="h-6 w-6" strokeWidth={1.8} />
             ) : (
               <Send className="h-6 w-6" strokeWidth={1.8} />

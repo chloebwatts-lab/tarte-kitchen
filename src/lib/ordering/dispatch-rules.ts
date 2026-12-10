@@ -102,6 +102,8 @@ const weekdays = (v: unknown): number[] => (Array.isArray(v) ? v.filter(isWeekda
 export function scheduleProblem(row: { orderCutoff: string | null; orderSendMode: string | null; orderBatchAt: string | null; orderVenues: unknown }): string | null {
   const cutoff = parseHm(row.orderCutoff)
   if (cutoff == null) return "It has no email cut-off time"
+  // A send mode nobody can read (a typo, the wrong case) must not quietly become "email on approval".
+  if (row.orderSendMode != null && row.orderSendMode !== "BATCH" && row.orderSendMode !== "ON_APPROVE") return "Its send mode is not one the app knows"
   if (row.orderSendMode === "BATCH") {
     const batch = parseHm(row.orderBatchAt)
     if (batch == null) return "Its once-a-day send has no time"
@@ -294,10 +296,49 @@ export function orderMessageId(orderId: string, attempt: number): string {
 export function sendInDoubt(error: string | null | undefined): boolean {
   const e = (error ?? "").trim()
   if (!e) return false
+  // A later, plain failure on an order whose earlier try may have gone: the doubt stands until Sent has been read.
+  if (e.includes(DOUBT_MARK)) return true
   if (/^Gmail send failed \(4\d\d\)/.test(e)) return false
   if (/^(No Gmail connection|Could not check Sent|The order has no email on it|Supplier emails (are|were) switched off)/.test(e)) return false
   if (/bench stand-in/.test(e)) return false
   return true
+}
+
+/** Added to a later failure's text when an earlier try may have gone, so the doubt is not lost. */
+export const DOUBT_MARK = "an earlier try may have gone"
+
+/**
+ * Could the supplier already have this order's email even though it is not
+ * marked as gone? True when a try was made and the last word on it is not
+ * a plain refusal (a timeout, a dropped line, or no word at all). Sent is
+ * read before such an order is handed back or ordered another way.
+ */
+export function mayHaveGone(o: { emailAttempts: number; emailError: string | null }): boolean {
+  if (o.emailAttempts <= 0) return false
+  return !(o.emailError ?? "").trim() || sendInDoubt(o.emailError)
+}
+
+/**
+ * How long one try can be in the air. The Gmail send gives up at 45 seconds
+ * and each look in Sent at 15, so four minutes is well past the slowest
+ * try: until then nothing else may send, cancel or hand back the order.
+ */
+export const IN_FLIGHT_MS = 4 * 60_000
+/** After a try that may have gone (a timeout, a dropped line), wait this long for it to show in Sent before anyone acts on the order. */
+export const IN_DOUBT_MS = 2 * 60_000
+
+/**
+ * Could a try at this order's email still be landing? True while a try is
+ * claimed and has neither gone nor failed, and for a short while after one
+ * that may have gone anyway. While it is true nothing may send the order
+ * again, hand it back to the sheet, or mark it ordered another way: every
+ * path asks this one question, so they cannot disagree.
+ */
+export function tryInAir(o: { emailTriedAt: Date | null; emailError: string | null }, now: Date): boolean {
+  if (!o.emailTriedAt) return false
+  const since = now.getTime() - o.emailTriedAt.getTime()
+  if (!(o.emailError ?? "").trim()) return since < IN_FLIGHT_MS
+  return sendInDoubt(o.emailError) && since < IN_DOUBT_MS
 }
 
 /** A bounce or an auto-reply that is not a person answering the order. */

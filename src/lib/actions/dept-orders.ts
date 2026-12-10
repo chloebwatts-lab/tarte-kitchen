@@ -30,16 +30,16 @@ import {
   dispatchSupplierOrders,
   getSendingState,
   HEARTBEAT_STALE_MS,
+  checkSent,
   loadEmailSuppliers,
   inPlay,
-  IN_FLIGHT_MS,
   pendingLines,
   raiseAndSend,
   sendOrderPush,
   sentDeliveries,
   setSendingState,
 } from "@/lib/ordering/dispatch"
-import { groupByOutlet, ORDER_SITES, sortPending, type SendingMode } from "@/lib/ordering/dispatch-rules"
+import { groupByOutlet, mayHaveGone, ORDER_SITES, sortPending, tryInAir, type SendingMode } from "@/lib/ordering/dispatch-rules"
 import { fmtDay, fmtDayRel, nextDelivery, parseHm } from "@/lib/ordering/schedule"
 import { buildOrderBoard, cardsForDept, neverApproved, withoutPrices, type CardLine, type OrderCard } from "@/lib/ordering/cards"
 import { deadlineWords } from "@/lib/ordering/card-text"
@@ -308,7 +308,8 @@ export async function getDeptOrderHub(venue: Venue): Promise<DeptHub> {
     const sup = itemById.get(l.approvedItemId)?.supplier.id
     if (!sup) continue
     const st = l.purchaseOrderId ? stateByOrder.get(l.purchaseOrderId) : undefined
-    const gone = l.orderedAt != null && (board ? st === "sent" || st === "placed" : true)
+    // When the board cannot be read, nothing is counted as placed.
+    const gone = l.orderedAt != null && board != null && (st === "sent" || st === "placed")
     if (gone) sent.add(sup)
     else waiting.add(sup)
   }
@@ -1121,7 +1122,7 @@ export async function sendOrderNow(params: { venue: Venue; supplierId: string; l
 async function raisedOrder(venue: Venue, orderId: string) {
   return db.purchaseOrder.findFirst({
     where: { id: orderId, venue, status: "SUBMITTED", placedVia: "EMAIL", deptOrderLines: { some: {} } },
-    select: { id: true, trial: true, emailSentAt: true, emailBouncedAt: true, emailTriedAt: true, emailError: true, supplier: { select: { name: true, orderChannel: true } } },
+    select: { id: true, trial: true, emailSentAt: true, emailBouncedAt: true, emailTriedAt: true, emailError: true, emailAttempts: true, supplier: { select: { name: true, orderChannel: true } } },
   })
 }
 
@@ -1166,14 +1167,25 @@ export async function markOrderPlacedByHand(params: { venue: Venue; orderId: str
   const o = await raisedOrder(params.venue, params.orderId)
   if (!o) return { ok: false, error: "That order is no longer waiting. Refresh the page.", cards: await freshCards(params.venue, params.dept) }
   if (!o.trial && o.emailSentAt && !o.emailBouncedAt) return { ok: false, error: `The email has gone to ${o.supplier.name} after all. Do not order it again.`, cards: await freshCards(params.venue, params.dept) }
-  // Only if the email has not gone AND no try is in the air: a try that is
-  // landing this second would otherwise send the order the chef has just
-  // placed himself. (A trial's email only ever goes to our own inbox.)
-  const notInFlight = [{ emailTriedAt: null }, { emailError: { not: null } }, { emailTriedAt: { lt: new Date(Date.now() - IN_FLIGHT_MS) } }]
-  const done = await db.purchaseOrder.updateMany({
-    where: { id: o.id, status: "SUBMITTED", placedVia: "EMAIL", OR: [{ trial: true, emailSentAt: { not: null } }, { emailBouncedAt: { not: null } }, { emailSentAt: null, OR: notInFlight }] },
-    data: { placedVia: "BY_HAND", submittedBy: by, submittedAt: new Date(), emailTo: null, emailCc: null },
-  })
+  // Only if the email has not gone AND no try could still be landing: a try
+  // in the air this second, or one that timed out a moment ago and may have
+  // gone anyway, would otherwise send the order the chef has just placed
+  // himself. (A trial's email only ever goes to our own inbox.)
+  // A trial's order is always ours to close: its email only ever goes to our own inbox.
+  const settled = o.trial || o.emailBouncedAt != null
+  let done = { count: 0 }
+  if (settled || !tryInAir(o, new Date())) {
+    // A try that may have gone: one look in Sent before the chef is told to order it himself.
+    if (!settled && mayHaveGone(o) && (await checkSent(o.id)) === "sent") {
+      touched()
+      return { ok: false, error: `The email has gone to ${o.supplier.name} after all. Do not order it again.`, cards: await freshCards(params.venue, params.dept) }
+    }
+    done = await db.purchaseOrder.updateMany({
+      // emailAttempts as just read: a try claimed since then bumps it, and this then does nothing.
+      where: { id: o.id, status: "SUBMITTED", placedVia: "EMAIL", ...(settled ? {} : { emailSentAt: null, emailAttempts: o.emailAttempts }) },
+      data: { placedVia: "BY_HAND", submittedBy: by, submittedAt: new Date(), emailTo: null, emailCc: null },
+    })
+  }
   touched()
   if (done.count !== 1) {
     const after = await db.purchaseOrder.findUnique({ where: { id: o.id }, select: { emailSentAt: true } })

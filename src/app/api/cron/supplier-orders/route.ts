@@ -37,7 +37,8 @@ export async function GET(req: NextRequest) {
       venue,
       dry: url.searchParams.get("dry") === "1",
     })
-    return Response.json({ ok: true, ...report })
+    // ok only when nothing in the run fell over: what did is in report.errors.
+    return Response.json({ ok: report.errors.length === 0, ...report })
   } catch (e) {
     return Response.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 })
   }

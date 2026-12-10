@@ -33,6 +33,8 @@ export async function refreshGmailAccessToken(): Promise<string> {
       client_id: process.env.GMAIL_CLIENT_ID!,
       client_secret: process.env.GMAIL_CLIENT_SECRET!,
     }),
+    // Never hang: a caller holding a claim on an order's email relies on this ending.
+    signal: AbortSignal.timeout(20_000),
   })
 
   if (!res.ok) {

@@ -65,13 +65,15 @@ export function readyWords(p: { supplier: string; delivery: Delivery; now: Date;
 export const OVERDUE_MIN = 20
 
 /** The order is raised and its email has not gone. */
-export function unsentWords(p: { supplier: string; attempts: number; closes: Date | null; sendingOn: boolean; fallback: string | null; now: Date }): CardWords {
+export function unsentWords(p: { supplier: string; attempts: number; closes: Date | null; sendingOn: boolean; /** Raised before supplier emails were last switched on: the app does not send it again by itself. */ stale?: boolean; fallback: string | null; now: Date }): CardWords {
   const tries = p.attempts > 1 ? ` after ${p.attempts} tries` : ""
   return {
     headline: `NOT sent. The email to ${p.supplier} has not gone${tries}.`,
-    detail: p.sendingOn
-      ? `The app keeps trying${p.closes ? ` until ${fmtDeadline(p.closes, p.now)}` : ""}. Tap Send again, or ${another(p.fallback)} and tap "I ordered it another way".`
-      : `Supplier emails are switched off, so it will not go. ${another(p.fallback).replace(/^o/, "O")} and tap "I ordered it another way".`,
+    detail: !p.sendingOn
+      ? `Supplier emails are switched off, so it will not go. ${another(p.fallback).replace(/^o/, "O")} and tap "I ordered it another way".`
+      : p.stale
+        ? `The app is not trying this one again by itself. Tap Send again, or ${another(p.fallback)} and tap "I ordered it another way".`
+        : `The app keeps trying${p.closes ? ` until ${fmtDeadline(p.closes, p.now)}` : ""}. Tap Send again, or ${another(p.fallback)} and tap "I ordered it another way".`,
     tone: "bad",
   }
 }

@@ -376,6 +376,7 @@ export async function buildOrderBoard(venue: Venue, now = new Date()): Promise<O
         closes: cfg && date ? closesAt(deliveryOn(cfg.schedule, date)) : null,
         // A trial's order only retries while the trial is on; a real one only while live.
         sendingOn: o.trial ? sending.mode === "trial" : sending.mode === "live",
+        stale: sending.since != null && o.submittedAt.getTime() < sending.since.getTime(),
         fallback: b.fallback,
         now,
       })
