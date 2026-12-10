@@ -5,6 +5,7 @@ import { reviewHeadline } from "@/lib/reviews/negative"
 import { APP_URL } from "@/lib/email/brand"
 import { IMPROVE_HREF } from "@/lib/kitchen-requests"
 import { ADS_SCOREBOARD_KEY, freshAdsHeadline } from "@/lib/ads/scoreboard"
+import { SUGGESTIONS_HREF } from "@/lib/pastry-orders/suggest"
 
 export const dynamic = "force-dynamic"
 
@@ -23,13 +24,16 @@ export const dynamic = "force-dynamic"
  * done today lists the first names of whoever asked, for the TODAY lines.
  * adsHeadline / adsUrl (4 Dec 2026): the ads audit's latest headline while
  * fresh (30 hours), else null. Written by POST /api/internal/ads-scoreboard.
+ * pastrySuggestionsNew / pastrySuggestionsUrgent / pastrySuggestionsUrl
+ * (Shawna, 9 Dec 2026): Pastry Orders suggestions nobody has looked at yet.
+ * Shawna is emailed each one; Chloe only ever sees the count, here.
  * Read only. Bearer = CRON_SECRET like /api/internal/live-cogs.
  */
 export async function GET(req: NextRequest) {
   const auth = req.headers.get("authorization")
   if (!process.env.CRON_SECRET || auth !== `Bearer ${process.env.CRON_SECRET}`) return new Response("Unauthorized", { status: 401 })
   const startOfToday = new Date(`${new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane" }).format(new Date())}T00:00:00+10:00`)
-  const [eod, pending, changesHeld, doneToday, adsRow] = await Promise.all([
+  const [eod, pending, changesHeld, doneToday, adsRow, suggestions] = await Promise.all([
     getDailyAccountability(new Date(), { uber: false }),
     db.googleReview.findMany({
       where: { replyStatus: "DRAFTED", draftReply: { not: null }, replyText: null },
@@ -38,6 +42,7 @@ export async function GET(req: NextRequest) {
     db.kitchenChangeRequest.count({ where: { status: "HELD" } }),
     db.kitchenChangeRequest.findMany({ where: { status: "DONE", doneAt: { gte: startOfToday } }, select: { requestedByName: true } }),
     db.appSetting.findUnique({ where: { key: ADS_SCOREBOARD_KEY } }),
+    db.pastrySuggestion.findMany({ where: { status: "NEW" }, select: { urgency: true } }),
   ])
   const ads = freshAdsHeadline(adsRow?.value)
   const { open, unowned } = accountabilityHeadline(eod.totals)
@@ -55,5 +60,8 @@ export async function GET(req: NextRequest) {
     changesUrl: `${APP_URL}${IMPROVE_HREF}`,
     adsHeadline: ads?.headline ?? null,
     adsUrl: ads?.url ?? null,
+    pastrySuggestionsNew: suggestions.length,
+    pastrySuggestionsUrgent: suggestions.filter((s) => s.urgency === "URGENT").length,
+    pastrySuggestionsUrl: `${APP_URL}${SUGGESTIONS_HREF}`,
   })
 }

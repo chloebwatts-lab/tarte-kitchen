@@ -3997,6 +3997,39 @@ model PastryScan {
   @@map("pastry_scan")
 }
 
+/// Suggest a change (Shawna, 9 Dec 2026): anyone signed in to Pastry Orders
+/// suggests a change to it; owners and managers set the status and reply.
+/// NEVER deleted: Done and Not doing stay in the list as history. Name, day
+/// and screen are filled in by the app. Rules in src/lib/pastry-orders/suggest.ts.
+model PastrySuggestion {
+  id         String    @id @default(cuid())
+  byId       String
+  byName     String
+  /// Where they were in Pastry Orders, e.g. "Pastry Orders: Today, both venues".
+  screen     String    @default("")
+  what       String    @db.Text
+  why        String    @default("") @db.Text
+  /// NICE | SOON | URGENT
+  urgency    String    @default("NICE")
+  /// NEW | PLANNED | DONE | NOT_DOING
+  status     String    @default("NEW")
+  statusBy   String    @default("")
+  statusAt   DateTime?
+  reply      String    @default("") @db.Text
+  replyBy    String    @default("")
+  repliedAt  DateTime?
+  /// One optional photo or screenshot, as a data URL (shrunk in the browser).
+  photo      String?   @db.Text
+  photoType  String    @default("")
+  photoName  String    @default("")
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([byId, createdAt])
+  @@map("pastry_suggestions")
+}
+
 // ============================================================
 // ASK ME ANYTHING (Georgia, Nov 2026): the staff Q&A search in the
 // Managers area. One row per uploaded data.js; the newest row is

@@ -44,6 +44,23 @@ import {
   type VenueFilter,
 } from "@/lib/pastry-orders/shared"
 import { PRINT_KINDS, printHref, type PrintKind } from "@/lib/pastry-orders/print"
+import { listSuggestions, suggestChange, updateSuggestion, type SuggestionDto } from "@/lib/actions/pastry-suggestions"
+import {
+  REPLY_MAX,
+  SUGGESTION_STATUSES,
+  SUGGESTION_STATUS_LABEL,
+  URGENCIES,
+  URGENCY_LABEL,
+  WHAT_MAX,
+  WHY_MAX,
+  exportOpenText,
+  isOpenSuggestion,
+  screenLabel,
+  sortSuggestions,
+  whenLabel,
+  type SuggestionStatus,
+  type Urgency,
+} from "@/lib/pastry-orders/suggest"
 
 /**
  * Pastry Orders (Shawna, 28 Nov 2026): her Claude tracker rebuilt inside
@@ -141,6 +158,11 @@ const CSS = `
 .po-grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .po-err{color:var(--po-red);font-size:14px;margin-top:8px}
 .po-pre{background:#fff;border:1px solid var(--po-line);border-radius:10px;padding:10px;font-size:12.5px;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Menlo,monospace;max-height:320px;overflow:auto}
+.po-status.u-urgent{color:var(--po-red)}.po-status.u-soon{color:var(--po-amber)}.po-status.u-nice{color:var(--po-mute)}
+.po-status.s-new{color:var(--po-ink)}.po-status.s-planned{color:var(--po-goldink)}.po-status.s-done{color:var(--po-green)}.po-status.s-not_doing{color:var(--po-mute)}
+.po-thumb{display:block;max-width:180px;max-height:140px;border-radius:10px;border:1px solid var(--po-line);margin-top:8px;object-fit:cover}
+.po-wraptext{white-space:pre-wrap;word-break:break-word}
+.po-reply{background:#EAF1EC;border-left:3px solid var(--po-green);border-radius:6px;padding:8px 10px;margin-top:8px;font-size:14px}
 @media print{
   .po{background:#fff!important;margin:0;padding:0}
   .po-noprint,.tk-root>*:not(.mx-auto),.po-actions,.po-banner{display:none!important}
@@ -162,16 +184,38 @@ const stamp = (iso: string) => {
   return new Intl.DateTimeFormat("en-AU", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Australia/Brisbane" }).format(new Date(t))
 }
 
-type Panel = null | "menu" | "bell" | "add" | "log" | "full" | "scan" | "alerts" | "print"
+type Panel = null | "menu" | "bell" | "add" | "log" | "full" | "scan" | "alerts" | "print" | "suggest" | "requests"
 type Ask = null | { key: string; kind: "notcollected" | "cancelled" | "refunded" | "changed" | "resolve" | "more" }
 
-export function PastryOrders({ board, initialQuery }: { board: PastryBoard; initialQuery: string }) {
+/** The Show picker's words, for the screen a suggestion was sent from. */
+const SHOW_WORDS: Record<string, string> = {
+  today: "Today",
+  tomorrow: "Tomorrow",
+  next7: "Next 7 days",
+  cakes: "Celebration cakes",
+  attention: "Needs attention",
+  all: "All upcoming",
+}
+
+export function PastryOrders({
+  board,
+  initialQuery,
+  initialPanel = null,
+  newSuggestions = null,
+}: {
+  board: PastryBoard
+  initialQuery: string
+  /** ?panel=requests or ?panel=suggest opens that sheet straight away. */
+  initialPanel?: "requests" | "suggest" | null
+  /** Owners and managers: New suggestions, for the menu badge. Null for everyone else. */
+  newSuggestions?: { fresh: number; urgent: number } | null
+}) {
   const router = useRouter()
   const [pending, start] = useTransition()
   const [show, setShow] = useState<ShowKey>("today")
   const [venue, setVenue] = useState<VenueFilter>("Both")
   const [q, setQ] = useState(initialQuery)
-  const [panel, setPanel] = useState<Panel>(null)
+  const [panel, setPanel] = useState<Panel>(initialPanel)
   const [ask, setAsk] = useState<Ask>(null)
   const [note, setNote] = useState("")
   const [error, setError] = useState("")
@@ -413,6 +457,8 @@ export function PastryOrders({ board, initialQuery }: { board: PastryBoard; init
 
   const days = [...new Set(listed.map((c) => c.date))]
   const pickDays = counts.days.filter((d) => d.day)
+  const screen = screenLabel(show.startsWith("day:") ? longDay(show.slice(4)) : (SHOW_WORDS[show] ?? ""), venue, q)
+  const freshSuggestions = newSuggestions?.fresh ?? 0
 
   return (
     <div className="po">
@@ -427,8 +473,17 @@ export function PastryOrders({ board, initialQuery }: { board: PastryBoard; init
             <button className="po-circle" aria-label="Updates" onClick={() => setPanel(panel === "bell" ? null : "bell")}>
               🔔{unseen.length > 0 && <span className="po-badge">{unseen.length}</span>}
             </button>
-            <button className="po-circle" aria-label="Menu" onClick={() => setPanel(panel === "menu" ? null : "menu")}>
+            <button
+              className="po-circle"
+              aria-label={freshSuggestions ? `Menu, ${freshSuggestions} new suggestions` : "Menu"}
+              onClick={() => setPanel(panel === "menu" ? null : "menu")}
+            >
               ☰
+              {freshSuggestions > 0 && (
+                <span className="po-badge" style={newSuggestions?.urgent ? { background: "var(--po-red)" } : undefined}>
+                  {freshSuggestions}
+                </span>
+              )}
             </button>
           </div>
           {panel === "menu" && (
@@ -446,6 +501,10 @@ export function PastryOrders({ board, initialQuery }: { board: PastryBoard; init
                 Print this view
               </button>
               <button onClick={() => setPanel("alerts")}>Phone alerts</button>
+              <button onClick={() => setPanel("suggest")}>Suggest a change</button>
+              <button onClick={() => setPanel("requests")}>
+                {newSuggestions ? `Change requests${freshSuggestions ? ` (${freshSuggestions} new)` : ""}` : "My suggestions"}
+              </button>
               {board.me.owner && <button onClick={() => setPanel("scan")}>Scan connection</button>}
             </div>
           )}
@@ -675,6 +734,25 @@ export function PastryOrders({ board, initialQuery }: { board: PastryBoard; init
       {panel === "alerts" && <AlertsSheet board={board} onClose={() => setPanel(null)} />}
       {panel === "print" && <PrintSheet today={today} venue={venue} onClose={() => setPanel(null)} onOpen={(href) => (setPanel(null), router.push(href))} />}
       {panel === "scan" && <ScanSheet onClose={() => setPanel(null)} />}
+      {panel === "suggest" && (
+        <SuggestSheet
+          name={board.me.name}
+          screen={screen}
+          listLabel={newSuggestions ? "Change requests" : "My suggestions"}
+          onClose={() => setPanel(null)}
+          onSent={() => router.refresh()}
+          onList={() => setPanel("requests")}
+        />
+      )}
+      {panel === "requests" && (
+        <RequestsSheet
+          me={board.me.name}
+          title={newSuggestions ? "Change requests" : "My suggestions"}
+          onClose={() => setPanel(null)}
+          onSuggest={() => setPanel("suggest")}
+          onChanged={() => router.refresh()}
+        />
+      )}
 
       {arrived.length > 0 && (
         <div className="po-banner po-noprint">
@@ -1023,6 +1101,359 @@ function ScanSheet({ onClose }: { onClose: () => void }) {
               {copied ? "Copied" : "Copy the wording"}
             </button>
           </div>
+        </>
+      )}
+    </Sheet>
+  )
+}
+
+const chipClass = (on: boolean) => `po-btn${on ? "" : " light"}`
+
+/** Photos shrunk to a 1600px JPEG in the browser, as Ask Claude does. */
+async function shrinkImage(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file)
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
+  const canvas = document.createElement("canvas")
+  canvas.width = Math.round(bitmap.width * scale)
+  canvas.height = Math.round(bitmap.height * scale)
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+  return canvas.toDataURL("image/jpeg", 0.85)
+}
+
+const TODAY_WORDS = new Intl.DateTimeFormat("en-AU", { weekday: "short", day: "numeric", month: "short", timeZone: "Australia/Brisbane" })
+
+/**
+ * Suggest a change (Shawna, 9 Dec 2026): anyone signed in. What to change,
+ * why, how urgent and an optional photo; the name, the day and the screen
+ * they were on are filled in. Shawna is emailed each one.
+ */
+function SuggestSheet({
+  name,
+  screen,
+  listLabel,
+  onClose,
+  onSent,
+  onList,
+}: {
+  name: string
+  screen: string
+  listLabel: string
+  onClose: () => void
+  onSent: () => void
+  onList: () => void
+}) {
+  const [what, setWhat] = useState("")
+  const [why, setWhy] = useState("")
+  const [urgency, setUrgency] = useState<Urgency>("NICE")
+  const [photo, setPhoto] = useState<{ dataUrl: string; name: string } | null>(null)
+  const [error, setError] = useState("")
+  const [sent, setSent] = useState(false)
+  const [pending, start] = useTransition()
+  const fileRef = useRef<HTMLInputElement>(null)
+  const today = TODAY_WORDS.format(new Date())
+
+  async function pick(list: FileList | null) {
+    const f = list?.[0]
+    if (!f) return
+    setError("")
+    if (!f.type.startsWith("image/")) {
+      setError("A photo or screenshot only.")
+      return
+    }
+    try {
+      setPhoto({ dataUrl: await shrinkImage(f), name: `${f.name.replace(/\.[A-Za-z0-9]+$/, "") || "Photo"}.jpg` })
+    } catch {
+      setError("Could not read that photo. Try a screenshot instead.")
+    }
+  }
+
+  function send() {
+    setError("")
+    start(async () => {
+      const r = await suggestChange({ what, why, urgency, screen, photo })
+      if (!r.ok) {
+        setError(r.error)
+        return
+      }
+      setSent(true)
+      onSent()
+    })
+  }
+
+  if (sent) {
+    return (
+      <Sheet title="Thank you" onClose={onClose}>
+        <p style={{ marginTop: 0 }}>Your suggestion is in. A manager will look at it, and their reply shows under {listLabel} in the menu.</p>
+        <div className="po-actions">
+          <button className="po-btn" onClick={onList}>
+            See {listLabel.toLowerCase()}
+          </button>
+          <button className="po-link" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </Sheet>
+    )
+  }
+
+  return (
+    <Sheet title="Suggest a change" onClose={onClose}>
+      <div className="po-note" style={{ marginTop: 0 }}>
+        Something in Pastry Orders that would make the job easier, or a problem to fix.
+      </div>
+      <label className="po-label" style={{ marginTop: 12 }}>
+        What should change? *
+      </label>
+      <textarea className="po-input" rows={3} maxLength={WHAT_MAX} value={what} onChange={(e) => setWhat(e.target.value)} autoFocus />
+      <label className="po-label" style={{ marginTop: 10 }}>
+        Why, or what problem does it solve?
+      </label>
+      <textarea className="po-input" rows={3} maxLength={WHY_MAX} value={why} onChange={(e) => setWhy(e.target.value)} />
+      <label className="po-label" style={{ marginTop: 10 }}>
+        How urgent?
+      </label>
+      <div className="po-actions" style={{ marginTop: 0 }}>
+        {URGENCIES.map((u) => (
+          <button key={u} type="button" aria-pressed={urgency === u} className={chipClass(urgency === u)} onClick={() => setUrgency(u)}>
+            {URGENCY_LABEL[u]}
+          </button>
+        ))}
+      </div>
+      <label className="po-label" style={{ marginTop: 12 }}>
+        Photo or screenshot (optional)
+      </label>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          void pick(e.target.files)
+          e.target.value = ""
+        }}
+      />
+      {photo ? (
+        <div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={photo.dataUrl} alt="The photo you added" className="po-thumb" />
+          <button type="button" className="po-link" style={{ marginTop: 6 }} onClick={() => setPhoto(null)}>
+            Remove photo
+          </button>
+        </div>
+      ) : (
+        <button type="button" className="po-btn light" onClick={() => fileRef.current?.click()}>
+          Add a photo
+        </button>
+      )}
+      <div className="po-note" style={{ marginTop: 12 }}>
+        Filled in for you: {name}, {today}, {screen}.
+      </div>
+      {error && <div className="po-err">{error}</div>}
+      <div className="po-actions">
+        <button className="po-btn" disabled={pending || !what.trim()} onClick={send}>
+          {pending ? "Sending..." : "Send suggestion"}
+        </button>
+        <button className="po-link" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </Sheet>
+  )
+}
+
+/**
+ * Change requests (Shawna, 9 Dec 2026). Owners and managers see every
+ * suggestion, set its status and reply, and can export the open ones for
+ * Claude. Everyone else sees their own and the reply. Nothing is deleted:
+ * closed ones stay below as history.
+ */
+function RequestsSheet({
+  me,
+  title,
+  onClose,
+  onSuggest,
+  onChanged,
+}: {
+  me: string
+  /** Until the list arrives: "Change requests" for owners and managers, else "My suggestions". */
+  title: string
+  onClose: () => void
+  onSuggest: () => void
+  onChanged: () => void
+}) {
+  const [data, setData] = useState<{ manage: boolean; items: SuggestionDto[] } | null>(null)
+  const [error, setError] = useState("")
+  const [editing, setEditing] = useState<{ id: string; status: SuggestionStatus; reply: string } | null>(null)
+  const [showClosed, setShowClosed] = useState(false)
+  const [exported, setExported] = useState("")
+  const [copyMsg, setCopyMsg] = useState("")
+  const [pending, start] = useTransition()
+
+  const load = () =>
+    listSuggestions().then(
+      (r) => (r.ok ? (setData({ manage: r.manage, items: r.items }), setError("")) : setError(r.error)),
+      () => setError("Could not load the list. Close it and try again.")
+    )
+  useEffect(() => {
+    listSuggestions().then(
+      (r) => (r.ok ? setData({ manage: r.manage, items: r.items }) : setError(r.error)),
+      () => setError("Could not load the list. Close it and try again.")
+    )
+  }, [])
+
+  const manage = data?.manage ?? false
+  const items = data ? sortSuggestions(data.items) : []
+  const open = items.filter((s) => isOpenSuggestion(s.status))
+  const closed = items.filter((s) => !isOpenSuggestion(s.status))
+
+  function save() {
+    if (!editing) return
+    setError("")
+    start(async () => {
+      const r = await updateSuggestion(editing.id, editing.status, editing.reply)
+      if (!r.ok) {
+        setError(r.error)
+        return
+      }
+      setEditing(null)
+      await load()
+      onChanged()
+    })
+  }
+
+  function exportOpen() {
+    const text = exportOpenText(open, new Date())
+    setExported(text)
+    setCopyMsg("")
+    if (!navigator.clipboard) {
+      setCopyMsg("Select the text below and copy it.")
+      return
+    }
+    navigator.clipboard.writeText(text).then(
+      () => setCopyMsg(`Copied ${open.length} open ${open.length === 1 ? "request" : "requests"}. Paste it into Claude.`),
+      () => setCopyMsg("Could not copy by itself. Select the text below and copy it.")
+    )
+  }
+
+  function card(s: SuggestionDto) {
+    const isEditing = editing?.id === s.id
+    return (
+      <div key={s.id} className="po-logrow" style={isOpenSuggestion(s.status) ? undefined : { opacity: 0.7 }}>
+        <div className="po-toprow">
+          <span className={`po-status u-${s.urgency.toLowerCase()}`}>{URGENCY_LABEL[s.urgency as Urgency] ?? s.urgency}</span>
+          <span className={`po-status s-${s.status.toLowerCase()}`}>{SUGGESTION_STATUS_LABEL[s.status as SuggestionStatus] ?? s.status}</span>
+          <span className="po-ordno">
+            {manage ? `${s.byName}, ` : ""}
+            {whenLabel(s.createdIso)}
+          </span>
+        </div>
+        <div className="po-serif po-wraptext" style={{ fontSize: 17, marginTop: 6 }}>
+          {s.what}
+        </div>
+        {s.why && (
+          <div className="po-wraptext" style={{ fontSize: 14, marginTop: 4 }}>
+            <b>Why:</b> {s.why}
+          </div>
+        )}
+        {s.screen && <div className="po-note">Sent from {s.screen}</div>}
+        {s.photoUrl && (
+          <a href={s.photoUrl} target="_blank" rel="noreferrer">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={s.photoUrl} alt="Photo sent with this suggestion" className="po-thumb" />
+          </a>
+        )}
+        {s.reply ? (
+          <div className="po-reply po-wraptext">
+            <b>
+              Reply{s.replyBy ? ` from ${s.replyBy}` : ""}
+              {s.repliedIso ? `, ${whenLabel(s.repliedIso)}` : ""}:
+            </b>{" "}
+            {s.reply}
+          </div>
+        ) : (
+          !manage && <div className="po-note">No reply yet.</div>
+        )}
+        {manage && !isEditing && (
+          <div className="po-actions" style={{ marginTop: 8 }}>
+            <button className="po-link" onClick={() => (setError(""), setEditing({ id: s.id, status: s.status as SuggestionStatus, reply: s.reply }))}>
+              Set status or reply
+            </button>
+          </div>
+        )}
+        {manage && isEditing && editing && (
+          <div style={{ marginTop: 10 }}>
+            <label className="po-label">Status</label>
+            <div className="po-actions" style={{ marginTop: 0 }}>
+              {SUGGESTION_STATUSES.map((k) => (
+                <button key={k} type="button" aria-pressed={editing.status === k} className={chipClass(editing.status === k)} onClick={() => setEditing({ ...editing, status: k })}>
+                  {SUGGESTION_STATUS_LABEL[k]}
+                </button>
+              ))}
+            </div>
+            <label className="po-label" style={{ marginTop: 10 }}>
+              Reply ({s.byName.trim().split(/\s+/)[0] || "they"} will see this)
+            </label>
+            <textarea className="po-input" rows={3} maxLength={REPLY_MAX} value={editing.reply} onChange={(e) => setEditing({ ...editing, reply: e.target.value })} />
+            <div className="po-note">Saved as {me}.</div>
+            {error && <div className="po-err">{error}</div>}
+            <div className="po-actions">
+              <button className="po-btn" disabled={pending} onClick={save}>
+                Save
+              </button>
+              <button className="po-link" onClick={() => setEditing(null)}>
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <Sheet title={data ? (manage ? "Change requests" : "My suggestions") : title} onClose={onClose}>
+      <div className="po-note" style={{ marginTop: 0 }}>
+        {!data
+          ? ""
+          : manage
+            ? "Every suggestion sent from Pastry Orders. Set the status and leave a reply; the person who sent it sees both. Nothing is deleted: Done and Not doing stay below as history."
+            : "What you have suggested, where each one is up to, and the reply."}
+      </div>
+      <div className="po-actions">
+        <button className="po-btn gold" onClick={onSuggest}>
+          Suggest a change
+        </button>
+        {manage && (
+          <button className="po-btn light" disabled={!open.length} onClick={exportOpen}>
+            Export open requests
+          </button>
+        )}
+      </div>
+      {copyMsg && <div className="po-note">{copyMsg}</div>}
+      {exported && <div className="po-pre" style={{ marginTop: 8 }}>{exported}</div>}
+      {!data && !error && <div className="po-note">Loading...</div>}
+      {error && !editing && <div className="po-err">{error}</div>}
+      {data && (
+        <>
+          <div className="po-caps" style={{ marginTop: 16 }}>
+            Open ({open.length})
+          </div>
+          {open.length === 0 && <div className="po-note">{manage ? "Nothing open." : "Nothing open. Tap Suggest a change to send one."}</div>}
+          {open.map(card)}
+          {closed.length > 0 && (
+            <>
+              <div className="po-caps" style={{ marginTop: 18 }}>
+                Closed, kept as history ({closed.length})
+              </div>
+              {showClosed ? (
+                closed.map(card)
+              ) : (
+                <button className="po-link" style={{ marginTop: 6 }} onClick={() => setShowClosed(true)}>
+                  Show closed
+                </button>
+              )}
+            </>
+          )}
         </>
       )}
     </Sheet>

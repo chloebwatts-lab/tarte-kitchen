@@ -12,6 +12,9 @@ import { summerAccess } from "@/lib/summer/summer-auth"
 import { summerTiles } from "@/lib/summer/plan"
 import { mayOpenBurleighSales } from "@/lib/sales/burleigh-sales-auth"
 import { BURLEIGH_SALES_HREF } from "@/lib/sales/burleigh-sales-access"
+import { countNewSuggestions } from "@/lib/actions/pastry-suggestions"
+import { suggestionBadge } from "@/lib/pastry-orders/suggest"
+import type { GridTile } from "@/components/kitchen/ToolGrid"
 
 export default async function StaffAccessPage() {
   const person = await getPerson()
@@ -19,14 +22,19 @@ export default async function StaffAccessPage() {
   const trusted = canTrust && (await isOwnerDevice())
   // Tiles above the person's tier are not offered (src/lib/access/tiers.ts).
   const tier = await getTier()
+  // Owners and managers: new Pastry Orders suggestions as a badge on its tile
+  // (Shawna, 9 Dec 2026). Chloe gets no email per suggestion; this is where she sees them.
+  const fresh = await countNewSuggestions().catch(() => null)
+  const pastryBadge = fresh ? suggestionBadge(fresh.fresh, fresh.urgent) : ""
   const tiles = copyVisibleTools(
     toolsForTier(
-      TOOL_GROUPS.map((g) => ({
+      TOOL_GROUPS.map((g): GridTile => ({
         title: g.title,
         sub: g.sub,
         href: g.href ?? `/staffaccess/${g.slug}`,
         icon: g.icon,
         locked: g.locked,
+        badge: g.slug === "pastry-orders" ? pastryBadge : undefined,
       })),
       tier
     ),
