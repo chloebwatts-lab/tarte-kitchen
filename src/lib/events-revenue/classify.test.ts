@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { eventAccountCodes, eventSalesByDay, eventVenue, lineExGst, type XeroSale, type XeroRevenueAccount } from "./classify"
+import { eventAccountCodes, eventSalesByDay, eventVenue, lineExGst, type SaleBooking, type XeroSale, type XeroRevenueAccount } from "./classify"
 
 const CURRUMBIN_ACCOUNTS: XeroRevenueAccount[] = [
   { Code: "41000", Name: "Sales - Cafe" },
@@ -198,4 +198,53 @@ test("a week like w/e 8 Dec 2026: booked Tea Garden functions count on Tea Garde
     { date: "2026-12-06", venue: "BEACH_HOUSE", exGst: 400, invoices: 1 },
     { date: "2026-12-06", venue: "TEA_GARDEN", exGst: 2500, invoices: 1 },
   ])
+})
+
+// Edges added by the pre-push guard (10 Dec 2026), booking spaces.
+test("a booked invoice puts every event line on the booking's venue, even a line tracked elsewhere; cakes still stay out", () => {
+  const rows = eventSalesByDay("Tarte Currumbin", [
+    sale({
+      InvoiceID: "tg-booked",
+      Date: "2026-12-12",
+      Reference: "TARTE-2026-00940 | EVENT 2026-12-12",
+      Bookings: [{ Number: "TARTE-2026-00940", Space: "Tea Garden", Package: "Private Outdoor Tea Garden High Tea", Type: "private_hire" }],
+      LineItems: [
+        { AccountCode: "41500", Description: "High tea, 24 guests", LineAmount: 2200, TaxAmount: 200 },
+        { AccountCode: "41500", Description: "Room hire", Tracking: [{ Name: "Venue", Option: "Hideout" }], LineAmount: 550, TaxAmount: 50 },
+        { AccountCode: "44097", Description: "Croquembouche", LineAmount: 330, TaxAmount: 30 },
+      ],
+    }),
+  ], CURRUMBIN_ACCOUNTS)
+  assert.deepEqual(rows, [{ date: "2026-12-12", venue: "TEA_GARDEN", exGst: 2500, invoices: 1 }])
+})
+
+test("venue with two bookings on one invoice: every space is read before any package, and a Tea Garden space wins", () => {
+  // Same rule as the Thursday report (events.mjs): change both together.
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "The Hideout", Package: "Private High Tea in The Hideout" }, { Space: "Tea Garden", Package: "Private Outdoor Tea Garden High Tea" }] }, { Description: "Ceremony and reception" }), "TEA_GARDEN")
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "", Package: "Private High Tea in The Hideout" }, { Space: "Tea Garden", Package: "" }] }, { Description: "High tea" }), "TEA_GARDEN")
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "", Package: "Private Outdoor Tea Garden High Tea" }, { Space: "The Hideout", Package: "" }] }, { Description: "High tea" }), "BEACH_HOUSE")
+  // With no space at all, the package beats the Xero text.
+  assert.equal(eventVenue("Tarte Currumbin", { Reference: "Tea Garden", Bookings: [{ Space: "", Package: "Private High Tea in The Hideout" }] }, { Description: "High Tea - Tea Garden" }), "BEACH_HOUSE")
+})
+
+test("venue: 'restaurant' now reads as Beach House, in a booking and in the Xero text; Tea Garden in the same words still wins", () => {
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "", Package: "Restaurant set menu", Type: "table_booking" }] }, { Description: "High Tea - Tea Garden" }), "BEACH_HOUSE")
+  assert.equal(eventVenue("Tarte Currumbin", {}, { Description: "Restaurant buyout, 40 guests" }), "BEACH_HOUSE")
+  // The line is read before the reference, so a line saying restaurant beats a reference saying Tea Garden.
+  assert.equal(eventVenue("Tarte Currumbin", { Reference: "TARTE-2026-00950 Tea Garden" }, { Description: "Restaurant buyout, 40 guests" }), "BEACH_HOUSE")
+  assert.equal(eventVenue("Tarte Currumbin", {}, { Description: "Tea Garden restaurant menu, 18 pax" }), "TEA_GARDEN")
+  assert.equal(eventVenue("Tarte Currumbin", {}, { Tracking: [{ Name: "Venue", Option: "Restaurant" }], Description: "Set lunch" }), "BEACH_HOUSE")
+})
+
+test("venue: an empty, null or unknown booking falls through to the Xero text without throwing; case and spacing do not matter", () => {
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [] }, { Description: "High Tea - Tea Garden" }), "TEA_GARDEN")
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [] }, { Description: "Baby shower, 30 guests" }), "BEACH_HOUSE")
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: null as unknown as SaleBooking[] }, { Description: "High Tea - Tea Garden" }), "TEA_GARDEN")
+  const nulls = { Number: "TARTE-2026-00960", Space: null, Package: null, Type: null } as unknown as SaleBooking
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [nulls] }, { Description: "High Tea - Tea Garden" }), "TEA_GARDEN")
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "Upstairs deck", Package: "Cocktail party" }] }, { Description: "Function, 50 guests" }), "BEACH_HOUSE")
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "Upstairs deck", Package: "Cocktail party" }] }, { Description: "Tea Garden cocktails" }), "TEA_GARDEN")
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "TEA GARDEN" }] }, { Description: "Hideout" }), "TEA_GARDEN")
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "teagarden" }] }, { Description: "Hideout" }), "TEA_GARDEN")
+  assert.equal(eventVenue("Tarte Currumbin", { Bookings: [{ Space: "the hideout" }] }, { Description: "High Tea - Tea Garden" }), "BEACH_HOUSE")
 })
