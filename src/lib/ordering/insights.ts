@@ -15,7 +15,8 @@ import { venueToBucket, type SpendBucket } from "@/lib/spend/types"
 import type { StillToComeDays } from "./budget"
 import { flagText, orderFlags, type FlagItem } from "./flags"
 import type { InvoiceItemLine } from "./invoice-items"
-import { linesByItem, type ItemForLines } from "./item-lines"
+import { chargedPriceByItem, linesByItem, type ItemForLines } from "./item-lines"
+import { otherSuppliers, type OtherPrice, type PriceItem } from "./other-suppliers"
 import {
   DAY_LONG,
   deliveryDays,
@@ -37,7 +38,7 @@ export const BUCKET_VENUES: Record<SpendBucket, Venue[]> = {
 const BAD_STATUS = ["ERROR", "STATEMENT", "DUPLICATE", "ORDER_CONFIRMATION", "REJECTED"] as const
 const DAY = 86_400_000
 
-export type InsightItem = ItemForLines & FlagItem
+export type InsightItem = ItemForLines & FlagItem & { active?: boolean }
 
 export interface SupplierOrderInfo {
   supplierId: string
@@ -58,6 +59,10 @@ export interface RowInsight {
   /** A usual week at this week's trade, for items with no regular day. */
   weekly: number | null
   flags: string[]
+  /** What we were last charged for it, off the invoices. Null when money is hidden or nothing matched. */
+  charged: { pack: number; unit: number | null; date: string } | null
+  /** The same product at other suppliers, cheapest first. Empty when money is hidden. */
+  others: OtherPrice[]
 }
 
 export interface OrderInsights {
@@ -99,6 +104,8 @@ export async function loadOrderInsights(params: {
   rowIds: string[]
   /** The viewer sees dollars (managers). */
   withMoney: boolean
+  /** Items switched off (the suppliers we chose not to use): price comparison only. */
+  compareAlso?: InsightItem[]
   now?: Date
 }): Promise<OrderInsights> {
   const now = params.now ?? new Date()
@@ -114,7 +121,8 @@ export async function loadOrderInsights(params: {
       where: {
         invoice: {
           venue: { in: venues },
-          invoiceDate: { gte: historyStart, lt: weekStart },
+          // This week too: the usual reads only whole past weeks, the latest price reads everything.
+          invoiceDate: { gte: historyStart },
           status: { notIn: [...BAD_STATUS] },
           supplierId: { not: null },
         },
@@ -164,10 +172,10 @@ export async function loadOrderInsights(params: {
     params.withMoney ? getCurrentWeekSpend().catch(() => null) : Promise.resolve(null),
   ])
 
-  const lines: InvoiceItemLine[] = []
+  const allLines: InvoiceItemLine[] = []
   for (const r of lineRows) {
     if (!r.invoice.supplierId || !r.invoice.invoiceDate) continue
-    lines.push({
+    allLines.push({
       supplierId: r.invoice.supplierId,
       supplierName: r.invoice.supplierName,
       invoiceDate: r.invoice.invoiceDate,
@@ -180,6 +188,9 @@ export async function loadOrderInsights(params: {
       lineTotal: r.lineTotal == null ? null : Number(r.lineTotal),
     })
   }
+
+  // Whole past weeks: what the usual, the suggestions and the delivery days are read from.
+  const lines = allLines.filter((l) => l.invoiceDate.getTime() < weekStart.getTime())
 
   // How busy this week (and next, for orders landing after Tuesday) looks against a usual week.
   const usualWeek = usualWeekTakings(
@@ -244,6 +255,24 @@ export async function loadOrderInsights(params: {
   // Usual and suggestion per item, flags against every item at the venue.
   const want = new Set(params.rowIds)
   const itemLines = linesByItem(params.items, lines)
+  // Prices: the latest invoice of every item, the switched-off ones too, so
+  // an order that went to the other supplier is that supplier's price.
+  const priced = params.withMoney && want.size > 0
+  const compareItems = priced ? [...params.items, ...(params.compareAlso ?? [])] : []
+  const charged = priced ? chargedPriceByItem(compareItems, allLines) : new Map()
+  const priceItems: PriceItem[] = compareItems.map((c) => ({
+    id: c.id,
+    supplierId: c.supplierId,
+    supplier: c.supplierName,
+    name: c.name,
+    packSize: c.packSize,
+    packPrice: c.packPrice,
+    unit: c.unit,
+    unitPrice: c.unitPrice,
+    priceSource: c.priceSource,
+    active: c.active ?? true,
+  }))
+  const priceById = new Map(priceItems.map((p) => [p.id, p]))
   const rows: Record<string, RowInsight> = {}
   for (const it of params.items) {
     if (!want.has(it.id)) continue
@@ -252,11 +281,19 @@ export async function loadOrderInsights(params: {
     const nd = suppliers[it.supplierId]?.delivery ?? null
     const metricPack = it.priceSource === "INVOICE" && /^(kg|l)$/i.test(it.packSize ?? "")
     const s = suggestQty(usual, nd?.idx ?? null, nd?.nextWeek ? scaleNext : scaleThis, metricPack ? it.packSize : null)
+    const ch = charged.get(it.id)
+    const self = priceById.get(it.id)
+    const others = priced && self ? otherSuppliers(self, priceItems, charged) : []
+    // The prices beside the line say it already: no "X has it cheaper" as well.
+    const shownSuppliers = new Set(others.map((o) => o.supplier))
+    const flags = orderFlags(it, params.items).filter((f) => !(f.kind === "cheaper" && shownSuppliers.has(f.supplier)))
     rows[it.id] = {
       usual: s.usual == null ? null : Math.round(s.usual * 100) / 100,
       suggested: s.suggested,
       weekly: s.weekly == null ? null : Math.round(s.weekly * 100) / 100,
-      flags: orderFlags(it, params.items).map(flagText),
+      flags: flags.map(flagText),
+      charged: priced && ch ? { pack: ch.pack, unit: ch.unit, date: ch.date.toISOString().slice(0, 10) } : null,
+      others,
     }
   }
 

@@ -24,6 +24,10 @@ export type FormRow = {
   category: string | null
   notes: string | null
   active: boolean
+  /** FORM = the supplier's form or quote; INVOICE = no form, priced off our latest invoice. */
+  priceSource?: "FORM" | "INVOICE"
+  /** INVOICE rows: the invoice date the price is from (yyyy-mm-dd). */
+  priceDate?: string | null
 }
 
 export type RankedRow = FormRow & {

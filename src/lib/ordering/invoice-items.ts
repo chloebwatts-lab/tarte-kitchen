@@ -150,6 +150,13 @@ export function packAndUnitPrice(description: string, unit: string | null, price
   if (u === "l") return { packSize: "L", unit: "L", unitPrice: round4(price) }
   if (u === "ml") return { packSize: "ml", unit: "L", unitPrice: round4(price * 1000) }
   const label = COUNT_LABEL[u] ?? (u || "each")
+  // "Sunny Queen Free Range trays Large 50g 15 dozen": 50 g is the egg's
+  // grade, not the tray's weight (it priced eggs at $1,500 a kg). A count in
+  // dozens prices each one.
+  const dozen = description.match(/(\d+(?:\.\d+)?)\s*doz(?:en)?\b/i)
+  if (dozen && Number(dozen[1]) > 0) {
+    return { packSize: label, unit: "each", unitPrice: round4(price / (Number(dozen[1]) * 12)) }
+  }
   const pack = parsePackSize(description)
   if (pack && pack.qty > 0 && (pack.unit === "kg" || pack.unit === "l")) {
     return { packSize: label, unit: pack.unit === "kg" ? "kg" : "L", unitPrice: round4(price / pack.qty) }

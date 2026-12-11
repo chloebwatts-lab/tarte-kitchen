@@ -13,6 +13,7 @@ import { orderEmailSnapshot } from "@/lib/orders/order-email"
 import { findOrCreateTodayDraftOrder } from "@/lib/actions/order-checklist"
 import { isManagerAuthed } from "@/lib/manager-auth"
 import { loadOrderInsights, type InsightItem, type OrderInsights, type SupplierOrderInfo } from "@/lib/ordering/insights"
+import type { OtherPrice } from "@/lib/ordering/other-suppliers"
 import {
   emailOrderTarget,
   isEmailAddress,
@@ -136,6 +137,19 @@ export type DeptFormRow = {
   weekly: number | null
   /** Plain-words flags: the sheet says another supplier, cheaper elsewhere, dearer pack. */
   flags: string[]
+  /**
+   * Managers only. `packPrice` is what we were last charged when an invoice
+   * says so (Chloe, 12 Dec 2026: "updated to what they are charging and keep
+   * in brackets what was quoted"); `quoted` is then the order-form price it
+   * replaced, null for an invoice-priced item (it has no quote).
+   */
+  quoted: number | null
+  /** The invoice date `packPrice` is from, when it is from an invoice. */
+  chargedOn: string | null
+  /** Per kg / L / each of `packPrice`, null when the item has no unit price. */
+  perUnit: { price: number; unit: string } | null
+  /** The same product at other suppliers, cheapest first: green cheaper, red dearer than ours. */
+  others: OtherPrice[]
 }
 
 /** What the order pages need about each supplier to show the money and the delivery day. */
@@ -397,22 +411,40 @@ export async function getDeptForm(params: {
     ? (await db.approvedSupplierItem.findMany({ where: { id: { in: strays } }, include: { supplier: { select: { id: true, name: true } } } })).map((it) => ({ ...it, resolvedDept: dept }))
     : []
   const mine = [...items.filter((it) => it.resolvedDept === dept || onOrder.has(it.id)), ...extra]
+  // The suppliers we chose not to use, for the price comparison beside each line (managers only).
+  const switchedOff = showPrices
+    ? await db.approvedSupplierItem
+        .findMany({ where: { active: false, priceSource: "FORM" }, include: { supplier: { select: { id: true, name: true } } } })
+        .catch(() => [])
+    : []
   const insights = await safeInsights({
     venue,
     items: items.map(toInsightItem),
     rowIds: mine.map((it) => it.id),
     withMoney: showPrices,
+    compareAlso: switchedOff.map((it) => ({ ...toInsightItem({ ...it, resolvedDept: dept }), active: false })),
   })
 
   const rows: DeptFormRow[] = mine
     .map((it) => {
       const line = lineByItem.get(it.id)
       const ins = insights?.rows[it.id]
+      const stored = Number(it.packPrice)
+      const charged = showPrices ? (ins?.charged ?? null) : null
+      const isInvoiceItem = it.priceSource === "INVOICE"
+      // An invoice-priced item already carries its latest invoice; a newer one this week wins.
+      const useCharged = !!charged && (!isInvoiceItem || !it.priceDate || charged.date >= it.priceDate.toISOString().slice(0, 10))
+      const price = useCharged && charged ? charged.pack : stored
+      const unitPrice = useCharged && charged ? charged.unit : it.unitPrice == null ? null : Number(it.unitPrice)
       return {
         approvedItemId: it.id,
         name: it.name,
         packSize: it.packSize,
-        packPrice: showPrices ? Number(it.packPrice) : 0,
+        packPrice: showPrices ? price : 0,
+        quoted: showPrices && useCharged && !isInvoiceItem ? stored : null,
+        chargedOn: showPrices ? (useCharged && charged ? charged.date : isInvoiceItem && it.priceDate ? it.priceDate.toISOString().slice(0, 10) : null) : null,
+        perUnit: showPrices && unitPrice != null && unitPrice > 0 && it.unit ? { price: Math.round(unitPrice * 100) / 100, unit: it.unit } : null,
+        others: showPrices ? (ins?.others ?? []) : [],
         unit: it.unit,
         category: it.category,
         supplierId: it.supplier.id,

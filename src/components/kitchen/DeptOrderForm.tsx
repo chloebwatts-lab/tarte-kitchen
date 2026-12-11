@@ -335,9 +335,20 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
                       </div>
                       {showPrices ? (
                         <div className="mt-0.5 text-[13px] text-[var(--tk-ink-soft)] tabular-nums">
-                          ${row.packPrice.toFixed(2)} {row.priceSource === "INVOICE" ? perPack(row.packSize) : "a pack"}
-                          {row.priceSource === "INVOICE" && row.priceDate ? (
-                            <span title="The last price we were charged, not a quote"> · invoice price {shortDate(row.priceDate)}</span>
+                          <span className="font-semibold text-[var(--tk-charcoal)]">${row.packPrice.toFixed(2)}</span>{" "}
+                          {row.priceSource === "INVOICE" ? perPack(row.packSize) : "a pack"}
+                          {/* What we are being charged, with the quote it replaced in brackets (Chloe, 12 Dec 2026). */}
+                          {row.quoted != null ? (
+                            Math.abs(row.quoted - row.packPrice) < 0.005 ? (
+                              <span> (as quoted)</span>
+                            ) : (
+                              <span> (quoted ${row.quoted.toFixed(2)})</span>
+                            )
+                          ) : null}
+                          {row.chargedOn ? (
+                            <span title="What our latest invoice charged"> · invoiced {shortDate(row.chargedOn)}</span>
+                          ) : row.priceSource === "FORM" ? (
+                            <span title="Not on an invoice lately: the supplier's quote"> · quote</span>
                           ) : null}
                           {qty > 0
                             ? ` · $${(qty * row.packPrice).toFixed(2)}`
@@ -349,6 +360,7 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
                           {row.enteredBy}
                         </div>
                       ) : null}
+                      {showPrices && row.others.length > 0 ? <OtherPrices row={row} /> : null}
                       <UsualLine
                         row={row}
                         qty={qty}
@@ -830,6 +842,53 @@ function perPack(packSize: string | null): string {
   if (!p) return "a pack"
   if (p === "each") return "each"
   return `a ${p}`
+}
+
+// Chloe, 12 Dec 2026: other suppliers "in red or green based on who is more or less".
+const CHEAPER = "#1f7a4d"
+const DEARER = "#b3261e"
+
+function perWords(unit: string): string {
+  const u = unit.trim().toLowerCase()
+  if (u === "kg") return "a kg"
+  if (u === "l" || u === "lt" || u === "litre") return "a litre"
+  if (u === "ea" || u === "each") return "each"
+  return `a ${u}`
+}
+
+function money(n: number): string {
+  return n < 1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`
+}
+
+/**
+ * The same product at other suppliers: green when cheaper than ours, red
+ * when dearer, plain when the same or when the two cannot be compared (an
+ * egg box whose size the invoice does not give).
+ */
+function OtherPrices({ row }: { row: DeptFormRow }) {
+  const compared = row.others.some((o) => o.pct != null)
+  return (
+    <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[13px] leading-snug tabular-nums">
+      {compared && row.perUnit ? (
+        <span className="text-[var(--tk-ink-soft)]">
+          Ours {money(row.perUnit.price)} {perWords(row.perUnit.unit)}
+        </span>
+      ) : null}
+      {row.others.map((o) => {
+        const color = o.pct == null ? "var(--tk-ink-soft)" : o.pct <= -0.5 ? CHEAPER : o.pct >= 0.5 ? DEARER : "var(--tk-charcoal)"
+        return (
+          <span
+            key={o.supplier}
+            className="font-semibold"
+            style={{ color }}
+            title={`${o.name}. ${o.invoiced ? "Their latest invoice to us" : "Their quote"}${o.pct != null && Math.abs(o.pct) >= 0.5 ? `, ${Math.abs(o.pct)}% ${o.pct < 0 ? "cheaper" : "dearer"} than ours` : ""}.`}
+          >
+            {o.supplier} {money(o.price)} {o.per}
+          </span>
+        )
+      })}
+    </div>
+  )
 }
 
 function shortDate(iso: string): string {

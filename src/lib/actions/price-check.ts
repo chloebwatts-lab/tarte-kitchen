@@ -3,135 +3,103 @@
 import { assertFullManager } from "@/lib/manager-auth"
 import { assertPage } from "@/lib/tier-auth"
 import { db } from "@/lib/db"
+import { groupPrices, lineMatches, searchWords, suppliersForKind, type ItemPrices, type PriceLine, type PriceVenue } from "@/lib/price-check/group"
 
 /**
  * Price check for the staff area. Answers "what do we pay for X, and is it
  * different across the venues?" straight off the invoices we've already
- * ingested. One row per ingredient + venue + supplier, showing the most
- * recent price we were actually charged and when.
+ * ingested. One row per item + venue + supplier, showing the most recent
+ * price we were actually charged and when.
+ *
+ * Every invoice line counts, linked to a recipe ingredient or not (12 Dec
+ * 2026: paper cups and eggs never showed). The search and grouping are in
+ * src/lib/price-check/group.ts.
  *
  * Prices here are supplier buy prices, which Chloe is fine having on the
  * open staff tier (2026-09-18). No sell prices, margins or totals.
  */
 
-export type VenuePriceRow = {
-  venue: "BURLEIGH" | "BEACH_HOUSE" | "TEA_GARDEN"
-  supplier: string | null
-  unitPrice: number
-  unit: string | null
-  lastSeen: string // ISO date
-  lastDescription: string // exact line as it read on the invoice
-}
-
-export type IngredientPrices = {
-  ingredientId: string
-  name: string
-  rows: VenuePriceRow[]
-  /** True when two venues' latest like-for-like price differs. */
-  varies: boolean
-  cheapest: VenuePriceRow | null
-  dearest: VenuePriceRow | null
-}
+/** The page's result type: one item and its latest price per venue and supplier. */
+export type IngredientPrices = ItemPrices
 
 type Raw = {
-  ingredientId: string
-  ingredientName: string
-  venue: "BURLEIGH" | "BEACH_HOUSE" | "TEA_GARDEN"
+  ingredientId: string | null
+  ingredientName: string | null
+  venue: PriceVenue
+  supplierId: string | null
   supplier: string | null
-  unitPrice: string
+  description: string
+  productCode: string | null
   unit: string | null
-  lastSeen: Date
-  lastDescription: string
+  unitPrice: string | null
+  quantity: string | null
+  lineTotal: string | null
+  invoiceDate: Date
 }
 
-/**
- * Latest charged price per (ingredient, venue, supplier). Real venues only
- * (BOTH/legacy rows are folded in by mapping, but we filter to the three
- * trading venues here). Matches on the mapped ingredient name so the many
- * raw spellings ("Avocados", "AVOCADO HASS #20 TRAY") collapse to one item.
- */
+const BAD_STATUS = ["ERROR", "STATEMENT", "DUPLICATE", "ORDER_CONFIRMATION", "REJECTED"]
+
 export async function searchPrices(query: string): Promise<IngredientPrices[]> {
   await assertFullManager()
   await assertPage("/kitchen/prices")
   const q = query.trim()
   if (q.length < 2) return []
+  const words = searchWords(q).slice(0, 6)
+  if (words.length === 0) return []
+  const kindSuppliers = suppliersForKind(q)
 
+  // Every word somewhere in the ingredient, the description or the supplier;
+  // or a supplier found by its kind ("eggs"). Params: $1 bad statuses, $2
+  // kind suppliers, $3.. one per word.
+  const hay = `(coalesce(ing.name, '') || ' ' || li.description || ' ' || coalesce(s.name, inv."supplierName", ''))`
+  const wordSql = words.map((_, i) => `${hay} ILIKE $${i + 3}`).join(" AND ")
   const rows = await db.$queryRawUnsafe<Raw[]>(
     `
-    SELECT DISTINCT ON (li."ingredientId", inv.venue, s.name)
-      li."ingredientId"        AS "ingredientId",
-      ing.name                 AS "ingredientName",
-      inv.venue                AS venue,
-      s.name                   AS supplier,
-      li."unitPrice"           AS "unitPrice",
-      li.unit                  AS unit,
-      inv."invoiceDate"        AS "lastSeen",
-      li.description           AS "lastDescription"
+    SELECT
+      li."ingredientId"                       AS "ingredientId",
+      ing.name                                AS "ingredientName",
+      inv.venue                               AS venue,
+      inv."supplierId"                        AS "supplierId",
+      coalesce(s.name, inv."supplierName")    AS supplier,
+      li.description                          AS description,
+      li."productCode"                        AS "productCode",
+      li.unit                                 AS unit,
+      li."unitPrice"                          AS "unitPrice",
+      li.quantity                             AS quantity,
+      li."lineTotal"                          AS "lineTotal",
+      inv."invoiceDate"                       AS "invoiceDate"
     FROM "InvoiceLineItem" li
     JOIN "Invoice" inv ON inv.id = li."invoiceId"
-    JOIN "Ingredient" ing ON ing.id = li."ingredientId"
+    LEFT JOIN "Ingredient" ing ON ing.id = li."ingredientId"
     LEFT JOIN "Supplier" s ON s.id = inv."supplierId"
-    WHERE li."ingredientId" IS NOT NULL
-      AND li."unitPrice" IS NOT NULL
-      AND inv.venue IN ('BURLEIGH','BEACH_HOUSE','TEA_GARDEN')
-      AND (ing.name ILIKE $1 OR li.description ILIKE $1)
-    ORDER BY li."ingredientId", inv.venue, s.name, inv."invoiceDate" DESC NULLS LAST
+    WHERE inv.venue IN ('BURLEIGH','BEACH_HOUSE','TEA_GARDEN')
+      AND inv."invoiceDate" IS NOT NULL
+      AND inv.status::text <> ALL($1::text[])
+      AND (li."unitPrice" > 0 OR li."lineTotal" > 0)
+      AND ((${wordSql}) OR coalesce(s.name, inv."supplierName") = ANY($2::text[]))
+    ORDER BY inv."invoiceDate" DESC
+    LIMIT 4000
     `,
-    `%${q}%`
+    BAD_STATUS,
+    kindSuppliers,
+    ...words.map((w) => `%${w}%`)
   )
 
-  const byIngredient = new Map<string, IngredientPrices>()
-  for (const r of rows) {
-    let item = byIngredient.get(r.ingredientId)
-    if (!item) {
-      item = {
-        ingredientId: r.ingredientId,
-        name: r.ingredientName,
-        rows: [],
-        varies: false,
-        cheapest: null,
-        dearest: null,
-      }
-      byIngredient.set(r.ingredientId, item)
-    }
-    item.rows.push({
+  const lines: PriceLine[] = rows
+    .map((r) => ({
+      ingredientId: r.ingredientId,
+      ingredientName: r.ingredientName,
       venue: r.venue,
+      supplierId: r.supplierId,
       supplier: r.supplier,
-      unitPrice: Number(r.unitPrice),
+      description: r.description,
+      productCode: r.productCode,
       unit: r.unit,
-      lastSeen: new Date(r.lastSeen).toISOString(),
-      lastDescription: r.lastDescription,
-    })
-  }
-
-  const items = [...byIngredient.values()]
-  for (const item of items) {
-    item.rows.sort(
-      (a, b) => a.unitPrice - b.unitPrice || a.venue.localeCompare(b.venue)
-    )
-    item.cheapest = item.rows[0] ?? null
-    item.dearest = item.rows[item.rows.length - 1] ?? null
-    // "Varies" only when the same unit is being compared, so we don't flag a
-    // per-kg line against a per-tray line as a difference.
-    const byUnit = new Map<string, number[]>()
-    for (const row of item.rows) {
-      const key = (row.unit ?? "").toLowerCase()
-      const list = byUnit.get(key) ?? []
-      list.push(row.unitPrice)
-      byUnit.set(key, list)
-    }
-    item.varies = [...byUnit.values()].some(
-      (prices) => Math.max(...prices) - Math.min(...prices) > 0.01
-    )
-  }
-
-  // Best matches first: exact-ish name hits, then by how many venues we have.
-  const ql = q.toLowerCase()
-  items.sort((a, b) => {
-    const aExact = a.name.toLowerCase().includes(ql) ? 0 : 1
-    const bExact = b.name.toLowerCase().includes(ql) ? 0 : 1
-    return aExact - bExact || b.rows.length - a.rows.length
-  })
-
-  return items.slice(0, 40)
+      unitPrice: r.unitPrice == null ? null : Number(r.unitPrice),
+      quantity: r.quantity == null ? null : Number(r.quantity),
+      lineTotal: r.lineTotal == null ? null : Number(r.lineTotal),
+      invoiceDate: new Date(r.invoiceDate),
+    }))
+    .filter((l) => lineMatches(l, words, kindSuppliers))
+  return groupPrices(lines, q, 40, kindSuppliers)
 }

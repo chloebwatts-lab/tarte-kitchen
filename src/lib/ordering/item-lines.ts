@@ -31,11 +31,23 @@ export interface QtyLine {
   qty: number
 }
 
-export function linesByItem(items: ItemForLines[], lines: InvoiceItemLine[]): Map<string, QtyLine[]> {
-  const out = new Map<string, QtyLine[]>()
+type Product = { supplierId: string; supplierName: string; key: string; descriptions: Set<string>; latest: InvoiceItemLine; lines: QtyLine[] }
+
+/**
+ * Each item's invoiced products, with the price basis for an order-form
+ * match: `ratio` is the latest billed price over the quoted price it was
+ * matched on (pack or per kg / L), null for an invoice-priced item (its
+ * product is the item itself).
+ */
+function matchProducts(items: ItemForLines[], lines: InvoiceItemLine[]): Map<string, Array<{ p: Product; ratio: number | null }>> {
+  const out = new Map<string, Array<{ p: Product; ratio: number | null }>>()
+  const add = (id: string, m: { p: Product; ratio: number | null }) => {
+    const arr = out.get(id)
+    if (arr) arr.push(m)
+    else out.set(id, [m])
+  }
 
   // The supplier's invoiced products, one group per product code / description.
-  type Product = { supplierId: string; supplierName: string; key: string; descriptions: Set<string>; latest: InvoiceItemLine; lines: QtyLine[] }
   const products = new Map<string, Product>()
   for (const l of lines) {
     if (!((l.quantity ?? 0) > 0) || isChargeLine(l)) continue
@@ -53,7 +65,7 @@ export function linesByItem(items: ItemForLines[], lines: InvoiceItemLine[]): Ma
     if (it.priceSource !== "INVOICE" || !it.invoiceKey) continue
     const p = products.get(`${it.supplierId}|${it.invoiceKey}`)
     if (!p) continue
-    out.set(it.id, [...p.lines])
+    add(it.id, { p, ratio: null })
     claimed.add(`${it.supplierId}|${it.invoiceKey}`)
   }
 
@@ -72,11 +84,59 @@ export function linesByItem(items: ItemForLines[], lines: InvoiceItemLine[]): Ma
     if (price == null) continue
     const m = matchQuote({ supplierName: quotes[0].supplierName, description: [...p.descriptions], billedUnit: p.latest.unit, billedPrice: price }, quotes)
     if (!m) continue
-    const arr = out.get(m.quote.id) ?? []
-    arr.push(...p.lines)
-    out.set(m.quote.id, arr)
+    add(m.quote.id, { p, ratio: m.ratio })
   }
   return out
+}
+
+export function linesByItem(items: ItemForLines[], lines: InvoiceItemLine[]): Map<string, QtyLine[]> {
+  const out = new Map<string, QtyLine[]>()
+  for (const [id, ms] of matchProducts(items, lines)) out.set(id, ms.flatMap((m) => m.p.lines))
+  return out
+}
+
+/** What an item was last charged, from its invoices. */
+export interface ChargedPrice {
+  /** Price of one order pack as charged (line total over quantity). */
+  pack: number
+  /** The same per kg / L / count unit of the item, when the item has one. */
+  unit: number | null
+  /** Invoice date of that line. */
+  date: Date
+}
+
+/**
+ * Each item's latest charged price, matched the same way as its usual
+ * (linesByItem). An order-form item's price is read on the basis its
+ * invoice was matched on, so a cheese billed per kg comes back as a pack
+ * price and a per kg price that both line up with the quote.
+ */
+export function chargedPriceByItem(items: ItemForLines[], lines: InvoiceItemLine[]): Map<string, ChargedPrice> {
+  const byId = new Map(items.map((it) => [it.id, it]))
+  const out = new Map<string, ChargedPrice>()
+  for (const [id, ms] of matchProducts(items, lines)) {
+    const it = byId.get(id)
+    if (!it) continue
+    const latest = ms.reduce((a, b) => (b.p.latest.invoiceDate.getTime() > a.p.latest.invoiceDate.getTime() ? b : a))
+    const billed = effectivePrice(latest.p.latest)
+    if (billed == null || !(billed > 0)) continue
+    let pack: number
+    let unit: number | null
+    if (latest.ratio == null) {
+      // An invoice-priced item: its pack is the billed unit.
+      pack = billed
+      unit = it.unitPrice != null && it.packPrice > 0 ? (billed * it.unitPrice) / it.packPrice : null
+    } else {
+      pack = it.packPrice * latest.ratio
+      unit = it.unitPrice != null ? it.unitPrice * latest.ratio : null
+    }
+    out.set(id, { pack: round2(pack), unit: unit == null ? null : Math.round(unit * 10000) / 10000, date: latest.p.latest.invoiceDate })
+  }
+  return out
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100
 }
 
 /**

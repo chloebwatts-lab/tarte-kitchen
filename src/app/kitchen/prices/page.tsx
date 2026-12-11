@@ -32,9 +32,8 @@ export default async function KitchenPricesPage() {
           Price check
         </div>
         <p className="mt-2 max-w-2xl text-[16px] leading-snug text-[var(--tk-ink-soft)]">
-          What we last paid for an ingredient, at each venue, and who from.
-          Straight off our invoices. Handy for spotting when one venue is
-          paying more than the other for the same thing.
+          What we last paid for anything we buy, at each venue, and who from.
+          Straight off our invoices.
         </p>
       </div>
 

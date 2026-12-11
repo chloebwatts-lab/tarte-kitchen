@@ -8,7 +8,7 @@ import type { RankedRow } from "@/lib/preferred-supplier"
 import type { SheetRow } from "@/lib/where-to-order/sheet"
 import { WhereToOrderSheet, sheetMatches } from "./WhereToOrderSheet"
 
-const QUICK = ["Mozzarella", "Cream cheese", "Caster sugar", "Olive oil", "Butter", "Condensed milk", "Chips"]
+const QUICK = ["Mozzarella", "Cream cheese", "Caster sugar", "Olive oil", "Butter", "Eggs", "Paper cups"]
 
 const SUPPLIER_COLOR: Record<string, string> = {
   Bidfood: "#c8102e",
@@ -32,12 +32,17 @@ function Price({ row }: { row: RankedRow }) {
       </div>
       {row.unitPrice != null && row.unit && (
         <div className="text-[12px] text-[var(--tk-ink-soft)]">
-          {money(row.unitPrice)} per {row.unit}
+          {money(row.unitPrice)} {row.unit === "each" ? "each" : `per ${row.unit}`}
         </div>
       )}
       {row.rebatePct > 0 && (
         <div className="text-[11px] text-[var(--tk-ink-mute)]">
           {money(row.netPackPrice)} after {row.rebatePct}% rebate
+        </div>
+      )}
+      {row.priceSource === "INVOICE" && (
+        <div className="text-[11px] text-[var(--tk-ink-mute)]">
+          our invoice{row.priceDate ? ` ${new Date(`${row.priceDate}T00:00:00Z`).toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: "UTC" })}` : ""}
         </div>
       )}
     </div>
@@ -166,10 +171,10 @@ export function PreferredSupplier({ sheet = [], sheetDate = "" }: { sheet?: Shee
 
       {searched && !isPending && results.length === 0 && sheetHits === 0 && (
         <div className="rounded-[20px] border border-dashed border-[var(--tk-line)] bg-white p-10 text-center">
-          <p className="text-[15px] font-semibold text-[var(--tk-charcoal)]">Nothing on the supplier forms for &ldquo;{q}&rdquo;.</p>
+          <p className="text-[15px] font-semibold text-[var(--tk-charcoal)]">Nothing we buy matches &ldquo;{q}&rdquo;.</p>
           <p className="mt-2 text-[13px] text-[var(--tk-ink-soft)]">
-            Try a shorter word (&ldquo;mozz&rdquo;, not the brand). Only Bidfood, Fermex, Provedores, Fino and Cheese Time are on the forms. For produce, bread and coffee use{" "}
-            <Link href="/kitchen/prices" className="font-semibold underline">Price check</Link>, which reads the invoices.
+            Try a shorter word (&ldquo;mozz&rdquo;, not the brand), or the supplier. What we paid at each venue is on{" "}
+            <Link href="/kitchen/prices" className="font-semibold underline">Price check</Link>, which reads every invoice.
           </p>
         </div>
       )}

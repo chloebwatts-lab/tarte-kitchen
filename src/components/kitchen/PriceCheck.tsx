@@ -15,7 +15,7 @@ const VENUE_COLOR: Record<string, string> = {
   TEA_GARDEN: "#7c3aed",
 }
 
-const QUICK = ["Avocado", "Butter", "Milk", "Salmon", "Eggs", "Flour"]
+const QUICK = ["Avocado", "Butter", "Milk", "Eggs", "Paper cups", "Flour"]
 
 function fmtDate(iso: string): string {
   const d = new Date(iso)
@@ -60,7 +60,7 @@ export function PriceCheck() {
             autoFocus
             value={query}
             onChange={(e) => onChange(e.target.value)}
-            placeholder="Search an ingredient, e.g. avocado"
+            placeholder="Search anything we buy, e.g. eggs or paper cups"
             className="w-full bg-transparent text-[17px] text-[var(--tk-charcoal)] outline-none placeholder:text-[var(--tk-ink-mute)]"
           />
           {query && (
@@ -102,7 +102,7 @@ export function PriceCheck() {
           </p>
           <p className="mt-2 text-[13px] text-[var(--tk-ink-soft)]">
             Try the plain name of the item (e.g. &ldquo;avocado&rdquo;, not a
-            brand). Only things we&apos;ve been invoiced for show up here.
+            brand), or the supplier. Only things we&apos;ve been invoiced for show up here.
           </p>
         </div>
       )}
@@ -110,7 +110,7 @@ export function PriceCheck() {
       <div className="space-y-4">
         {results.map((item) => (
           <section
-            key={item.ingredientId}
+            key={item.id}
             className="overflow-hidden rounded-[20px] border border-[var(--tk-line)] bg-white"
           >
             <div className="flex items-center justify-between gap-3 border-b border-[var(--tk-line)] px-5 py-4">

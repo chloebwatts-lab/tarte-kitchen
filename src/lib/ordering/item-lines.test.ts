@@ -58,3 +58,29 @@ test("order-form rows take the supplier's product code from its invoices, never 
   assert.equal(codes.get("pb"), "123456")
   assert.equal(codes.has("none"), false)
 })
+
+test("charged price: the latest invoice, on the basis the quote was matched on", async () => {
+  const { chargedPriceByItem } = await import("./item-lines")
+  const items = [
+    item({ id: "bu", supplierId: "bid", supplierName: "Bidfood", name: "Butter Salted (Anchor)", packPrice: 88.84, unit: "kg", unitPrice: 17.768 }),
+    // billed per kg, quoted per 4.5 kg piece
+    item({ id: "gp", supplierId: "bid", supplierName: "Bidfood", name: "Cheese Grana Padano (Alfinasovr)", packPrice: 151.88, unit: "kg", unitPrice: 33.75 }),
+    item({ id: "eg", supplierId: "kf", supplierName: "Knotsbury Farm", name: "XL CATERING", priceSource: "INVOICE", invoiceKey: "desc:xl catering", packPrice: 68 }),
+  ]
+  const lines = [
+    line({ supplierId: "bid", supplierName: "Bidfood", description: "BUTTER SALTED ANCHOR 5kg", unit: "CTN", quantity: 1, unitPrice: 88.84, lineTotal: 88.84, invoiceDate: d("2026-11-20") }),
+    line({ supplierId: "bid", supplierName: "Bidfood", description: "BUTTER SALTED ANCHOR 5kg", unit: "CTN", quantity: 2, unitPrice: 93.5, lineTotal: 187, invoiceDate: d("2026-12-09") }),
+    line({ supplierId: "bid", supplierName: "Bidfood", description: "CHEESE GRANA PADANO ALFINASOVR", unit: "KG", quantity: 4.6, unitPrice: 35, lineTotal: 161, invoiceDate: d("2026-12-02") }),
+    line({ supplierId: "kf", supplierName: "Knotsbury Farm", description: "XL CATERING", unit: "ea", quantity: 10, unitPrice: 68, lineTotal: 680, invoiceDate: d("2026-12-12") }),
+  ]
+  const m = chargedPriceByItem(items, lines)
+  const bu = m.get("bu")!
+  assert.equal(bu.pack, 93.5)
+  assert.equal(bu.unit, 18.7)
+  assert.equal(bu.date.toISOString().slice(0, 10), "2026-12-09")
+  const gp = m.get("gp")!
+  assert.equal(gp.unit, 35)
+  assert.equal(gp.pack, 157.51) // 151.88 x 35 / 33.75
+  assert.equal(m.get("eg")!.pack, 68)
+  assert.equal(m.get("eg")!.unit, null)
+})

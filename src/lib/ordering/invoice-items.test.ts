@@ -110,6 +110,8 @@ test("per kg / per litre from the unit or the description, else the count unit",
   assert.deepEqual(packAndUnitPrice("2L LACTOSE FREE FULL CREAM MILK", "ea", 5.02), { packSize: "each", unit: "L", unitPrice: 2.51 })
   assert.deepEqual(packAndUnitPrice("BROCCOLINI CARTON (3KG)", "carton", 32.35), { packSize: "carton", unit: "kg", unitPrice: 10.7833 })
   assert.deepEqual(packAndUnitPrice("Avocados", "tray", 51.2), { packSize: "tray", unit: "tray", unitPrice: null })
+  // the egg grade is not the tray's weight: 15 dozen = 180 eggs
+  assert.deepEqual(packAndUnitPrice("Sunny Queen Free Range trays Large 50g 15 dozen", "tray", 75), { packSize: "tray", unit: "each", unitPrice: 0.4167 })
   assert.deepEqual(packAndUnitPrice("Herbs - Dill", "bun", 5.26), { packSize: "bunch", unit: "bunch", unitPrice: null })
 })
 

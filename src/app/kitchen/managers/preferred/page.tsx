@@ -24,7 +24,8 @@ export default async function PreferredSupplierPage() {
         <p className="mt-2 max-w-2xl text-[16px] leading-snug text-[var(--tk-ink-soft)]">
           Type a product. You get the supplier and pack we agreed to buy it from, and the
           dearer options we chose not to, with the difference per kilo or litre. Prices are the
-          approved order-form prices ex GST. What we were actually charged is on{" "}
+          approved order-form prices ex GST; suppliers with no form (eggs, produce, meat, bread)
+          show our latest invoice. What we were actually charged at each venue is on{" "}
           <Link href="/kitchen/prices" className="font-semibold underline">Price check</Link>.
           Our list of the biggest buys is below; the invoices are checked against it every Wednesday.
         </p>
