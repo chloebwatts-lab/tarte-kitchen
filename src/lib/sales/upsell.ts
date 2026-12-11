@@ -365,12 +365,29 @@ export function matchHours(squareNames: string[], hoursByTimesheetName: Map<stri
     const rivals = people.filter((q) => !out.has(q.name) && q.t.length >= 2 && surname(q.t) === surname(p.t) && hits.some((s) => near(q.t, s.t)))
     if (hits.length === 1 && rivals.length === 1) take(p, hits[0])
   }
+  // Same first name and a surname one or two letters off: a typo on one
+  // side ("Shilah Berkis" on Square, "Shilah Bekiris" in Shifts).
+  const typo = (a: string, b: string) => a[0] === b[0] && letterDiff(a, b) <= 2
+  for (const p of people) {
+    if (out.has(p.name) || p.t.length < 2) continue
+    const hits = sheet.filter((s) => !s.used && s.t.length >= 2 && s.t[0] === p.t[0] && typo(surname(s.t), surname(p.t)))
+    const rivals = people.filter((q) => !out.has(q.name) && q.t.length >= 2 && q.t[0] === p.t[0] && hits.some((s) => typo(surname(s.t), surname(q.t))))
+    if (hits.length === 1 && rivals.length === 1) take(p, hits[0])
+  }
   for (const s of sheet) {
     if (s.used || s.t.length !== 1) continue
     const hits = people.filter((p) => !out.has(p.name) && p.t[0] === s.t[0])
     if (hits.length === 1) take(hits[0], s)
   }
   return out
+}
+
+/** Letters in one word and not the other, counting repeats: "berkis" and "bekiris" differ by one, "madden" and "mason" by five. */
+function letterDiff(a: string, b: string): number {
+  const n = new Map<string, number>()
+  for (const c of a) n.set(c, (n.get(c) ?? 0) + 1)
+  for (const c of b) n.set(c, (n.get(c) ?? 0) - 1)
+  return [...n.values()].reduce((t, v) => t + Math.abs(v), 0)
 }
 
 /** Attach hours to a board and re-rank it by units per hour worked. */

@@ -281,3 +281,12 @@ test("a paid topping on a standalone side is still one side; a free bread choice
   const { rows } = computeUpsell(orders, [pay("p1", "s1", "Register 1", "baily")], (id) => (id ? C[id] : undefined), who, DEFAULT_GROUPS)
   assert.deepEqual(rows.find((r) => r.groupKey === "sides")!.breakdown, { Fries: 1 })
 })
+
+test("matchHours: same first name and a surname typo matches; a different surname or two candidates does not", () => {
+  const m = matchHours(["Shilah Berkis", "Georgia Madden", "Ella Wod", "Ella Wood"], new Map([["Shilah Bekiris", 6], ["Georgia Mason", 7], ["Ella Woods", 5]]))
+  assert.equal(m.get("Shilah Berkis"), 6)
+  assert.equal(m.get("Georgia Madden"), undefined)
+  // Two Ellas could be Ella Woods: nobody gets those hours
+  assert.equal(m.get("Ella Wod"), undefined)
+  assert.equal(m.get("Ella Wood"), undefined)
+})
