@@ -8,7 +8,7 @@ import {
   cleanSuggestion,
   exportOpenText,
   isOpenSuggestion,
-  mayManageSuggestions,
+  mayUseSuggestions,
   maySeeSuggestion,
   screenLabel,
   sortSuggestions,
@@ -60,12 +60,13 @@ test("cleanReply: tidy, blank allowed, too long is null", () => {
   assert.equal(cleanReply("z".repeat(REPLY_MAX + 1)), null)
 })
 
-test("only owners and managers manage the list", () => {
-  assert.equal(mayManageSuggestions("OWNER"), true)
-  assert.equal(mayManageSuggestions("MANAGER"), true)
-  assert.equal(mayManageSuggestions("SUPERVISOR"), false)
-  assert.equal(mayManageSuggestions("STAFF"), false)
-  assert.equal(mayManageSuggestions(null), false)
+test("only Shawna and Chloe have Suggest a change (Shawna, 11 Dec 2026)", () => {
+  assert.equal(mayUseSuggestions({ role: "OWNER", last: "Pate" }), true)
+  assert.equal(mayUseSuggestions({ role: "OWNER", last: "Watts" }), true)
+  assert.equal(mayUseSuggestions({ role: "MANAGER", last: "Smith" }), false)
+  assert.equal(mayUseSuggestions({ role: "OWNER", last: "Smith" }), false)
+  assert.equal(mayUseSuggestions({ role: "STAFF", last: "Pate" }), false)
+  assert.equal(mayUseSuggestions(null), false)
 })
 
 test("one suggestion is seen by owners and managers, or by the person who sent it", () => {

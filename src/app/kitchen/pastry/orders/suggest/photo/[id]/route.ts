@@ -6,8 +6,8 @@ import { maySeeSuggestion } from "@/lib/pastry-orders/suggest"
 export const dynamic = "force-dynamic"
 
 /**
- * The photo on a Pastry Orders suggestion: for owners and managers, and for
- * the person who sent it. Anyone else gets "Not found".
+ * The photo on a Pastry Orders suggestion: for Shawna and Chloe only (Shawna,
+ * 11 Dec 2026). Anyone else gets "Not found".
  */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const me = await getSuggestViewer()

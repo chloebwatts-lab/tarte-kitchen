@@ -41,14 +41,18 @@ export const isSuggestionStatus = (v: unknown): v is SuggestionStatus => typeof 
 export const isOpenSuggestion = (s: string) => s === "NEW" || s === "PLANNED"
 
 /**
- * Owners and managers see the full list and change statuses (Shawna's
- * words). Supervisors and staff see their own.
+ * Who has Suggest a change at all (Shawna, 11 Dec 2026: "it should only be
+ * available for me sorry, no one else"): Shawna, and Chloe as the owner, each
+ * on their own sign in. Exact OWNER role plus last name, the same two people
+ * as Ask Claude + changes. Everyone else sees no menu item, no list and no
+ * photos. Whoever has it sees the full list and sets status and reply.
  */
-export function mayManageSuggestions(role: string | null | undefined): boolean {
-  return role === "OWNER" || role === "MANAGER"
+const SUGGEST_PEOPLE = new Set(["pate", "watts"])
+export function mayUseSuggestions(p: { role?: string | null; last?: string | null } | null | undefined): boolean {
+  return !!p && p.role === "OWNER" && SUGGEST_PEOPLE.has((p.last ?? "").trim().toLowerCase())
 }
 
-/** One suggestion (and its photo): owners and managers, or the person who sent it. */
+/** One suggestion (and its photo): whoever manages (Shawna, Chloe), or the person who sent it. */
 export function maySeeSuggestion(viewer: { id: string; manage: boolean } | null | undefined, byId: string): boolean {
   return !!viewer && (viewer.manage || (!!viewer.id && viewer.id === byId))
 }

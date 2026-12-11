@@ -8,7 +8,7 @@ import {
   cleanReply,
   cleanSuggestion,
   exportOpenText,
-  mayManageSuggestions,
+  mayUseSuggestions,
   sortSuggestions,
   suggestionBadge,
   suggestionSubject,
@@ -40,20 +40,23 @@ const base: SuggestionLike = {
 }
 const s = (over: Partial<SuggestionLike>): SuggestionLike => ({ ...base, ...over })
 
-test("manage: exact OWNER or MANAGER only, no loose matches", () => {
-  for (const role of ["owner", "Manager", " MANAGER", "OWNER ", "", "ADMIN", undefined, null]) {
-    assert.equal(mayManageSuggestions(role), false, `role ${JSON.stringify(role)} must not manage`)
+test("use: exact OWNER role and Shawna's or Chloe's last name, no loose matches", () => {
+  for (const role of ["owner", "Owner", " OWNER", "OWNER ", "", "ADMIN", "MANAGER", undefined, null]) {
+    assert.equal(mayUseSuggestions({ role, last: "Pate" }), false, `role ${JSON.stringify(role)} must not have it`)
   }
+  for (const last of ["Paterson", "pat", "", "Watt", "Pate Smith", undefined, null]) {
+    assert.equal(mayUseSuggestions({ role: "OWNER", last }), false, `last ${JSON.stringify(last)} must not have it`)
+  }
+  assert.equal(mayUseSuggestions({ role: "OWNER", last: "  PATE " }), true)
 })
 
-test("manage: supervisors run Pastry Orders but do not manage suggestions", () => {
+test("use: no other manager, supervisor or staff member has it (Shawna, 11 Dec 2026)", () => {
   const roles: PersonRole[] = ["OWNER", "MANAGER", "SUPERVISOR", "STAFF"]
-  const manage = roles.filter((r) => mayManageSuggestions(r))
-  assert.deepEqual(manage, ["OWNER", "MANAGER"])
-  // Pastry Orders' own manager actions let a supervisor in; this list must not
-  // be "simplified" to isManagerRole.
+  assert.deepEqual(roles.filter((r) => mayUseSuggestions({ role: r, last: "Pate" })), ["OWNER"])
+  assert.deepEqual(roles.filter((r) => mayUseSuggestions({ role: r, last: "Nguyen" })), [])
+  // Pastry Orders' own manager actions let a supervisor in; this check must
+  // not be "simplified" to isManagerRole.
   assert.equal(isManagerRole("SUPERVISOR"), true)
-  assert.equal(mayManageSuggestions("SUPERVISOR"), false)
 })
 
 test("cleanSuggestion: a hostile post cannot set who sent it, the status or the reply", () => {

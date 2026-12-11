@@ -1,9 +1,9 @@
 "use server"
 
 /**
- * Suggest a change, in Pastry Orders (Shawna, 9 Dec 2026). Anyone signed in
- * sends one; owners and managers see them all, set the status and reply;
- * everyone else sees their own and the reply. There is no delete: closed
+ * Suggest a change, in Pastry Orders (Shawna, 9 Dec 2026). Since 11 Dec 2026
+ * only Shawna and Chloe have it (getSuggestViewer is null for everyone else);
+ * they see them all, set the status and reply. There is no delete: closed
  * ones stay as history. Rules and wording in src/lib/pastry-orders/suggest.ts.
  */
 import { revalidatePath } from "next/cache"

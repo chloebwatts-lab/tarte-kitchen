@@ -1,10 +1,11 @@
 import { getPerson, isOwnerSession } from "@/lib/person-session"
-import { mayManageSuggestions } from "./suggest"
+import { mayUseSuggestions } from "./suggest"
 
 /**
- * Who is looking at Pastry Orders suggestions: the person signed in (their
- * own name goes on what they send), or the office login, which counts as an
- * owner. `manage` = sees every suggestion and sets status and reply.
+ * Who is looking at Pastry Orders suggestions: Shawna or Chloe on their own
+ * sign in (their name goes on what they send), or the office login (Chloe).
+ * Anyone else signed in gets null: no form, no list, no photos (Shawna,
+ * 11 Dec 2026). `manage` = sees every suggestion and sets status and reply.
  */
 export interface SuggestViewer {
   id: string
@@ -14,7 +15,7 @@ export interface SuggestViewer {
 
 export async function getSuggestViewer(): Promise<SuggestViewer | null> {
   const p = await getPerson()
-  if (p) return { id: p.id, name: p.name, manage: mayManageSuggestions(p.role) }
+  if (p) return mayUseSuggestions(p) ? { id: p.id, name: p.name, manage: true } : null
   if (await isOwnerSession()) return { id: "office", name: "Office", manage: true }
   return null
 }

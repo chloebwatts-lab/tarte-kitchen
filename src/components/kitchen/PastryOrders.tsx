@@ -202,13 +202,16 @@ export function PastryOrders({
   initialQuery,
   initialPanel = null,
   newSuggestions = null,
+  canSuggest = false,
 }: {
   board: PastryBoard
   initialQuery: string
   /** ?panel=requests or ?panel=suggest opens that sheet straight away. */
   initialPanel?: "requests" | "suggest" | null
-  /** Owners and managers: New suggestions, for the menu badge. Null for everyone else. */
+  /** Shawna and Chloe: New suggestions, for the menu badge. Null for everyone else. */
   newSuggestions?: { fresh: number; urgent: number } | null
+  /** Suggest a change and its list: Shawna and Chloe only (Shawna, 11 Dec 2026). */
+  canSuggest?: boolean
 }) {
   const router = useRouter()
   const [pending, start] = useTransition()
@@ -501,10 +504,12 @@ export function PastryOrders({
                 Print this view
               </button>
               <button onClick={() => setPanel("alerts")}>Phone alerts</button>
-              <button onClick={() => setPanel("suggest")}>Suggest a change</button>
-              <button onClick={() => setPanel("requests")}>
-                {newSuggestions ? `Change requests${freshSuggestions ? ` (${freshSuggestions} new)` : ""}` : "My suggestions"}
-              </button>
+              {canSuggest && <button onClick={() => setPanel("suggest")}>Suggest a change</button>}
+              {canSuggest && (
+                <button onClick={() => setPanel("requests")}>
+                  {newSuggestions ? `Change requests${freshSuggestions ? ` (${freshSuggestions} new)` : ""}` : "My suggestions"}
+                </button>
+              )}
               {board.me.owner && <button onClick={() => setPanel("scan")}>Scan connection</button>}
             </div>
           )}
@@ -734,7 +739,7 @@ export function PastryOrders({
       {panel === "alerts" && <AlertsSheet board={board} onClose={() => setPanel(null)} />}
       {panel === "print" && <PrintSheet today={today} venue={venue} onClose={() => setPanel(null)} onOpen={(href) => (setPanel(null), router.push(href))} />}
       {panel === "scan" && <ScanSheet onClose={() => setPanel(null)} />}
-      {panel === "suggest" && (
+      {canSuggest && panel === "suggest" && (
         <SuggestSheet
           name={board.me.name}
           screen={screen}
@@ -744,7 +749,7 @@ export function PastryOrders({
           onList={() => setPanel("requests")}
         />
       )}
-      {panel === "requests" && (
+      {canSuggest && panel === "requests" && (
         <RequestsSheet
           me={board.me.name}
           title={newSuggestions ? "Change requests" : "My suggestions"}
@@ -1123,7 +1128,7 @@ async function shrinkImage(file: File): Promise<string> {
 const TODAY_WORDS = new Intl.DateTimeFormat("en-AU", { weekday: "short", day: "numeric", month: "short", timeZone: "Australia/Brisbane" })
 
 /**
- * Suggest a change (Shawna, 9 Dec 2026): anyone signed in. What to change,
+ * Suggest a change (Shawna, 9 Dec 2026; Shawna and Chloe only from 11 Dec). What to change,
  * why, how urgent and an optional photo; the name, the day and the screen
  * they were on are filled in. Shawna is emailed each one.
  */
