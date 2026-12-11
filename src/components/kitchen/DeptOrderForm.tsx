@@ -1,9 +1,10 @@
 "use client"
 
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   FlaskConical,
   Loader2,
   Minus,
@@ -30,6 +31,10 @@ import { useRememberedName } from "@/components/kitchen/use-remembered-name"
 import { orderBudget, type OrderPart } from "@/lib/ordering/budget"
 import { aboveUsual } from "@/lib/ordering/usual"
 import { fmtQty } from "@/lib/ordering/channels"
+import { groupForForm, NO_CATEGORY, searchTokens, startOpen } from "@/lib/ordering/form-groups"
+
+/** Height of a supplier's name bar, which sticks under the search while its items scroll. */
+const HEAD_H = 68
 
 /**
  * One department's order form. Everything that department orders, across
@@ -56,6 +61,16 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
   const [result, setResult] = useState<CardActionResult | null>(null)
   const timers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const notesRef = useRef(initialForm.notes ?? "")
+  // Which suppliers are open. A long form starts closed: a chef picks the
+  // supplier (or searches) instead of scrolling past 300 items.
+  const [open, setOpen] = useState<Set<string>>(() => new Set(startOpen(initialForm.rows)))
+  // On a long form one supplier is open at a time, so the page never grows back into one endless list.
+  const oneAtATime = useMemo(() => startOpen(initialForm.rows).length === 0, [initialForm.rows])
+  const searched = useRef(false)
+  // The search bar stays on screen; an open supplier's name sticks just under it.
+  const barRef = useRef<HTMLDivElement>(null)
+  const [barH, setBarH] = useState(64)
+  const listRef = useRef<HTMLDivElement>(null)
 
   const locked = status === "APPROVED"
   // Par levels: the department head's targets. Everyone sees them, only the
@@ -70,11 +85,6 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
   // Managers only. Without the managers password the prices arrive as 0.
   const showPrices = initialForm.showPrices
   const suppliers = initialForm.suppliers
-  const supplierIdByName = useMemo(() => {
-    const m = new Map<string, string>()
-    for (const r of initialForm.rows) m.set(r.supplierName, r.supplierId)
-    return m
-  }, [initialForm.rows])
 
   // Left this week, live as quantities change: Live spend's figure, plus
   // the usual delivery each supplier's order stands in for, minus the order
@@ -104,30 +114,52 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
     return orderBudget({ leftToSpend: money.leftToSpend, stillToCome: money.stillToCome, parts, todayIdx: money.todayIdx })
   }, [money, added, suppliers])
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return rows.filter((r) => {
-      if (onlyAdded && !(r.quantity ?? 0)) return false
-      if (!q) return true
-      return (
-        r.name.toLowerCase().includes(q) ||
-        r.supplierName.toLowerCase().includes(q) ||
-        (r.category ?? "").toLowerCase().includes(q)
-      )
-    })
-  }, [rows, query, onlyAdded])
-
   // Supplier first: it's how the order actually goes out, and it stops the
   // same item from two suppliers sitting side by side looking like a dupe.
-  const groups = useMemo(() => {
-    const map = new Map<string, DeptFormRow[]>()
-    for (const r of visible) {
-      const arr = map.get(r.supplierName) ?? []
-      arr.push(r)
-      map.set(r.supplierName, arr)
+  // Inside a supplier: by kind (Dairy, Cleaning), then A to Z.
+  const filtering = searchTokens(query).length > 0 || onlyAdded
+  const groups = useMemo(() => groupForForm(rows, { query, onlyAdded }), [rows, query, onlyAdded])
+  const shownCount = groups.reduce((n, g) => n + g.shown, 0)
+
+  useEffect(() => {
+    const el = barRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setBarH(el.offsetHeight))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [locked])
+
+  // A search typed half way down a long list: bring the results up under the
+  // bar, so the first match is never hidden above the screen.
+  useEffect(() => {
+    // Not on first load: the browser puts the page back where it was.
+    if (!searched.current) {
+      searched.current = true
+      return
     }
-    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-  }, [visible])
+    const el = listRef.current
+    if (!el) return
+    if (el.getBoundingClientRect().top < (barRef.current?.offsetHeight ?? 0)) el.scrollIntoView({ block: "start" })
+  }, [query, onlyAdded])
+
+  function toggle(supplierId: string) {
+    const wasOpen = open.has(supplierId)
+    setOpen((prev) => {
+      const next = new Set(oneAtATime ? [] : prev)
+      if (wasOpen) next.delete(supplierId)
+      else next.add(supplierId)
+      return next
+    })
+    // Opening one shuts the one above it and closing a long list pulls the page up: either way,
+    // put this supplier's name at the top of the screen instead of landing somewhere random.
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`sup-${supplierId}`)
+      if (!el) return
+      const top = el.getBoundingClientRect().top
+      const bar = barRef.current?.offsetHeight ?? 0
+      if (wasOpen ? top < bar : oneAtATime) el.scrollIntoView({ block: "start" })
+    })
+  }
 
   function patch(itemId: string, p: Partial<DeptFormRow>) {
     setRows((prev) =>
@@ -281,6 +313,149 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
     }
   }
 
+  /** One item: its name, the par and the stepper. On a phone the name gets its own line. */
+  function renderRow(row: DeptFormRow, last: boolean) {
+    const qty = row.quantity ?? 0
+    return (
+                <div
+                  key={row.approvedItemId}
+                  // The scroll margins keep a box being typed in clear of the pinned bars above and the total below when the keyboard opens.
+                  className={`[&_input]:scroll-mb-28 [&_input]:scroll-mt-44 ${last ? "rounded-b-[18px]" : "border-b border-[var(--tk-line)]"}`}
+                  style={qty > 0 ? { background: "var(--tk-sage-soft)" } : undefined}
+                >
+                  <div className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[16px] font-medium leading-snug text-[var(--tk-charcoal)]">
+                        {row.name}
+                        {row.packSize ? (
+                          <span className="ml-1.5 text-[13px] font-normal text-[var(--tk-ink-soft)]">
+                            {row.packSize}
+                          </span>
+                        ) : null}
+                      </div>
+                      {showPrices ? (
+                        <div className="mt-0.5 text-[13px] text-[var(--tk-ink-soft)] tabular-nums">
+                          ${row.packPrice.toFixed(2)} {row.priceSource === "INVOICE" ? perPack(row.packSize) : "a pack"}
+                          {row.priceSource === "INVOICE" && row.priceDate ? (
+                            <span title="The last price we were charged, not a quote"> · invoice price {shortDate(row.priceDate)}</span>
+                          ) : null}
+                          {qty > 0
+                            ? ` · $${(qty * row.packPrice).toFixed(2)}`
+                            : ""}
+                          {row.enteredBy && qty > 0 ? ` · ${row.enteredBy}` : ""}
+                        </div>
+                      ) : row.enteredBy && qty > 0 ? (
+                        <div className="mt-0.5 text-[13px] text-[var(--tk-ink-soft)]">
+                          {row.enteredBy}
+                        </div>
+                      ) : null}
+                      <UsualLine
+                        row={row}
+                        qty={qty}
+                        dayLabel={suppliers[row.supplierId]?.delivery?.label ?? null}
+                        canAdd={row.ordered === 0}
+                        onAdd={(n) => {
+                          patch(row.approvedItemId, { quantity: n, enteredBy: name.trim() || row.enteredBy })
+                          persist(row, { quantity: n })
+                        }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 sm:justify-end">
+                    <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--tk-ink-mute)] sm:hidden">Par</span>
+                    {canEditPar ? (
+                      <input
+                        inputMode="numeric"
+                        value={row.par == null ? "" : String(row.par)}
+                        placeholder="–"
+                        aria-label={`Par level for ${row.name}`}
+                        onChange={(e) => changePar(row, e.target.value)}
+                        className="h-11 w-16 shrink-0 rounded-[12px] border border-dashed border-[var(--tk-line)] bg-[var(--tk-bg)] text-center text-[15px] font-semibold text-[var(--tk-charcoal)] outline-none focus:border-solid focus:border-[var(--tk-charcoal)]"
+                      />
+                    ) : (
+                      <div
+                        className="flex h-11 w-16 shrink-0 items-center justify-center rounded-[12px] bg-[var(--tk-bg)] text-[15px] font-semibold tabular-nums text-[var(--tk-ink-soft)]"
+                        aria-label={`Par level for ${row.name}: ${row.par ?? "not set"}`}
+                        title="Par level, set by the department head"
+                      >
+                        {row.par ?? "–"}
+                      </div>
+                    )}
+                    </div>
+
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => bump(row, -1)}
+                          disabled={qty === 0}
+                          className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--tk-line)] bg-white text-[var(--tk-charcoal)] disabled:opacity-30"
+                          aria-label={`One less ${row.name}`}
+                        >
+                          <Minus className="h-4 w-4" />
+                        </button>
+                        <input
+                          inputMode="decimal"
+                          value={qty === 0 ? "" : String(qty)}
+                          placeholder="0"
+                          aria-label={`How many ${row.name}`}
+                          onChange={(e) => {
+                            const raw = e.target.value.replace(/[^0-9.]/g, "")
+                            const next = raw === "" ? null : Number(raw)
+                            if (next != null && Number.isNaN(next)) return
+                            patch(row.approvedItemId, {
+                              quantity: next,
+                              enteredBy: name.trim() || row.enteredBy,
+                            })
+                            persist(row, { quantity: next }, "qty")
+                          }}
+                          className="h-11 w-14 rounded-[12px] border border-[var(--tk-line)] bg-white text-center text-[17px] font-semibold text-[var(--tk-charcoal)] outline-none focus:border-[var(--tk-charcoal)]"
+                        />
+                        <button
+                          onClick={() => bump(row, 1)}
+                          className="flex h-11 w-11 items-center justify-center rounded-full text-white"
+                          style={{ background: "var(--tk-charcoal)" }}
+                          aria-label={`One more ${row.name}`}
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
+                      </div>
+                      {row.ordered > 0 ? (
+                        <span className="rounded-full bg-[var(--tk-bg)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--tk-ink-soft)]">
+                          {fmtQty(row.ordered)} already ordered{qty > 0 ? `, ${fmtQty(qty)} more` : ""}
+                        </span>
+                      ) : null}
+                    </div>
+                    </div>
+                  </div>
+
+                  {qty > 0 && (
+                    <div className="px-4 pb-3">
+                      {noteOpen === row.approvedItemId || row.note ? (
+                        <input
+                          autoFocus={noteOpen === row.approvedItemId}
+                          value={row.note ?? ""}
+                          placeholder="Note for the supplier or your head (optional)"
+                          onChange={(e) => {
+                            patch(row.approvedItemId, { note: e.target.value })
+                            persist(row, { note: e.target.value }, "note")
+                          }}
+                          className="w-full rounded-[12px] border border-[var(--tk-line)] bg-white px-3.5 py-2 text-[14px] outline-none focus:border-[var(--tk-charcoal)]"
+                        />
+                      ) : (
+                        <button
+                          onClick={() => setNoteOpen(row.approvedItemId)}
+                          className="text-[13px] font-medium text-[var(--tk-ink-soft)] underline underline-offset-2"
+                        >
+                          Add a note
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+    )
+  }
+
   const sendingMode = initialForm.sending.mode
   const bad = cards.filter((c) => c.tone === "bad")
 
@@ -404,221 +579,162 @@ export function DeptOrderForm({ initialForm }: { initialForm: DeptForm }) {
         </div>
       ) : null}
 
-      {/* Search + filter */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[200px] flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--tk-ink-mute)]" />
+      {/* Find things. The search and "on my order" stay on screen while the list scrolls. */}
+      <div ref={barRef} className="sticky top-0 z-10 -mx-1 flex items-center gap-2 bg-[var(--tk-bg)] px-1 py-2">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--tk-ink-mute)]" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search this section's items"
-            className="w-full rounded-full border border-[var(--tk-line)] bg-white py-2.5 pl-10 pr-9 text-[15px] outline-none focus:border-[var(--tk-charcoal)]"
+            placeholder={`Search all ${rows.length} items`}
+            aria-label="Search this section's items"
+            enterKeyHint="search"
+            className="h-12 w-full rounded-full border border-[var(--tk-line)] bg-white pl-12 pr-11 text-[16px] text-[var(--tk-charcoal)] outline-none focus:border-[var(--tk-charcoal)]"
           />
           {query && (
             <button
               onClick={() => setQuery("")}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--tk-ink-mute)]"
+              className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center text-[var(--tk-ink-mute)]"
               aria-label="Clear search"
             >
-              <X className="h-4 w-4" />
+              <X className="h-5 w-5" />
             </button>
           )}
         </div>
         <button
           onClick={() => setOnlyAdded((v) => !v)}
-          className="shrink-0 rounded-full border px-4 py-2.5 text-[14px] font-medium"
+          aria-pressed={onlyAdded}
+          className="h-12 shrink-0 rounded-full border px-4 text-[15px] font-semibold"
           style={
             onlyAdded
               ? { background: "var(--tk-charcoal)", color: "white", borderColor: "var(--tk-charcoal)" }
               : { background: "white", color: "var(--tk-charcoal)", borderColor: "var(--tk-line)" }
           }
         >
-          On my order ({added.length})
+          <span className="hidden sm:inline">On my order</span>
+          <span className="sm:hidden">My order</span> ({added.length})
         </button>
       </div>
 
-      {groups.length === 0 && (
-        <div className="rounded-[18px] border border-[var(--tk-line)] bg-white px-5 py-10 text-center text-[15px] text-[var(--tk-ink-soft)]">
-          {onlyAdded
-            ? "Nothing on your order yet."
-            : "Nothing matches that search."}
+      <div ref={listRef} className="space-y-3" style={{ scrollMarginTop: barH }}>
+      {groups.length > 0 ? (
+        <div className="px-1 text-[15px] leading-snug text-[var(--tk-ink-soft)]">
+          {query.trim()
+            ? `${shownCount} item${shownCount === 1 ? "" : "s"} for "${query.trim()}"${onlyAdded ? " on your order" : ""}`
+            : onlyAdded
+              ? "What is on your order so far."
+              : groups.length === 1
+                ? "Put in how many packs you need."
+                : `${groups.length} suppliers. Tap one to open it, or search for an item.`}
+        </div>
+      ) : (
+        <div className="rounded-[18px] border border-[var(--tk-line)] bg-white px-5 py-10 text-center text-[16px] text-[var(--tk-ink-soft)]">
+          {query.trim() ? `Nothing matches "${query.trim()}"${onlyAdded ? " on your order" : ""}.` : onlyAdded ? "Nothing on your order yet." : "No items are set up for this section yet."}
         </div>
       )}
 
-      {groups.map(([supplierName, supplierRows]) => {
-        const supplierId = supplierIdByName.get(supplierName) ?? ""
-        const info = suppliers[supplierId]
-        // A supplier the app emails itself: its own cut-off is the one date on show.
-        const deadline = deadlines[supplierId] ?? null
-        const lands = !deadline && info?.delivery ? `Lands ${info.delivery.nextWeek && info.delivery.label !== "tomorrow" ? `next ${info.delivery.label}` : info.delivery.label}` : ""
-        const groupTotal = supplierRows.reduce((s, r) => s + (r.quantity ?? 0) * r.packPrice, 0)
-        return (
-        <div key={supplierName} className="space-y-2">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 px-1">
-            <div className="tk-caps" style={{ color: "var(--tk-ink-mute)" }}>
-              {supplierName}
-            </div>
-            <div className="text-[12px] text-[var(--tk-ink-soft)] tabular-nums">
-              {lands}
-              {showPrices && info?.weekToDate != null
-                ? `${lands ? " · " : ""}$${Math.round(info.weekToDate).toLocaleString("en-AU")} this week so far`
-                : ""}
-              {showPrices && groupTotal > 0 ? ` · this order $${groupTotal.toFixed(2)}` : ""}
-            </div>
-            {deadline ? (
-              <div
-                className="basis-full rounded-[10px] px-3 py-1.5 text-[14px] font-semibold leading-snug"
-                style={deadline.tone === "bad" ? { background: "#fbe9e7", color: "#b3261e" } : { background: "var(--tk-bg)", color: "var(--tk-charcoal)" }}
+      <div className="space-y-3">
+        {groups.map((g) => {
+          const info = suppliers[g.supplierId]
+          // A supplier the app emails itself: its own cut-off is the one date on show.
+          const deadline = deadlines[g.supplierId] ?? null
+          const lands = !deadline && info?.delivery ? `Lands ${info.delivery.nextWeek && info.delivery.label !== "tomorrow" ? `next ${info.delivery.label}` : info.delivery.label}` : ""
+          const isOpen = filtering || open.has(g.supplierId)
+          const orderTotal = g.onOrder.reduce((sum, r) => sum + (r.quantity ?? 0) * r.packPrice, 0)
+          const moneyLine = showPrices
+            ? [info?.weekToDate != null ? `$${Math.round(info.weekToDate).toLocaleString("en-AU")} this week so far` : "", orderTotal > 0 ? `this order $${orderTotal.toFixed(2)}` : ""].filter(Boolean).join(" · ")
+            : ""
+          const kinds = g.sections.some((sec) => sec.category !== NO_CATEGORY) ? g.sections.map((sec) => sec.category).join(", ") : ""
+          const head = (
+            <>
+              <span
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[13px] text-[18px] font-semibold"
+                style={g.onOrder.length > 0 ? { background: "var(--tk-charcoal)", color: "white" } : { background: "var(--tk-bg)", color: "var(--tk-ink-soft)" }}
+                aria-hidden
               >
-                {deadline.text}
-              </div>
-            ) : null}
-          </div>
-          <div className="overflow-hidden rounded-[18px] border border-[var(--tk-line)] bg-white">
-            <div className="flex items-center gap-3 border-b border-[var(--tk-line)] bg-[var(--tk-bg)] px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--tk-ink-mute)]">
-              <div className="min-w-0 flex-1">Item</div>
-              <div className="w-16 shrink-0 text-center">Par</div>
-              <div className="w-[152px] shrink-0 text-center">Order</div>
-            </div>
-            {supplierRows.map((row) => {
-              const qty = row.quantity ?? 0
-              return (
-                <div
-                  key={row.approvedItemId}
-                  className="border-b border-[var(--tk-line)] last:border-b-0"
-                  style={qty > 0 ? { background: "var(--tk-sage-soft)" } : undefined}
-                >
-                  <div className="flex items-center gap-3 px-4 py-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[15px] font-medium leading-snug text-[var(--tk-charcoal)]">
-                        {row.name}
-                        {row.packSize ? (
-                          <span className="ml-1.5 text-[13px] font-normal text-[var(--tk-ink-soft)]">
-                            {row.packSize}
-                          </span>
-                        ) : null}
-                      </div>
-                      {showPrices ? (
-                        <div className="mt-0.5 text-[13px] text-[var(--tk-ink-soft)] tabular-nums">
-                          ${row.packPrice.toFixed(2)} {row.priceSource === "INVOICE" ? perPack(row.packSize) : "a pack"}
-                          {row.priceSource === "INVOICE" && row.priceDate ? (
-                            <span title="The last price we were charged, not a quote"> · invoice price {shortDate(row.priceDate)}</span>
-                          ) : null}
-                          {qty > 0
-                            ? ` · $${(qty * row.packPrice).toFixed(2)}`
-                            : ""}
-                          {row.enteredBy && qty > 0 ? ` · ${row.enteredBy}` : ""}
-                        </div>
-                      ) : row.enteredBy && qty > 0 ? (
-                        <div className="mt-0.5 text-[13px] text-[var(--tk-ink-soft)]">
-                          {row.enteredBy}
-                        </div>
-                      ) : null}
-                      <UsualLine
-                        row={row}
-                        qty={qty}
-                        dayLabel={suppliers[row.supplierId]?.delivery?.label ?? null}
-                        canAdd={row.ordered === 0}
-                        onAdd={(n) => {
-                          patch(row.approvedItemId, { quantity: n, enteredBy: name.trim() || row.enteredBy })
-                          persist(row, { quantity: n })
-                        }}
-                      />
-                    </div>
-
-                    {canEditPar ? (
-                      <input
-                        inputMode="numeric"
-                        value={row.par == null ? "" : String(row.par)}
-                        placeholder="–"
-                        aria-label={`Par level for ${row.name}`}
-                        onChange={(e) => changePar(row, e.target.value)}
-                        className="h-11 w-16 shrink-0 rounded-[12px] border border-dashed border-[var(--tk-line)] bg-[var(--tk-bg)] text-center text-[15px] font-semibold text-[var(--tk-charcoal)] outline-none focus:border-solid focus:border-[var(--tk-charcoal)]"
-                      />
-                    ) : (
-                      <div
-                        className="flex h-11 w-16 shrink-0 items-center justify-center rounded-[12px] bg-[var(--tk-bg)] text-[15px] font-semibold tabular-nums text-[var(--tk-ink-soft)]"
-                        aria-label={`Par level for ${row.name}: ${row.par ?? "not set"}`}
-                        title="Par level, set by the department head"
-                      >
-                        {row.par ?? "–"}
-                      </div>
-                    )}
-
-                    <div className="flex shrink-0 flex-col items-end gap-1">
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => bump(row, -1)}
-                          disabled={qty === 0}
-                          className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--tk-line)] bg-white text-[var(--tk-charcoal)] disabled:opacity-30"
-                          aria-label={`One less ${row.name}`}
-                        >
-                          <Minus className="h-4 w-4" />
-                        </button>
-                        <input
-                          inputMode="decimal"
-                          value={qty === 0 ? "" : String(qty)}
-                          placeholder="0"
-                          aria-label={`How many ${row.name}`}
-                          onChange={(e) => {
-                            const raw = e.target.value.replace(/[^0-9.]/g, "")
-                            const next = raw === "" ? null : Number(raw)
-                            if (next != null && Number.isNaN(next)) return
-                            patch(row.approvedItemId, {
-                              quantity: next,
-                              enteredBy: name.trim() || row.enteredBy,
-                            })
-                            persist(row, { quantity: next }, "qty")
-                          }}
-                          className="h-11 w-14 rounded-[12px] border border-[var(--tk-line)] bg-white text-center text-[17px] font-semibold text-[var(--tk-charcoal)] outline-none focus:border-[var(--tk-charcoal)]"
-                        />
-                        <button
-                          onClick={() => bump(row, 1)}
-                          className="flex h-11 w-11 items-center justify-center rounded-full text-white"
-                          style={{ background: "var(--tk-charcoal)" }}
-                          aria-label={`One more ${row.name}`}
-                        >
-                          <Plus className="h-4 w-4" />
-                        </button>
-                      </div>
-                      {row.ordered > 0 ? (
-                        <span className="rounded-full bg-[var(--tk-bg)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--tk-ink-soft)]">
-                          {fmtQty(row.ordered)} already ordered{qty > 0 ? `, ${fmtQty(qty)} more` : ""}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  {qty > 0 && (
-                    <div className="px-4 pb-3">
-                      {noteOpen === row.approvedItemId || row.note ? (
-                        <input
-                          autoFocus={noteOpen === row.approvedItemId}
-                          value={row.note ?? ""}
-                          placeholder="Note for the supplier or your head (optional)"
-                          onChange={(e) => {
-                            patch(row.approvedItemId, { note: e.target.value })
-                            persist(row, { note: e.target.value }, "note")
-                          }}
-                          className="w-full rounded-[12px] border border-[var(--tk-line)] bg-white px-3.5 py-2 text-[14px] outline-none focus:border-[var(--tk-charcoal)]"
-                        />
-                      ) : (
-                        <button
-                          onClick={() => setNoteOpen(row.approvedItemId)}
-                          className="text-[13px] font-medium text-[var(--tk-ink-soft)] underline underline-offset-2"
-                        >
-                          Add a note
-                        </button>
-                      )}
-                    </div>
-                  )}
+                {g.supplierName.slice(0, 1).toUpperCase()}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[19px] font-semibold leading-tight text-[var(--tk-charcoal)]" style={{ letterSpacing: "-0.01em" }}>
+                  {g.supplierName}
+                </span>
+                <span className="mt-0.5 block truncate text-[13px] text-[var(--tk-ink-soft)]">
+                  {filtering ? `${g.shown} of ${g.total} item${g.total === 1 ? "" : "s"}` : `${g.total} item${g.total === 1 ? "" : "s"}`}
+                  {lands ? ` · ${lands}` : ""}
+                  {/* What it sells, so a chef knows where to look before opening it. */}
+                  {!filtering && kinds ? ` · ${kinds}` : ""}
+                </span>
+              </span>
+              {g.onOrder.length > 0 ? (
+                <span className="shrink-0 rounded-full px-3 py-1.5 text-[13px] font-semibold" style={{ background: "var(--tk-sage-soft)", color: "var(--tk-charcoal)" }}>
+                  {g.onOrder.length} on order
+                </span>
+              ) : null}
+              {!filtering ? <ChevronDown className={`h-5 w-5 shrink-0 text-[var(--tk-ink-mute)] transition-transform ${isOpen ? "rotate-180" : ""}`} /> : null}
+            </>
+          )
+          const headClass = `sticky z-[5] flex w-full items-center gap-3 bg-white px-4 py-3 text-left ${isOpen || deadline ? "rounded-t-[18px] border-b border-[var(--tk-line)]" : "rounded-[18px]"}`
+          const lastSection = g.sections.length - 1
+          // A big supplier gets a row of jump buttons, one per kind.
+          const jump = !filtering && g.sections.length >= 3 && g.total >= 15
+          return (
+            <section key={g.supplierId} id={`sup-${g.supplierId}`} className="rounded-[18px] border border-[var(--tk-line)] bg-white" style={{ scrollMarginTop: barH + 8 }}>
+              {filtering ? (
+                <div className={headClass} style={{ top: barH, height: HEAD_H }}>
+                  {head}
                 </div>
-              )
-            })}
-          </div>
-        </div>
-        )
-      })}
+              ) : (
+                <button type="button" onClick={() => toggle(g.supplierId)} aria-expanded={isOpen} className={headClass} style={{ top: barH, height: HEAD_H }}>
+                  {head}
+                </button>
+              )}
+              {/* The order-by time shows whether the supplier is open or not: it is the one thing a chef must not miss. */}
+              {deadline ? (
+                <div
+                  className={`px-4 py-2 text-[14px] font-semibold leading-snug ${isOpen ? "border-b border-[var(--tk-line)]" : "rounded-b-[18px]"}`}
+                  style={deadline.tone === "bad" ? { background: "#fbe9e7", color: "#b3261e" } : { background: "var(--tk-bg)", color: "var(--tk-charcoal)" }}
+                >
+                  {deadline.text}
+                </div>
+              ) : null}
+              {isOpen ? (
+                <div>
+                  {moneyLine ? <div className="border-b border-[var(--tk-line)] px-4 py-2 text-[13px] text-[var(--tk-ink-soft)] tabular-nums">{moneyLine}</div> : null}
+                  {jump ? (
+                    <div className="flex gap-2 overflow-x-auto border-b border-[var(--tk-line)] px-4 py-2.5">
+                      {g.sections.map((sec, si) => (
+                        <button
+                          key={sec.category}
+                          type="button"
+                          onClick={() => document.getElementById(`kind-${g.supplierId}-${si}`)?.scrollIntoView({ block: "start", behavior: "smooth" })}
+                          className="h-10 shrink-0 rounded-full border border-[var(--tk-line)] bg-white px-4 text-[14px] font-medium text-[var(--tk-charcoal)]"
+                        >
+                          {sec.category}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  {g.sections.map((sec, si) => (
+                    <div key={sec.category} id={`kind-${g.supplierId}-${si}`} style={{ scrollMarginTop: barH + HEAD_H }}>
+                      {/* The kind stays in view under the supplier's name while its items scroll. */}
+                      <div
+                        className="sticky z-[4] flex items-center gap-3 border-b border-[var(--tk-line)] bg-[var(--tk-bg)] px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--tk-ink-mute)]"
+                        style={{ top: barH + HEAD_H }}
+                      >
+                        <div className="min-w-0 flex-1 text-[12px] text-[var(--tk-ink-soft)]">{sec.category}</div>
+                        <div className="hidden w-16 shrink-0 text-center sm:block">Par</div>
+                        <div className="hidden w-[152px] shrink-0 text-center sm:block">Order</div>
+                      </div>
+                      {sec.rows.map((row, ri) => renderRow(row, si === lastSection && ri === sec.rows.length - 1))}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </section>
+          )
+        })}
+      </div>
+      </div>
 
       {/* Notes for the head and the order sheet */}
       <div className="rounded-[18px] border border-[var(--tk-line)] bg-white px-4 py-3.5">

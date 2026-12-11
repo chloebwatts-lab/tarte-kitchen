@@ -58,9 +58,8 @@ export default async function DeptOrderFormPage({
           {DEPT_LABEL[dept]} order
         </div>
         <p className="mt-2 max-w-2xl text-[16px] leading-snug text-[var(--tk-ink-soft)]">
-          {DEPT_BLURB[dept]}. Put in how many <strong>packs</strong> you need,
-          not weights. It saves as you go, so add things as you notice them
-          through the day.
+          {DEPT_BLURB[dept]}. Order in <strong>packs</strong>, not weights. It
+          saves as you go.
           {form.ownerName
             ? ` ${form.ownerName} checks and approves it at close.`
             : ""}
