@@ -201,7 +201,7 @@ export function UpsellBoard({ initial }: { initial: UpsellBoardData }) {
         {/* What counts */}
         <div className="mt-5 border-t border-[var(--tk-line)] pt-4">
           <h3 className="text-[15px] font-semibold">What counts</h3>
-          <p className="text-[12px] text-[var(--tk-ink-soft)]">Lists use the item and add-on names exactly as they are on the till. Nothing needs changing in Square. Saving recounts the last two weeks.</p>
+          <p className="text-[12px] text-[var(--tk-ink-soft)]">Lists use the item and add-on names as they are on the till. Sides also count any paid add-on on a dish (not sauces or dietary swaps) and anything in a sides category, at every venue. Saving recounts the last two weeks.</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {data.groups.map((g) => <button key={g.key} onClick={() => setEditGroup(editGroup === g.key ? null : g.key)} className={`rounded-full border px-3 py-1 text-[13px] ${editGroup === g.key ? "border-[var(--tk-charcoal)] bg-[var(--tk-charcoal)] text-white" : "border-[var(--tk-line)]"}`}>{g.label}</button>)}
             <button onClick={() => setEditGroup(editGroup === "__new" ? null : "__new")} className={`rounded-full border px-3 py-1 text-[13px] ${editGroup === "__new" ? "border-[var(--tk-charcoal)] bg-[var(--tk-charcoal)] text-white" : "border-dashed border-[var(--tk-line)]"}`}>+ New list</button>

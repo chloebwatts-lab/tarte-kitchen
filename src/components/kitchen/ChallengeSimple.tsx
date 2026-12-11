@@ -85,7 +85,7 @@ export function ChallengeSimple({ initial }: { initial: SimpleChallengeData }) {
                       <span className="block text-[13px] text-[var(--tk-ink-soft)]">
                         {r.perHour === null
                           ? week ? `${r.units} sold · no hours found` : "No hours found"
-                          : `${week ? `${r.units} sold` : `${r.perHour.toFixed(1)} per hour`} · ${r.hours} hours${r.manager ? " (manager)" : ""}`}
+                          : `${week ? `${r.units} sold` : `${r.perHour.toFixed(1)} per hour`} · ${r.hours} hours${r.manager ? " (manager)" : r.rostered ? " (rostered)" : ""}`}
                       </span>
                     </span>
                     <span className="text-right">
@@ -116,7 +116,7 @@ export function ChallengeSimple({ initial }: { initial: SimpleChallengeData }) {
 
       <p className="px-1 text-[13px] leading-snug text-[var(--tk-ink-soft)]">
         {week ? `The week is won on most sold per hour worked, once someone has ${data.minHours} hours. ` : "The day is won on most sold. "}
-        Tap a name to see what they sold. Managers count 9 hours a day; everyone else is their clocked hours.
+        Tap a name to see what they sold. Managers count 9 hours a day; everyone else is their clocked hours, or rostered hours if they did not clock in.
         {data.board.onlineUnits > 0 && ` ${data.board.onlineUnits} came from online orders and count for the team only.`}
       </p>
     </div>

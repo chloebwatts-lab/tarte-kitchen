@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { computeUpsell, leaderboard, matchHours, perHourBoard, DEFAULT_GROUPS, ONLINE_ID, MIN_ORDERS_FOR_ATTACH } from "./upsell"
+import { computeUpsell, leaderboard, matchHours, matchKey, perHourBoard, DEFAULT_GROUPS, isNotASide, ONLINE_ID, MIN_ORDERS_FOR_ATTACH } from "./upsell"
 import type { SquareOrder, SquarePayment } from "@/lib/square/client"
 
 const money = (d: number) => ({ amount: Math.round(d * 100), currency: "AUD" })
@@ -151,4 +151,131 @@ test("perHourBoard: ranks by sides per hour, needs minimum hours, missing hours 
   const rows = perHourBoard(board, new Map([["Ana", 32], ["Baily", 15], ["Cameo", 3]]), 8)
   assert.deepEqual(rows.map((r) => [r.staffName, r.perHour, r.rank]), [["Baily", 2, 1], ["Ana", 1.25, 2], ["NoSheet", null, null], ["Cameo", 3.33, null]])
   assert.equal(rows[0].hours, 15)
+})
+
+test("Burleigh's till (11 Dec 2026): its own categories and add-on names still count; sauces, GF and staff meals do not", () => {
+  const BCAT: Record<string, string> = { brekkie: "MAIN FOOD", hash: "SIDES ONLY", flat: "COFFEE & TEA", crois: "PASTRIES", staff: "Staff Meals", eggsR: "Restaurant Food" }
+  const bcat = (id?: string) => (id ? BCAT[id] : undefined)
+  const names = (id?: string) => (id ? ({ ayu: "Ayu Miyata", tara: "Tara Davies" } as Record<string, string>)[id] : undefined)
+  const orders = [
+    order("b1", "ayu", [
+      { name: "Big Breakfast", quantity: "1", catalog_object_id: "brekkie", total_money: money(30), modifiers: [
+        { name: "Add Bacon", base_price_money: money(6), total_price_money: money(6) },
+        { name: "Add Avocado", base_price_money: money(5), total_price_money: money(5) },
+        { name: "Hollandaise", base_price_money: money(2), total_price_money: money(2) },
+        { name: "Gluten Free Bread", base_price_money: money(2), total_price_money: money(2) },
+        { name: "No Onion", base_price_money: money(0), total_price_money: money(0) },
+      ] },
+      { name: "Hash Brown", quantity: "2", catalog_object_id: "hash", total_money: money(9) },
+      { name: "Flat White", quantity: "1", catalog_object_id: "flat", total_money: money(5.5), modifiers: [{ name: "Extra Shot", base_price_money: money(0.6), total_price_money: money(0.6) }] },
+    ]),
+    order("b2", "tara", [{ name: "Flat White", quantity: "1", catalog_object_id: "flat", total_money: money(5) }, { name: "Croissant", quantity: "1", catalog_object_id: "crois", total_money: money(6) }]),
+    order("b3", "tara", [{ name: "Staff Meal", quantity: "1", catalog_object_id: "staff", total_money: money(0), modifiers: [{ name: "Add Bacon", base_price_money: money(6), total_price_money: money(0) }] }]),
+  ]
+  const payments = [pay("p1", "b1", "Burleigh Register 1", "ayu"), pay("p2", "b2", "Burleigh Register 2", "tara"), pay("p3", "b3", "Burleigh Register 2", "tara")]
+  const { rows, unassigned } = computeUpsell(orders, payments, bcat, names, DEFAULT_GROUPS)
+  const get = (staff: string, g: string) => rows.find((r) => r.teamMemberId === staff && r.groupKey === g)
+  assert.deepEqual(get("ayu", "sides")!.breakdown, { "Add Bacon": 1, "Add Avocado": 1, "Hash Brown": 2 })
+  assert.deepEqual([get("ayu", "sides")!.eligibleOrders, get("ayu", "sides")!.units], [1, 4])
+  // A staff meal is not a sale: not eligible, nothing counted
+  assert.equal(get("tara", "sides"), undefined)
+  // Coffee extras and pastry with coffee work on "COFFEE & TEA" too
+  assert.deepEqual([get("ayu", "coffee_extras")!.eligibleOrders, get("ayu", "coffee_extras")!.units], [1, 1])
+  assert.deepEqual([get("tara", "pastry_with_coffee")!.eligibleOrders, get("tara", "pastry_with_coffee")!.ordersWith], [1, 1])
+  // Sauce and GF stay suggestions, never sides
+  assert.deepEqual(unassigned.map((u) => u.name).sort(), ["Gluten Free Bread", "Hollandaise"])
+})
+
+test("a restaurant copy of a side (\"Bacon - R\") counts and shows as the same side", () => {
+  const orders = [order("r1", "pauline", [{ name: "Eggs Your Way - R", quantity: "1", catalog_object_id: "eggs", total_money: money(30), modifiers: [{ name: "Bacon - R", base_price_money: money(0), total_price_money: money(0) }, { name: "Mushrooms.", base_price_money: money(0), total_price_money: money(0) }] }])]
+  const { rows } = computeUpsell(orders, [pay("p1", "r1", "HH 4 - RESTAURANT", "pauline")], cat, who, DEFAULT_GROUPS)
+  assert.deepEqual(rows.find((r) => r.groupKey === "sides")!.breakdown, { Bacon: 1, Mushrooms: 1 })
+})
+
+test("matchHours: same surname and a given name that starts the same way, only when one person fits", () => {
+  const m = matchHours(["Maz McKern", "Sam Smith", "Mia Lee", "Mika Lee"], new Map([["Binta Mariama McKern", 6.5], ["Jane Smith", 7], ["Mila Rose Lee", 5]]))
+  assert.equal(m.get("Maz McKern"), 6.5)
+  // Different given names: never someone else's hours
+  assert.equal(m.get("Sam Smith"), undefined)
+  // Two Lees could be Mila: nobody gets those hours
+  assert.equal(m.get("Mia Lee"), undefined)
+  assert.equal(m.get("Mika Lee"), undefined)
+})
+
+test("paid add-on edges: $0 never counts unless listed, a price only in the total counts, a credit does not, line quantity multiplies", () => {
+  const BCAT: Record<string, string> = { brekkie: "MAIN FOOD" }
+  const bcat = (id?: string) => (id ? BCAT[id] : undefined)
+  const orders = [order("e1", "ayu", [{ name: "Big Breakfast", quantity: "2", catalog_object_id: "brekkie", total_money: money(53.8), modifiers: [
+    { name: "Chorizo", base_price_money: money(0), total_price_money: money(0) },
+    { name: "Add Halloumi", total_price_money: money(13) },
+    { name: "Smaller Portion", base_price_money: money(-4), total_price_money: money(-8) },
+    { name: "Add Bacon", base_price_money: money(6), total_price_money: money(12) },
+  ] }])]
+  const { rows } = computeUpsell(orders, [pay("p1", "e1", "Burleigh Register 1", "ayu")], bcat, who, DEFAULT_GROUPS)
+  const s = rows.find((r) => r.groupKey === "sides")!
+  assert.deepEqual([s.eligibleOrders, s.ordersWith, s.units, s.sales, s.breakdown], [1, 1, 4, 25, { "Add Halloumi": 2, "Add Bacon": 2 }])
+})
+
+test("isNotASide: real sides stay sides; sauces, spreads, dietary swaps, sizes and packaging do not", () => {
+  for (const side of ["Hash Brown", "Smoked Salmon", "Mushrooms", "Chorizo", "Butternut", "Buttermilk Fried Chicken", "Bagel", "Pork Sausage", "Avocado", "Halloumi", "Poached Egg", "Sautéed Greens", "Extra Toast", "Feta",
+    "Vegan Sausage", "Maple Glazed Bacon", "Hot Honey Halloumi", "Garlic Butter Prawns", "Pesto Chicken", "Jamón", "Half Avo", "Bacon - R"])
+    assert.equal(isNotASide(side), false, side)
+  for (const not of ["Hollandaise", "Miso Hollandaise", "Aioli", "Tomato Sauce", "Chilli Oil", "Tomato Relish", "Peanut Butter", "Maple Syrup", "Gluten Free Bread", "GF", "G/F", "Dairy Free", "DF", "Oat Milk", "Lactose Free", "Takeaway Container", "Take Away", "No Onion", "Large", "Swap Toast for Croissant", "Sub GF", "Card Surcharge",
+    "Kewpie", "Mustard", "Tahini", "Sour Cream", "Vegan", "Mushroom Sauce", "Bacon Jam", "Half Serve", "Hollandaise - R"])
+    assert.equal(isNotASide(not), true, not)
+})
+
+test("matchKey: a till's own spellings of an add-on meet the list, different add-ons stay apart", () => {
+  const bacon = ["Bacon", "Bacon.", "Bacon - R", "Add Bacon", "+ Bacon", "Bacon Side", "add bacon - r"].map(matchKey)
+  // "Extra" stays: a free "Toast" bread choice is not the list's "Extra Toast"
+  assert.notEqual(matchKey("Toast"), matchKey("Extra Toast"))
+  assert.deepEqual(new Set(bacon), new Set(["bacon"]))
+  assert.equal(matchKey("Mushrooms"), matchKey("Mushroom Side"))
+  assert.equal(matchKey("Fries - R"), matchKey("Fries"))
+  for (const [a, b] of [["Smoked Salmon", "Salmon"], ["Side Fries", "Side Salad"], ["Poached Egg", "Fried egg"], ["Bacon", "Bacon Jam"], ["Potato Hash", "Hash Brown"], ["1/2 Scramble", "Full Scramble"], ["Cold Foam - Vanilla", "Vanilla"]])
+    assert.notEqual(matchKey(a), matchKey(b), `${a} vs ${b}`)
+  assert.equal(matchKey(undefined), "")
+})
+
+test("Beach House: coffee extras, pastry with coffee and drinks with food count as before on its own categories", () => {
+  const BH: Record<string, string> = {
+    cafeFood: "Cafe Food", restFood: "Restaurant Food", starter: "Restaurant Starters", capp: "Cafe Coffee & Tea", rcapp: "Restaurant Coffee & Tea", tgcapp: "COFFEE - TG",
+    crois: "Pastries", tgscone: "PASTRIES - TG", oj: "Juice Bar", rdrink: "Restaurant Drinks", wine: "Restaurant Wine & Beer", beans: "Retail", sup: "SUP", staff: "Staff Meals", misc: "Uncategorised",
+  }
+  const bh = (id?: string) => (id ? BH[id] : undefined)
+  const li = (name: string, id: string, mods: Array<Record<string, unknown>> = []) => ({ name, quantity: "1", catalog_object_id: id, total_money: money(10), modifiers: mods })
+  const orders = [
+    order("h1", "pauline", [li("Fries.", "cafeFood"), li("Orange Juice.", "rdrink")]), // cafe food on a handheld: still not a restaurant food order
+    order("h2", "pauline", [li("Staff Meal", "staff"), li("Flat White - R", "rcapp")]), // staff meal: not food
+    order("h3", "pauline", [li("Burrata - R", "starter"), li("Pinot Gris - R", "wine")]), // starters + wine: eligible, one drink
+    order("h4", "pauline", [li("Eggs Your Way - R", "restFood"), li("Flat White - R", "rcapp", [{ name: "Vanilla - R", base_price_money: money(0.8), total_price_money: money(0.8) }])]),
+    order("c1", "baily", [li("Coffee Beans 1kg", "beans")]), // retail beans: not a coffee order
+    order("c2", "baily", [li("SUP Hire", "sup"), li("Croissant", "crois")]),
+    order("c3", "baily", [li("Orange Juice.", "oj"), li("Croissant", "crois")]),
+    order("c4", "baily", [li("Cappuccino.", "capp", [{ name: "Extra Shot", base_price_money: money(0.6), total_price_money: money(0.6) }, { name: "Oat Milk", base_price_money: money(0.8), total_price_money: money(0.8) }]), li("Croissant", "crois")]),
+    order("c5", "baily", [li("Latte", "tgcapp"), li("Scone", "tgscone"), li("Gift card", "misc")]),
+  ]
+  const payments = [
+    ...["h1", "h2", "h3", "h4"].map((o, i) => pay(`ph${i}`, o, "HH 4 - RESTAURANT", "pauline")),
+    ...["c1", "c2", "c3", "c4", "c5"].map((o, i) => pay(`pc${i}`, o, "Register 3 - Cafe", "baily")),
+  ]
+  const { rows } = computeUpsell(orders, payments, bh, who, DEFAULT_GROUPS)
+  const get = (staff: string, g: string) => { const r = rows.find((x) => x.teamMemberId === staff && x.groupKey === g); return r ? [r.eligibleOrders, r.ordersWith, r.units] : null }
+  assert.deepEqual(get("pauline", "drinks_with_food"), [2, 2, 2])
+  // The restaurant copy of a syrup now counts as a coffee extra (the only change for these lists)
+  assert.deepEqual(get("pauline", "coffee_extras"), [2, 1, 1])
+  assert.deepEqual(get("baily", "coffee_extras"), [2, 1, 1])
+  assert.deepEqual(get("baily", "pastry_with_coffee"), [2, 2, 2])
+  assert.equal(get("pauline", "pastry_with_coffee"), null)
+  assert.equal(get("baily", "drinks_with_food"), null)
+})
+
+test("a paid topping on a standalone side is still one side; a free bread choice is not Extra Toast", () => {
+  const C: Record<string, string> = { fries: "SIDES ONLY", eggs: "MAIN FOOD" }
+  const orders = [order("s1", "baily", [
+    { name: "Fries", quantity: "1", catalog_object_id: "fries", total_money: money(9), modifiers: [{ name: "Truffle Salt", base_price_money: money(1), total_price_money: money(1) }] },
+    { name: "Eggs on Toast", quantity: "1", catalog_object_id: "eggs", total_money: money(18), modifiers: [{ name: "Toast", base_price_money: money(0), total_price_money: money(0) }] },
+  ])]
+  const { rows } = computeUpsell(orders, [pay("p1", "s1", "Register 1", "baily")], (id) => (id ? C[id] : undefined), who, DEFAULT_GROUPS)
+  assert.deepEqual(rows.find((r) => r.groupKey === "sides")!.breakdown, { Fries: 1 })
 })
