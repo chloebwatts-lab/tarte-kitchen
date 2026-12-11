@@ -70,7 +70,10 @@ export function buildSimpleBoard(
   }
   const names = [...people.values()].map((p) => p.name)
   const clocked = matchHours(names, timesheetHours)
-  const rostered = matchHours(names.filter((n) => !clocked.has(n)), rosterHours)
+  // A roster line belongs to whoever has that name in Shifts: if they clocked
+  // in, it is never a fallback for someone else (a near name would take it).
+  const spareRoster = new Map([...rosterHours].filter(([n]) => !timesheetHours.has(n)))
+  const rostered = matchHours(names.filter((n) => !clocked.has(n)), spareRoster)
 
   const out: SimpleRow[] = [...people.entries()].map(([id, p]) => {
     const manager = managers.has(key(p.name))
