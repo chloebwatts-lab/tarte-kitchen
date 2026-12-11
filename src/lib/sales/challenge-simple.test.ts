@@ -58,9 +58,9 @@ describe("simple challenge board", () => {
 describe("rostered hours", () => {
   test("someone who sold but never clocked in counts their rostered hours, marked as rostered", () => {
     const b = buildSimpleBoard(
-      [row("2026-12-11", "c", "Chloe Johns", 7), row("2026-12-11", "p", "Pauline Stefani", 7)],
-      new Map([["Pauline Stefani", 3.5]]), [], "UNITS", 8,
-      new Map([["Chloe Johns", 4], ["Pauline Stefani", 6]])
+      [row("2026-12-11", "c", "Lou Hart", 7), row("2026-12-11", "p", "Ivo Brand", 7)],
+      new Map([["Ivo Brand", 3.5]]), [], "UNITS", 8,
+      new Map([["Lou Hart", 4], ["Ivo Brand", 6]])
     )
     const c = b.rows.find((r) => r.id === "c")!, p = b.rows.find((r) => r.id === "p")!
     assert.deepEqual([c.hours, c.rostered, c.perHour], [4, true, 1.75])
@@ -83,11 +83,11 @@ describe("rostered hours: never someone else's", () => {
   })
 
   test("a clocked teammate's own roster line does not crowd out the right one", () => {
-    // Maz is "Binta Mariama McKern" in Shifts and did not clock in; Mark McKern did.
+    // Kat is "Anna Katerina Rowe" in Shifts and did not clock in; Kane Rowe did.
     const b = buildSimpleBoard(
-      [row("2026-12-11", "maz", "Maz McKern", 5), row("2026-12-11", "mark", "Mark McKern", 3)],
-      new Map([["Mark McKern", 6]]), [], "UNITS", 8,
-      new Map([["Mark McKern", 6], ["Binta Mariama McKern", 5]])
+      [row("2026-12-11", "maz", "Kat Rowe", 5), row("2026-12-11", "mark", "Kane Rowe", 3)],
+      new Map([["Kane Rowe", 6]]), [], "UNITS", 8,
+      new Map([["Kane Rowe", 6], ["Anna Katerina Rowe", 5]])
     )
     const maz = b.rows.find((r) => r.id === "maz")!
     assert.deepEqual([maz.hours, maz.rostered], [5, true])
@@ -95,12 +95,48 @@ describe("rostered hours: never someone else's", () => {
 
   test("a manager stays on nine-hour days even when rostered; a zero-hour roster line is no hours", () => {
     const b = buildSimpleBoard(
-      [row("2026-12-10", "m", "Matthew Scott", 9), row("2026-12-11", "m", "Matthew Scott", 9), row("2026-12-11", "z", "Tara Davies", 2)],
+      [row("2026-12-10", "m", "Matthew Scott", 9), row("2026-12-11", "m", "Matthew Scott", 9), row("2026-12-11", "z", "Bea Holt", 2)],
       new Map(), ["Matthew Scott"], "PER_HOUR", 8,
-      new Map([["Matthew Scott", 5], ["Tara Davies", 0]])
+      new Map([["Matthew Scott", 5], ["Bea Holt", 0]])
     )
     const m = b.rows.find((r) => r.id === "m")!, z = b.rows.find((r) => r.id === "z")!
     assert.deepEqual([m.hours, m.manager, m.rostered], [18, true, false])
     assert.deepEqual([z.hours, z.rostered, z.rank], [null, false, null])
+  })
+})
+
+describe("someone else on a login", () => {
+  const work = {
+    known: ["Lou Hart", "Rosa Quinn", "Anna Katerina Rowe", "Nora Madsen"],
+    days: new Map([["Lou Hart", new Set(["2026-12-09"])], ["Rosa Quinn", new Set(["2026-12-11"])], ["Anna Katerina Rowe", new Set(["2026-12-11"])]]),
+  }
+  test("a login selling while its owner is off is shown but not ranked; the owner's own days are fine", () => {
+    const b = buildSimpleBoard(
+      [row("2026-12-11", "c", "Lou Hart", 9), row("2026-12-11", "m", "Rosa Quinn", 1), row("2026-12-11", "z", "Kat Rowe", 13), row("2026-12-11", "s", "Dita Varga", 2)],
+      new Map(), [], "UNITS", 8, new Map(), work
+    )
+    const by = (id: string) => b.rows.find((r) => r.id === id)!
+    assert.deepEqual(by("c").offDays, ["2026-12-11"])
+    assert.equal(by("c").rank, null)
+    // Kat is Anna Katerina Rowe in Shifts and was rostered: ranked first
+    assert.deepEqual([by("z").offDays, by("z").rank], [[], 1])
+    // A name Shifts does not know is never accused
+    assert.deepEqual(by("s").offDays, [])
+    assert.equal(by("m").rank, 3)
+    // The team still counts every side
+    assert.equal(b.teamUnits, 25)
+  })
+  test("the week lists the days someone else was on the login; managers are never flagged", () => {
+    const b = buildSimpleBoard(
+      [row("2026-12-09", "c", "Lou Hart", 6), row("2026-12-10", "c", "Lou Hart", 4), row("2026-12-11", "c", "Lou Hart", 9), row("2026-12-10", "g", "Nora Madsen", 16)],
+      new Map([["Lou Hart", 9]]), ["nora madsen"], "PER_HOUR", 8, new Map(), work
+    )
+    assert.deepEqual(b.rows.find((r) => r.id === "c")!.offDays, ["2026-12-10", "2026-12-11"])
+    assert.equal(b.rows.find((r) => r.id === "c")!.rank, null)
+    assert.deepEqual(b.rows.find((r) => r.id === "g")!.offDays, [])
+  })
+  test("without work days nothing is flagged (old callers)", () => {
+    const b = buildSimpleBoard([row("2026-12-11", "c", "Lou Hart", 9)], new Map(), [], "UNITS")
+    assert.deepEqual([b.rows[0].offDays, b.rows[0].rank], [[], 1])
   })
 })

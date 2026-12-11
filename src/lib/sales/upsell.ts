@@ -343,9 +343,17 @@ const tokens = (name: string) => name.toLowerCase().replace(/[^a-z\s]/g, " ").sp
  */
 export function matchHours(squareNames: string[], hoursByTimesheetName: Map<string, number>): Map<string, number> {
   const out = new Map<string, number>()
-  const sheet = [...hoursByTimesheetName.entries()].map(([name, hours]) => ({ name, hours, t: tokens(name), used: false }))
+  for (const [name, sheetNames] of matchNames(squareNames, [...hoursByTimesheetName.keys()]))
+    out.set(name, sheetNames.reduce((t, n) => t + (hoursByTimesheetName.get(n) ?? 0), 0))
+  return out
+}
+
+/** Which Shifts name(s) each Square name is, by the rules above; no entry when unsure. */
+export function matchNames(squareNames: string[], sheetNames: string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  const sheet = sheetNames.map((name) => ({ name, t: tokens(name), used: false }))
   const people = squareNames.map((name) => ({ name, t: tokens(name) }))
-  const take = (p: { name: string }, s: { hours: number; used: boolean }) => { out.set(p.name, (out.get(p.name) ?? 0) + s.hours); s.used = true }
+  const take = (p: { name: string }, s: { name: string; used: boolean }) => { out.set(p.name, [...(out.get(p.name) ?? []), s.name]); s.used = true }
 
   for (const p of people) for (const s of sheet) if (!s.used && s.t.join(" ") === p.t.join(" ")) take(p, s)
   for (const p of people) {
@@ -354,7 +362,7 @@ export function matchHours(squareNames: string[], hoursByTimesheetName: Map<stri
     if (hits.length === 1) take(p, hits[0])
   }
   // Same surname and a given name that starts the same way, anywhere in the
-  // name ("Maz McKern" on Square is "Binta Mariama McKern" in Shifts), when
+  // name ("Kat Rowe" on Square is "Anna Katerina Rowe" in Shifts), when
   // only one person on each side fits.
   const surname = (t: string[]) => t[t.length - 1]
   const given = (t: string[]) => t.slice(0, -1)
@@ -366,7 +374,7 @@ export function matchHours(squareNames: string[], hoursByTimesheetName: Map<stri
     if (hits.length === 1 && rivals.length === 1) take(p, hits[0])
   }
   // Same first name and a surname one or two letters off: a typo on one
-  // side ("Shilah Berkis" on Square, "Shilah Bekiris" in Shifts).
+  // side ("Lena Varkis" on Square, "Lena Vakiris" in Shifts).
   const typo = (a: string, b: string) => a[0] === b[0] && letterDiff(a, b) <= 2
   for (const p of people) {
     if (out.has(p.name) || p.t.length < 2) continue

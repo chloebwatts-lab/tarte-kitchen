@@ -9,6 +9,7 @@ const TABS: Array<{ key: ChallengeTab; label: string }> = [
   { key: "yesterday", label: "Yesterday" },
   { key: "week", label: "This week" },
 ]
+const dayName = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-AU", { weekday: "short", day: "numeric", timeZone: "UTC" })
 const medal = (rank: number | null) => (rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : rank ? String(rank) : "")
 
 /**
@@ -82,8 +83,10 @@ export function ChallengeSimple({ initial }: { initial: SimpleChallengeData }) {
                         {r.name}
                         <ChevronDown className={`ml-1 inline h-4 w-4 text-[var(--tk-ink-mute)] transition ${isOpen ? "rotate-180" : ""}`} />
                       </span>
-                      <span className="block text-[13px] text-[var(--tk-ink-soft)]">
-                        {r.perHour === null
+                      <span className={`block text-[13px] ${r.offDays.length ? "font-semibold text-[#9a5b13]" : "text-[var(--tk-ink-soft)]"}`}>
+                        {r.offDays.length
+                          ? `${week ? `Not working ${r.offDays.map(dayName).join(", ")}` : "Not rostered or clocked in"} · someone else is on this login`
+                          : r.perHour === null
                           ? week ? `${r.units} sold · no hours found` : "No hours found"
                           : `${week ? `${r.units} sold` : `${r.perHour.toFixed(1)} per hour`} · ${r.hours} hours${r.manager ? " (manager)" : r.rostered ? " (rostered)" : ""}`}
                       </span>
@@ -118,6 +121,7 @@ export function ChallengeSimple({ initial }: { initial: SimpleChallengeData }) {
         {week ? `The week is won on most sold per hour worked, once someone has ${data.minHours} hours. ` : "The day is won on most sold. "}
         Tap a name to see what they sold. Managers count 9 hours a day; everyone else is their clocked hours, or rostered hours if they did not clock in.
         {data.board.onlineUnits > 0 && ` ${data.board.onlineUnits} came from online orders and count for the team only.`}
+        {rows.some((r) => r.offDays.length > 0) && " A login used while its owner is not rostered or clocked in is not ranked: everyone signs in to Square as themselves."}
       </p>
     </div>
   )

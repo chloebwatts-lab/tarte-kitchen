@@ -10,7 +10,7 @@ import { brisbaneNow } from "@/lib/sales/insights"
 import { shiftDate, tarteWeekStart } from "@/lib/sales/compare"
 import { leaderboard, matchHours, perHourBoard, MIN_HOURS_FOR_PER_HOUR, type BoardRow, type Metric, type GroupDef, type UnassignedModifier } from "@/lib/sales/upsell"
 import { aestDayRange } from "@/lib/square/client"
-import { buildSimpleBoard, weekMinHours, type SimpleBoard } from "@/lib/sales/challenge-simple"
+import { buildSimpleBoard, weekMinHours, type SimpleBoard, type WorkDays } from "@/lib/sales/challenge-simple"
 
 export interface ChallengeView {
   id: string
@@ -90,6 +90,29 @@ async function labourHours(venue: Venue, from: string, to: string, source: "TIME
     out.set(s.employeeName, (out.get(s.employeeName) ?? 0) + h)
   }
   return out
+}
+
+/**
+ * Front-of-house names Shifts has had at a venue over the last six weeks,
+ * and the Brisbane days each was rostered or clocked in between two dates
+ * (any area counts as working). Feeds the "someone else is on this login" flag.
+ */
+async function workDays(venue: Venue, from: string, to: string): Promise<WorkDays> {
+  const start = new Date(aestDayRange(from).startAt), end = new Date(aestDayRange(to).endAt)
+  const rows = await db.labourShift.findMany({
+    where: { venue: { in: hoursVenues(venue) }, isOpen: false, source: { in: ["TIMESHEET", "ROSTER"] }, shiftStart: { gte: new Date(start.getTime() - 42 * 86400000), lt: end } },
+    select: { employeeName: true, shiftStart: true, area: true },
+  })
+  const known = new Set<string>(), days = new Map<string, Set<string>>()
+  for (const r of rows) {
+    if (!BACK_OF_HOUSE.test(r.area ?? "")) known.add(r.employeeName)
+    if (r.shiftStart < start) continue
+    const d = new Date(r.shiftStart.getTime() + 10 * 3600000).toISOString().slice(0, 10)
+    const set = days.get(r.employeeName) ?? new Set<string>()
+    set.add(d)
+    days.set(r.employeeName, set)
+  }
+  return { known: [...known], days }
 }
 
 export async function getUpsellBoard(venue: Venue, date?: string): Promise<UpsellBoardData> {
@@ -298,10 +321,10 @@ export async function getSimpleChallenge(venue: Venue, tab: ChallengeTab): Promi
     date: ymd(r.date), teamMemberId: r.teamMemberId, staffName: r.staffName, units: r.units, eligibleOrders: r.eligibleOrders,
     breakdown: (r.breakdown as Record<string, number> | null) ?? null,
   }))
-  const [hours, rostered] = await Promise.all([labourHours(venue, from, to), labourHours(venue, from, to, "ROSTER")])
+  const [hours, rostered, work] = await Promise.all([labourHours(venue, from, to), labourHours(venue, from, to, "ROSTER"), workDays(venue, from, to)])
   const daysSoFar = Math.round((D(to).getTime() - D(from).getTime()) / 86400000) + 1
   const minHours = weekMinHours(daysSoFar)
-  const board = buildSimpleBoard(rows, hours, managers, tab === "week" ? "PER_HOUR" : "UNITS", minHours, rostered)
+  const board = buildSimpleBoard(rows, hours, managers, tab === "week" ? "PER_HOUR" : "UNITS", minHours, rostered, work)
 
   const fmt = (s: string) => D(s).toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
   return {

@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { computeUpsell, leaderboard, matchHours, matchKey, perHourBoard, DEFAULT_GROUPS, isNotASide, ONLINE_ID, MIN_ORDERS_FOR_ATTACH } from "./upsell"
+import { computeUpsell, leaderboard, matchHours, matchNames, matchKey, perHourBoard, DEFAULT_GROUPS, isNotASide, ONLINE_ID, MIN_ORDERS_FOR_ATTACH } from "./upsell"
 import type { SquareOrder, SquarePayment } from "@/lib/square/client"
 
 const money = (d: number) => ({ amount: Math.round(d * 100), currency: "AUD" })
@@ -156,7 +156,7 @@ test("perHourBoard: ranks by sides per hour, needs minimum hours, missing hours 
 test("Burleigh's till (11 Dec 2026): its own categories and add-on names still count; sauces, GF and staff meals do not", () => {
   const BCAT: Record<string, string> = { brekkie: "MAIN FOOD", hash: "SIDES ONLY", flat: "COFFEE & TEA", crois: "PASTRIES", staff: "Staff Meals", eggsR: "Restaurant Food" }
   const bcat = (id?: string) => (id ? BCAT[id] : undefined)
-  const names = (id?: string) => (id ? ({ ayu: "Ayu Miyata", tara: "Tara Davies" } as Record<string, string>)[id] : undefined)
+  const names = (id?: string) => (id ? ({ ayu: "Noa Tanaka", tara: "Bea Holt" } as Record<string, string>)[id] : undefined)
   const orders = [
     order("b1", "ayu", [
       { name: "Big Breakfast", quantity: "1", catalog_object_id: "brekkie", total_money: money(30), modifiers: [
@@ -193,8 +193,8 @@ test("a restaurant copy of a side (\"Bacon - R\") counts and shows as the same s
 })
 
 test("matchHours: same surname and a given name that starts the same way, only when one person fits", () => {
-  const m = matchHours(["Maz McKern", "Sam Smith", "Mia Lee", "Mika Lee"], new Map([["Binta Mariama McKern", 6.5], ["Jane Smith", 7], ["Mila Rose Lee", 5]]))
-  assert.equal(m.get("Maz McKern"), 6.5)
+  const m = matchHours(["Kat Rowe", "Sam Smith", "Mia Lee", "Mika Lee"], new Map([["Anna Katerina Rowe", 6.5], ["Jane Smith", 7], ["Mila Rose Lee", 5]]))
+  assert.equal(m.get("Kat Rowe"), 6.5)
   // Different given names: never someone else's hours
   assert.equal(m.get("Sam Smith"), undefined)
   // Two Lees could be Mila: nobody gets those hours
@@ -283,10 +283,18 @@ test("a paid topping on a standalone side is still one side; a free bread choice
 })
 
 test("matchHours: same first name and a surname typo matches; a different surname or two candidates does not", () => {
-  const m = matchHours(["Shilah Berkis", "Georgia Madden", "Ella Wod", "Ella Wood"], new Map([["Shilah Bekiris", 6], ["Georgia Mason", 7], ["Ella Woods", 5]]))
-  assert.equal(m.get("Shilah Berkis"), 6)
-  assert.equal(m.get("Georgia Madden"), undefined)
-  // Two Ellas could be Ella Woods: nobody gets those hours
-  assert.equal(m.get("Ella Wod"), undefined)
-  assert.equal(m.get("Ella Wood"), undefined)
+  const m = matchHours(["Lena Varkis", "Nora Madsen", "Ivy Lam", "Ivy Lamm"], new Map([["Lena Vakiris", 6], ["Nora Mason", 7], ["Ivy Lamb", 5]]))
+  assert.equal(m.get("Lena Varkis"), 6)
+  assert.equal(m.get("Nora Madsen"), undefined)
+  // Two Ivys could be Ivy Lamb: nobody gets those hours
+  assert.equal(m.get("Ivy Lam"), undefined)
+  assert.equal(m.get("Ivy Lamm"), undefined)
+})
+
+test("matchNames: the Shifts name behind each Square name, none when unsure", () => {
+  const m = matchNames(["Lou Hart", "Kat Rowe", "Hana Ito", "Hana Dell Ross"], ["Lou Hart", "Anna Katerina Rowe", "Hana", "Nora Madsen"])
+  assert.deepEqual(m.get("Lou Hart"), ["Lou Hart"])
+  assert.deepEqual(m.get("Kat Rowe"), ["Anna Katerina Rowe"])
+  assert.equal(m.get("Hana Ito"), undefined)
+  assert.equal(m.get("Hana Dell Ross"), undefined)
 })

@@ -1,4 +1,4 @@
-import { ONLINE_ID, matchHours } from "@/lib/sales/upsell"
+import { ONLINE_ID, matchHours, matchNames } from "@/lib/sales/upsell"
 
 /**
  * The simple challenge board (Chloe, 5 Oct 2026): one list of people, how
@@ -35,6 +35,12 @@ export interface SimpleRow {
   manager: boolean
   /** Hours from the roster: they sold but have no timesheet. */
   rostered: boolean
+  /**
+   * Days this login sold on while its owner was neither rostered nor clocked
+   * in: someone else was on it (11 Dec 2026: a Beach House cafe login stayed
+   * in use all day while its owner was off). Shown, never ranked.
+   */
+  offDays: string[]
   rank: number | null
   items: Array<{ name: string; units: number }>
 }
@@ -48,6 +54,12 @@ export interface SimpleBoard {
 
 const key = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ")
 
+/** Who works where: every front-of-house name Shifts knows, and the days each was rostered or clocked in. */
+export interface WorkDays {
+  known: string[]
+  days: Map<string, Set<string>>
+}
+
 /** Rank by sides sold (a day) or by sides per hour (the week). */
 export function buildSimpleBoard(
   rows: DayRow[],
@@ -55,7 +67,8 @@ export function buildSimpleBoard(
   managerNames: string[],
   by: "UNITS" | "PER_HOUR",
   minHours = WEEK_MIN_HOURS,
-  rosterHours: Map<string, number> = new Map()
+  rosterHours: Map<string, number> = new Map(),
+  work?: WorkDays
 ): SimpleBoard {
   const managers = new Set(managerNames.map(key))
   const people = new Map<string, { name: string; units: number; days: Set<string>; items: Map<string, number> }>()
@@ -74,21 +87,26 @@ export function buildSimpleBoard(
   // in, it is never a fallback for someone else (a near name would take it).
   const spareRoster = new Map([...rosterHours].filter(([n]) => !timesheetHours.has(n)))
   const rostered = matchHours(names.filter((n) => !clocked.has(n)), spareRoster)
+  const owner = work ? matchNames(names, work.known) : new Map<string, string[]>()
 
   const out: SimpleRow[] = [...people.entries()].map(([id, p]) => {
     const manager = managers.has(key(p.name))
     const fromRoster = !manager && !clocked.has(p.name) && rostered.has(p.name)
     const raw = manager ? p.days.size * MANAGER_DAY_HOURS : clocked.get(p.name) ?? rostered.get(p.name) ?? null
     const hours = raw !== null && raw > 0 ? Math.round(raw * 10) / 10 : null
+    // Only when we know who the login belongs to: an unknown name is never accused.
+    const theirs = owner.get(p.name) ?? []
+    const offDays = !work || manager || !theirs.length ? [] : [...p.days].filter((d) => !theirs.some((n) => work.days.get(n)?.has(d))).sort()
     return {
-      id, name: p.name, units: p.units, hours, manager, rostered: fromRoster && hours !== null, rank: null,
+      id, name: p.name, units: p.units, hours, manager, rostered: fromRoster && hours !== null, offDays, rank: null,
       perHour: hours ? Math.round((p.units / hours) * 100) / 100 : null,
       items: [...p.items.entries()].map(([name, units]) => ({ name, units })).filter((i) => i.units > 0).sort((a, b) => b.units - a.units || a.name.localeCompare(b.name)),
     }
   })
 
-  const ranked = (r: SimpleRow) => (by === "UNITS" ? r.units > 0 : r.perHour !== null && (r.hours ?? 0) >= minHours && r.units > 0)
-  const score = (r: SimpleRow) => (by === "UNITS" ? r.units : ranked(r) ? r.perHour! : -1)
+  const ranked = (r: SimpleRow) => r.offDays.length === 0 && (by === "UNITS" ? r.units > 0 : r.perHour !== null && (r.hours ?? 0) >= minHours && r.units > 0)
+  // Unranked rows sort below everyone ranked, so they never take a place number.
+  const score = (r: SimpleRow) => (!ranked(r) ? -1 : by === "UNITS" ? r.units : r.perHour!)
   out.sort((a, b) => score(b) - score(a) || b.units - a.units || a.name.localeCompare(b.name))
   let rank = 0, last: number | null = null
   out.forEach((r, i) => {
