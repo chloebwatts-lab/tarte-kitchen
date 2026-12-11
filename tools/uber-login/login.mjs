@@ -86,7 +86,9 @@ function profileBusy() {
   let pid
   try { pid = Number(readlinkSync(`${PROFILE_DIR}/SingletonLock`).split("-").pop()) } catch { return false }
   if (!pid) return false
-  try { process.kill(pid, 0); return true } catch (err) { return err.code === "EPERM" }
+  // A lock left by a crashed Chrome can name a pid since reused by something else: only a live Chrome counts.
+  const r = spawnSync("ps", ["-p", String(pid), "-o", "comm="], { encoding: "utf8" })
+  return /chrome/i.test(r.stdout ?? "")
 }
 
 /**
