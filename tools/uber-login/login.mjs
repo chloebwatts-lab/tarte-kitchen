@@ -34,7 +34,7 @@
 // Exit 0 = nothing to do or signed in and handed over; 1 = failed (see log).
 import { chromium } from "playwright"
 import { spawn, spawnSync } from "node:child_process"
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs"
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readlinkSync, rmSync } from "node:fs"
 import { dirname } from "node:path"
 
 const HOME = process.env.HOME ?? "/Users/chris"
@@ -81,6 +81,14 @@ function profileHasGoogleSession() {
   } catch { return false } finally { rmSync(copy, { force: true }) }
 }
 
+/** Is a Chrome already running on the job's profile (a --google-setup window waiting for a person)? */
+function profileBusy() {
+  let pid
+  try { pid = Number(readlinkSync(`${PROFILE_DIR}/SingletonLock`).split("-").pop()) } catch { return false }
+  if (!pid) return false
+  try { process.kill(pid, 0); return true } catch (err) { return err.code === "EPERM" }
+}
+
 /**
  * One-time, by a person: a plain (not automated) Chrome window on this
  * profile, on Google's sign-in, because Google refuses password sign-ins in
@@ -88,6 +96,7 @@ function profileHasGoogleSession() {
  */
 async function googleSetup() {
   const waitMinutes = Number(process.env.WAIT_MINUTES ?? 480)
+  if (profileBusy()) throw new Error("the job's Chrome profile is already open in another window; close it first")
   mkdirSync(PROFILE_DIR, { recursive: true })
   const chrome = spawn(CHROME, [
     `--user-data-dir=${PROFILE_DIR}`, "--no-first-run", "--no-default-browser-check", "--window-size=1000,820", "--window-position=200,100",
@@ -109,29 +118,56 @@ async function googleSetup() {
   log("GOOGLE_SETUP done: the job's Chrome profile is signed in to Google")
 }
 
-/** "Continue with Google" opens a Google window; pick the accounts@ account in it. */
-async function continueWithGoogle(ctx, page) {
-  const button = page.getByRole("button", { name: /continue with google/i }).first()
-  await button.waitFor({ timeout: 15_000 })
-  const popupPromise = ctx.waitForEvent("page", { timeout: 20_000 }).catch(() => null)
-  await button.click()
-  const popup = await popupPromise
-  if (!popup) { debug("no Google window opened"); return }
-  try {
-    await popup.waitForLoadState("domcontentloaded").catch(() => {})
-    for (let i = 0; i < 12 && !popup.isClosed(); i++) {
-      await sleep(2500)
-      const t = (await popup.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ")
-      debug(`google window: ${t.slice(0, 160)}`)
-      if (/not secure|couldn.t sign you in/i.test(t)) throw new Error("Google refused the automated browser; run --google-setup again")
-      const account = popup.getByText(EMAIL, { exact: false }).first()
-      if (await account.isVisible().catch(() => false)) { await account.click().catch(() => {}); continue }
-      const cont = popup.getByRole("button", { name: /^(continue|allow|confirm)$/i }).first()
-      if (await cont.isVisible().catch(() => false)) { await cont.click().catch(() => {}); continue }
-    }
-  } finally {
-    if (!popup.isClosed()) await popup.waitForEvent("close", { timeout: 15_000 }).catch(() => {})
+// Uber names its Google option more than one way: "Continue with Google" on
+// the old "Welcome back" screen, "Login with Google" under "Verify with a
+// passkey" (from 9 Dec 2026). Anchored, so it can never match the passkey
+// option ("Continue with a passkey").
+const GOOGLE_OPTION = /^\s*(continue|log ?in|sign ?in) with google\s*$/i
+const googleOption = (page) => page.getByRole("button", { name: GOOGLE_OPTION })
+  .or(page.getByRole("link", { name: GOOGLE_OPTION }))
+  .or(page.getByText(GOOGLE_OPTION))
+  .first()
+const PASSKEY_SCREEN = /verify with a passkey|continue with a passkey/i
+const isGoogle = (page) => /(^|\.)google\.com(\.au)?$/.test(hostOf(page))
+const GOOGLE_LAPSED = "Google asks for the accounts@ password, a passkey or a check: the job's Google sign-in has lapsed. A person runs `node login.mjs --google-setup` once (the job never types a password or uses a passkey)"
+
+/**
+ * In a Google page (its own window or Uber's tab): pick accounts@ and
+ * confirm. Never types a password and never takes a passkey or "verify it's
+ * you" step: those mean the profile's Google sign-in has lapsed.
+ */
+async function driveGoogle(g) {
+  await g.waitForLoadState("domcontentloaded").catch(() => {})
+  for (let i = 0; i < 12 && !g.isClosed(); i++) {
+    await sleep(2500)
+    if (g.isClosed() || /(^|\.)uber(eats)?\.com$/.test(hostOf(g))) break
+    const t = (await g.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ")
+    debug(`google: ${hostOf(g)} ${t.slice(0, 160)}`)
+    if (/not secure|couldn.t sign you in/i.test(t)) throw new Error("Google refused the automated browser; run `node login.mjs --google-setup` again")
+    if (/email or phone|forgot email|enter your password|forgot password/i.test(t)) throw new Error(GOOGLE_LAPSED)
+    if (await g.locator('input[type="password"], input[type="email"]').first().isVisible().catch(() => false)) throw new Error(GOOGLE_LAPSED)
+    if (/passkey|security key|verify it.s you|2-step/i.test(t)) throw new Error(GOOGLE_LAPSED)
+    const account = g.getByText(EMAIL, { exact: false }).first()
+    if (await account.isVisible().catch(() => false)) { await account.click().catch(() => {}); continue }
+    const cont = g.getByRole("button", { name: /^(continue|allow|confirm)$/i }).first()
+    if (await cont.isVisible().catch(() => false)) { await cont.click().catch(() => {}); continue }
   }
+}
+
+/** Uber's Google option: Google opens in a window of its own or in Uber's tab; pick accounts@ there. */
+async function useGoogle(ctx, page) {
+  const option = googleOption(page)
+  await option.waitFor({ timeout: 15_000 })
+  let popup = null
+  ctx.waitForEvent("page", { timeout: 20_000 }).then((p) => { popup = p }, () => {})
+  await option.click()
+  for (let i = 0; i < 30 && !popup && !isGoogle(page) && hostOf(page) !== "merchants.ubereats.com"; i++) await sleep(500)
+  if (popup) {
+    debug("Google opened in its own window")
+    try { await driveGoogle(popup) } catch (err) { await popup.close().catch(() => {}); throw err }
+    if (!popup.isClosed()) await popup.waitForEvent("close", { timeout: 15_000 }).catch(() => {})
+  } else if (isGoogle(page)) { debug("Google opened in Uber's tab"); await driveGoogle(page) }
+  else debug("no Google page opened")
 }
 
 /** Uber's "Log in with email": asks Kitchen for the 4-digit code Uber just emailed, types it. */
@@ -170,19 +206,25 @@ async function signIn(ctx, page) {
   await page.getByText(/welcome back/i).first().waitFor({ timeout: 30_000 })
 
   // Uber's order of preference for this account: Google first (the connected
-  // social account), the emailed code only if Uber still asks for it.
-  for (let step = 0; step < 4 && hostOf(page) !== "merchants.ubereats.com"; step++) {
+  // social account), the emailed code only if Uber still asks for it. Since
+  // 9 Dec 2026 Uber puts "Verify with a passkey" first, with "Login with
+  // Google" under it: the job always takes Google there, never the passkey,
+  // and never presses Next on that screen (Next would go the passkey way).
+  for (let step = 0; step < 6 && hostOf(page) !== "merchants.ubereats.com"; step++) {
     const t = await text(400)
     debug(`step ${step}: ${hostOf(page)} ${t.slice(0, 200)}`)
     if (/invalid|incorrect|expired|too many/i.test(t)) throw new Error(`Uber rejected the sign-in: ${t.slice(0, 160)}`)
-    const hasGoogle = await page.getByRole("button", { name: /continue with google/i }).first().isVisible().catch(() => false)
+    const passkeyScreen = PASSKEY_SCREEN.test(t)
+    const hasGoogle = await googleOption(page).isVisible().catch(() => false)
     const hasEmail = await page.getByText(/log ?in with email/i).first().isVisible().catch(() => false)
-    if (hasGoogle && googleReady) await continueWithGoogle(ctx, page)
+    // With no Google cookies in the profile, Google is still tried when it is
+    // all Uber offers: Google itself then says whether the sign-in has lapsed.
+    if (hasGoogle && (googleReady || !hasEmail)) await useGoogle(ctx, page)
     else if (hasEmail) await emailCode(page)
-    else if (hasGoogle) throw new Error("Uber wants the connected Google account and the job's Chrome profile is not signed in to Google: run `node login.mjs --google-setup` once")
+    else if (passkeyScreen) throw new Error("Uber offers only a passkey for accounts@ and the job never uses one; sign in once by hand and paste the session in Kitchen Settings > Integrations")
     else {
       const next = page.getByRole("button", { name: /^(next|skip|not now|maybe later)$/i }).first()
-      if (await next.isVisible().catch(() => false)) await next.click().catch(() => {})
+      if (await next.isVisible().catch(() => false)) await next.click({ timeout: 5000 }).catch(() => {})
     }
     for (let i = 0; i < 6 && hostOf(page) !== "merchants.ubereats.com"; i++) await sleep(3000)
   }
@@ -195,6 +237,7 @@ async function main() {
     const status = kitchen("/api/internal/uber-session")
     if (status.alive === true && !FORCE) { log(`OK session alive, last sync ${status.lastSyncAt ?? "never"}`); return 0 }
     if (status.alive === null && !FORCE) { log(`UNKNOWN Kitchen could not reach Uber, not signing in: ${status.lastError ?? ""}`); return 0 }
+    if (profileBusy()) { log(`BUSY session ${status.alive ? "alive" : "dead"}, but the job's Chrome profile is open in another window (a --google-setup waiting for a person?); not signing in this run`); return 0 }
     log(`${FORCE ? "FORCED" : "DEAD"} session (${status.lastError ?? "no connection"}), signing in as ${EMAIL}`)
   }
 

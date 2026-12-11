@@ -11,9 +11,10 @@ passkey). So the job's Chrome profile holds a Google sign-in as
 accounts@tarte.com.au, done once by a person: `node login.mjs --google-setup`
 opens a plain (not automated, Google refuses those) Chrome window on
 Google's sign-in and waits up to WAIT_MINUTES (default 480) for the sign-in,
-then carries on with the Uber sign-in below. Google sessions last months;
-redo the setup only if the log says Uber wants Google and the profile has
-no Google session.
+then carries on with the Uber sign-in below. The first Google sign-in
+(9 Nov 2026) had lapsed by 9 Dec, so expect to redo it now and then: the log
+then says `FAIL Google asks for the accounts@ password...`. While a setup
+window waits for a person, the scheduled runs log `BUSY` and leave it alone.
 
 What runs, three times a day (07:10, 12:10, 17:10 Brisbane, launchd):
 
@@ -21,8 +22,10 @@ What runs, three times a day (07:10, 12:10, 17:10 Brisbane, launchd):
    Yes: stop. (Most runs end here in a few seconds.)
 2. No: open the real Google Chrome on this Mac with its own profile
    (`~/C/tarte-loose-ends/uber-login-profile`), go to Uber Eats Manager,
-   enter accounts@tarte.com.au, then "Continue with Google" (picks the
-   accounts@ account in Google's window). If Uber asks for the emailed code
+   enter accounts@tarte.com.au, then Google (picks the accounts@ account in
+   Google's window). Since 9 Dec 2026 Uber first shows "Verify with a
+   passkey"; the job always takes "Login with Google" there, never the
+   passkey and never Next, and never types a password anywhere. If Uber asks for the emailed code
    instead: `GET /api/internal/uber-login-code?since=...` makes Kitchen read
    the 4-digit code Uber just sent to accounts@ (same Gmail connection as
    invoices) and the job types it. A window is visible for about a minute;
