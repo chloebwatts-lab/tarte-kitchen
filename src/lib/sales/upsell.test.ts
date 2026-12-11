@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { computeUpsell, leaderboard, matchHours, matchKey, perHourBoard, DEFAULT_GROUPS, NOT_A_SIDE, ONLINE_ID, MIN_ORDERS_FOR_ATTACH } from "./upsell"
+import { computeUpsell, leaderboard, matchHours, matchKey, perHourBoard, DEFAULT_GROUPS, isNotASide, ONLINE_ID, MIN_ORDERS_FOR_ATTACH } from "./upsell"
 import type { SquareOrder, SquarePayment } from "@/lib/square/client"
 
 const money = (d: number) => ({ amount: Math.round(d * 100), currency: "AUD" })
@@ -216,15 +216,19 @@ test("paid add-on edges: $0 never counts unless listed, a price only in the tota
   assert.deepEqual([s.eligibleOrders, s.ordersWith, s.units, s.sales, s.breakdown], [1, 1, 4, 25, { "Add Halloumi": 2, "Add Bacon": 2 }])
 })
 
-test("NOT_A_SIDE: real sides stay sides; sauces, spreads, dietary swaps, sizes and packaging do not", () => {
-  for (const side of ["Hash Brown", "Smoked Salmon", "Mushrooms", "Chorizo", "Butternut", "Buttermilk Fried Chicken", "Bagel", "Pork Sausage", "Avocado", "Halloumi", "Poached Egg", "Sautéed Greens", "Extra Toast", "Feta"])
-    assert.equal(NOT_A_SIDE.test(side), false, side)
-  for (const not of ["Hollandaise", "Miso Hollandaise", "Aioli", "Tomato Sauce", "Chilli Oil", "Tomato Relish", "Peanut Butter", "Maple Syrup", "Gluten Free Bread", "GF", "G/F", "Dairy Free", "DF", "Oat Milk", "Lactose Free", "Takeaway Container", "Take Away", "No Onion", "Large", "Swap Toast for Croissant", "Sub GF", "Card Surcharge"])
-    assert.equal(NOT_A_SIDE.test(not), true, not)
+test("isNotASide: real sides stay sides; sauces, spreads, dietary swaps, sizes and packaging do not", () => {
+  for (const side of ["Hash Brown", "Smoked Salmon", "Mushrooms", "Chorizo", "Butternut", "Buttermilk Fried Chicken", "Bagel", "Pork Sausage", "Avocado", "Halloumi", "Poached Egg", "Sautéed Greens", "Extra Toast", "Feta",
+    "Vegan Sausage", "Maple Glazed Bacon", "Hot Honey Halloumi", "Garlic Butter Prawns", "Pesto Chicken", "Jamón", "Half Avo", "Bacon - R"])
+    assert.equal(isNotASide(side), false, side)
+  for (const not of ["Hollandaise", "Miso Hollandaise", "Aioli", "Tomato Sauce", "Chilli Oil", "Tomato Relish", "Peanut Butter", "Maple Syrup", "Gluten Free Bread", "GF", "G/F", "Dairy Free", "DF", "Oat Milk", "Lactose Free", "Takeaway Container", "Take Away", "No Onion", "Large", "Swap Toast for Croissant", "Sub GF", "Card Surcharge",
+    "Kewpie", "Mustard", "Tahini", "Sour Cream", "Vegan", "Mushroom Sauce", "Bacon Jam", "Half Serve", "Hollandaise - R"])
+    assert.equal(isNotASide(not), true, not)
 })
 
 test("matchKey: a till's own spellings of an add-on meet the list, different add-ons stay apart", () => {
-  const bacon = ["Bacon", "Bacon.", "Bacon - R", "Add Bacon", "+ Bacon", "Extra Bacon", "Bacon Side", "add bacon - r"].map(matchKey)
+  const bacon = ["Bacon", "Bacon.", "Bacon - R", "Add Bacon", "+ Bacon", "Bacon Side", "add bacon - r"].map(matchKey)
+  // "Extra" stays: a free "Toast" bread choice is not the list's "Extra Toast"
+  assert.notEqual(matchKey("Toast"), matchKey("Extra Toast"))
   assert.deepEqual(new Set(bacon), new Set(["bacon"]))
   assert.equal(matchKey("Mushrooms"), matchKey("Mushroom Side"))
   assert.equal(matchKey("Fries - R"), matchKey("Fries"))
@@ -264,4 +268,14 @@ test("Beach House: coffee extras, pastry with coffee and drinks with food count 
   assert.deepEqual(get("baily", "pastry_with_coffee"), [2, 2, 2])
   assert.equal(get("pauline", "pastry_with_coffee"), null)
   assert.equal(get("baily", "drinks_with_food"), null)
+})
+
+test("a paid topping on a standalone side is still one side; a free bread choice is not Extra Toast", () => {
+  const C: Record<string, string> = { fries: "SIDES ONLY", eggs: "MAIN FOOD" }
+  const orders = [order("s1", "baily", [
+    { name: "Fries", quantity: "1", catalog_object_id: "fries", total_money: money(9), modifiers: [{ name: "Truffle Salt", base_price_money: money(1), total_price_money: money(1) }] },
+    { name: "Eggs on Toast", quantity: "1", catalog_object_id: "eggs", total_money: money(18), modifiers: [{ name: "Toast", base_price_money: money(0), total_price_money: money(0) }] },
+  ])]
+  const { rows } = computeUpsell(orders, [pay("p1", "s1", "Register 1", "baily")], (id) => (id ? C[id] : undefined), who, DEFAULT_GROUPS)
+  assert.deepEqual(rows.find((r) => r.groupKey === "sides")!.breakdown, { Fries: 1 })
 })

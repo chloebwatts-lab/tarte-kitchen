@@ -64,7 +64,20 @@ export const SIDES_KEY = "sides"
  * Paid add-ons on a dish that are not sides: sauces, spreads, dietary swaps,
  * sizes and packaging. Everything else paid for on top of a dish is a side.
  */
-export const NOT_A_SIDE = /gluten|\bg\/?f\b|dairy|\bd\/?f\b|vegan|lactose|\bmilk\b|decaf|sauce|hollandaise|aioli|mayo|dressing|gravy|syrup|\bjam\b|relish|chutney|ketchup|sriracha|pesto|salsa|\bdips?\b|drizzle|glaze|honey|\bbutter\b|\boil\b|take ?away|\bno\b|\bswap|\bsub\b|substitut|instead|\bsize\b|\blarge\b|\bregular\b|\bsmall\b|surcharge|container|\bbag\b/i
+const NEVER_A_SIDE = /gluten|\bg\/?f\b|dairy|\bd\/?f\b|lactose|\bmilk\b|decaf|take ?away|\bno\b|\bswap|\bsub\b|substitut|instead|\bsize\b|\blarge\b|\bregular\b|\bsmall\b|half serve|\bketo\b|surcharge|container|packag|\bbags?\b/i
+const SAUCE_WORD = /^(sauces?|hollandaise|aioli|mayo|mayonnaise|kewpie|mustard|dressing|gravy|syrup|jams?|relish|chutney|ketchup|sriracha|pesto|salsa|dips?|drizzle|honey|butter|oil|tahini|tzatziki|bearnaise|béarnaise|chimichurri|harissa|vegemite|nutella|cream|maple|vegan|vegetarian|glaze|jus|spread)$/i
+/**
+ * True for a paid add-on that is not a side. Dietary swaps, sizes, "no" and
+ * packaging never are. A sauce or spread is judged by its last word, so
+ * "Tomato Sauce" and "Peanut Butter" are not sides but "Pesto Chicken",
+ * "Garlic Butter Prawns" and "Vegan Sausage" are.
+ */
+export function isNotASide(name: string | undefined): boolean {
+  const n = mergeItemName(name).toLowerCase()
+  if (!n || NEVER_A_SIDE.test(n)) return true
+  const words = n.replace(/[^a-zÀ-ɏ\s]/g, " ").split(/\s+/).filter(Boolean)
+  return SAUCE_WORD.test(words[words.length - 1] ?? "")
+}
 
 export const DEFAULT_GROUPS: GroupDef[] = [
   {
@@ -136,12 +149,13 @@ export interface UnassignedModifier { name: string; units: number; sales: number
 export const normName = (s: string | undefined | null) => cleanItemName(s ?? undefined).toLowerCase()
 /**
  * How a list name and a till name are compared: the restaurant copy
- * ("Bacon - R"), a trailing full stop, "Add", "Extra", "+", "Side of", a
- * trailing "Side" and a plural all fall away, the same on both sides.
+ * ("Bacon - R"), a trailing full stop, "Add", "+", "Side of", a trailing
+ * "Side" and a plural all fall away, the same on both sides. "Extra" stays:
+ * a free "Toast" bread choice is not the list's "Extra Toast".
  */
 export const matchKey = (s: string | undefined | null) =>
   mergeItemName(s ?? undefined).toLowerCase()
-    .replace(/^(\+\s*|add\s+|extra\s+|side of\s+)/, "")
+    .replace(/^(\+\s*|add\s+|side of\s+)/, "")
     .replace(/\s+side$/, "")
     .replace(/s$/, "")
     .trim()
@@ -169,14 +183,15 @@ export function computeUpsell(
     mods: new Set(g.modifierNames.map(matchKey)),
     base: new Set(g.baseCategories.map((c) => c.toLowerCase())),
     // A base written in Currumbin's names also takes another till's food / coffee categories.
-    foodBase: g.baseCategories.some((c) => FOOD_SET.has(c.toLowerCase())),
-    coffeeBase: g.baseCategories.some((c) => COFFEE_SET.has(c.toLowerCase())),
+    // Only a base of all Currumbin food (or coffee): drinks with food stays restaurant food only.
+    foodBase: FOOD.every((f) => g.baseCategories.some((c) => c.toLowerCase() === f.toLowerCase())),
+    coffeeBase: COFFEE.every((f) => g.baseCategories.some((c) => c.toLowerCase() === f.toLowerCase())),
     sides: g.key === SIDES_KEY,
   }))
   const allMods = new Set(sets.flatMap((s) => [...s.mods]))
   const sidesOn = sets.some((s) => s.sides)
   const priceOf = (m: ModifierLike) => cents(m.base_price_money ?? m.total_price_money).toNumber()
-  const paidSide = (m: ModifierLike) => priceOf(m) > 0 && !NOT_A_SIDE.test(cleanItemName(m.name))
+  const paidSide = (m: ModifierLike) => priceOf(m) > 0 && !isNotASide(m.name)
   const inBase = (s: (typeof sets)[number], c: string) =>
     s.base.has(c) || (s.foodBase && !FOOD_SET.has(c) && isFoodCategory(c)) || (s.coffeeBase && !COFFEE_SET.has(c) && isCoffeeCategory(c))
 
@@ -213,7 +228,8 @@ export function computeUpsell(
           sales += cents(li.total_money).toNumber()
           if (qty > 0) note(li.name, qty)
         }
-        const onDish = s.sides && isFoodCategory(lineCats[i])
+        // A paid topping on a side ("Fries" + truffle salt) is still one side.
+        const onDish = s.sides && isFoodCategory(lineCats[i]) && !isSidesCategory(lineCats[i])
         for (const m of li.modifiers ?? []) {
           if (!s.mods.has(matchKey(m.name)) && !(onDish && paidSide(m))) continue
           const mq = (Math.round(parseFloat(m.quantity ?? "1")) || 1) * qty

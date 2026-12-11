@@ -63,6 +63,8 @@ async function rowsFor(venue: Venue, from: string, to: string, groupKey?: string
  * site and people cover both, so Currumbin hours count across the two.
  */
 const hoursVenues = (venue: Venue): Venue[] => (venue === "BURLEIGH" ? ["BURLEIGH"] : ["BEACH_HOUSE", "TEA_GARDEN"])
+/** Kitchen, pastry, prep and dish shifts: never a seller's hours, so a near name there can never be matched to one. */
+const BACK_OF_HOUSE = /kitchen|\bkp\b|pastry|\bprep\b|chef|dish/i
 
 /**
  * Hours per name between two Brisbane dates, from timesheets or the roster
@@ -77,10 +79,11 @@ async function labourHours(venue: Venue, from: string, to: string, source: "TIME
       venue: { in: hoursVenues(venue) }, source, isOpen: false,
       shiftStart: { gte: start, lt: source === "ROSTER" ? new Date(Math.min(end.getTime(), now)) : end },
     },
-    select: { employeeName: true, shiftStart: true, shiftEnd: true, hours: true },
+    select: { employeeName: true, shiftStart: true, shiftEnd: true, hours: true, area: true },
   })
   const out = new Map<string, number>()
   for (const s of shifts) {
+    if (BACK_OF_HOUSE.test(s.area ?? "")) continue
     let h = Number(s.hours)
     const elapsed = Math.max(0, (Math.min(now, s.shiftEnd.getTime() > s.shiftStart.getTime() ? s.shiftEnd.getTime() : now) - s.shiftStart.getTime()) / 3600000)
     if (s.shiftEnd.getTime() > now || h <= 0) h = Math.min(h > 0 ? h : elapsed, elapsed)
