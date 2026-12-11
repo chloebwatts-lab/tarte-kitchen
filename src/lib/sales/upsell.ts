@@ -64,11 +64,12 @@ export const SIDES_KEY = "sides"
  * Paid add-ons on a dish that are not sides: sauces, spreads, dietary swaps,
  * sizes and packaging. Everything else paid for on top of a dish is a side.
  */
-const NEVER_A_SIDE = /gluten|\bg\/?f\b|dairy|\bd\/?f\b|lactose|\bmilk\b|decaf|take ?away|\bno\b|\bswap|\bsub\b|substitut|instead|\bsize\b|\blarge\b|\bregular\b|\bsmall\b|half serve|\bketo\b|surcharge|container|packag|\bbags?\b/i
+const NEVER_A_SIDE = /^on\b|\bplates?\b|\bsplit|\bsharing\b|gluten|\bg\/?f\b|dairy|\bd\/?f\b|lactose|\bmilk\b|decaf|take ?away|\bno\b|\bswap|\bsub\b|substitut|instead|\bsize\b|\blarge\b|\bregular\b|\bsmall\b|half serve|\bketo\b|surcharge|container|packag|\bbags?\b/i
 const SAUCE_WORD = /^(sauces?|hollandaise|aioli|mayo|mayonnaise|kewpie|mustard|dressing|gravy|syrup|jams?|relish|chutney|ketchup|sriracha|pesto|salsa|dips?|drizzle|honey|butter|oil|tahini|tzatziki|bearnaise|béarnaise|chimichurri|harissa|vegemite|nutella|cream|maple|vegan|vegetarian|glaze|jus|spread)$/i
 /**
- * True for a paid add-on that is not a side. Dietary swaps, sizes, "no" and
- * packaging never are. A sauce or spread is judged by its last word, so
+ * True for a paid add-on that is not a side. Dietary swaps, sizes, "no",
+ * packaging, a bread choice ("On Sourdough", "On Grain") and a split-plate
+ * charge ("Second Plate (splitting meal)") never are. A sauce or spread is judged by its last word, so
  * "Tomato Sauce" and "Peanut Butter" are not sides but "Pesto Chicken",
  * "Garlic Butter Prawns" and "Vegan Sausage" are.
  */

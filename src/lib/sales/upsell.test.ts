@@ -218,10 +218,12 @@ test("paid add-on edges: $0 never counts unless listed, a price only in the tota
 
 test("isNotASide: real sides stay sides; sauces, spreads, dietary swaps, sizes and packaging do not", () => {
   for (const side of ["Hash Brown", "Smoked Salmon", "Mushrooms", "Chorizo", "Butternut", "Buttermilk Fried Chicken", "Bagel", "Pork Sausage", "Avocado", "Halloumi", "Poached Egg", "Sautéed Greens", "Extra Toast", "Feta",
-    "Vegan Sausage", "Maple Glazed Bacon", "Hot Honey Halloumi", "Garlic Butter Prawns", "Pesto Chicken", "Jamón", "Half Avo", "Bacon - R"])
+    "Vegan Sausage", "Maple Glazed Bacon", "Hot Honey Halloumi", "Garlic Butter Prawns", "Pesto Chicken", "Jamón", "Half Avo", "Bacon - R",
+    "1/2 Avocado Inside", "Extra piece of Toast", "Egg - Poached", "Onion Rings"])
     assert.equal(isNotASide(side), false, side)
   for (const not of ["Hollandaise", "Miso Hollandaise", "Aioli", "Tomato Sauce", "Chilli Oil", "Tomato Relish", "Peanut Butter", "Maple Syrup", "Gluten Free Bread", "GF", "G/F", "Dairy Free", "DF", "Oat Milk", "Lactose Free", "Takeaway Container", "Take Away", "No Onion", "Large", "Swap Toast for Croissant", "Sub GF", "Card Surcharge",
-    "Kewpie", "Mustard", "Tahini", "Sour Cream", "Vegan", "Mushroom Sauce", "Bacon Jam", "Half Serve", "Hollandaise - R"])
+    "Kewpie", "Mustard", "Tahini", "Sour Cream", "Vegan", "Mushroom Sauce", "Bacon Jam", "Half Serve", "Hollandaise - R",
+    "On Sourdough", "On Grain", "Second Plate (splitting meal)", "Share Plate"])
     assert.equal(isNotASide(not), true, not)
 })
 
