@@ -4,7 +4,9 @@ import { ONLINE_ID, matchHours } from "@/lib/sales/upsell"
  * The simple challenge board (Chloe, 5 Oct 2026): one list of people, how
  * many sides each sold, and sides per hour worked. Managers are salaried
  * and always work nine-hour days, so they count 9 hours for every day they
- * sold on, whatever the timesheet says.
+ * sold on, whatever the timesheet says. Someone who sold but never clocked
+ * in counts their rostered hours instead (11 Dec 2026: Beach House floor
+ * staff selling all morning showed "No hours found").
  */
 export const MANAGER_DAY_HOURS = 9
 /** Hours someone needs in the week before their per-hour number is ranked. */
@@ -31,6 +33,8 @@ export interface SimpleRow {
   hours: number | null
   perHour: number | null
   manager: boolean
+  /** Hours from the roster: they sold but have no timesheet. */
+  rostered: boolean
   rank: number | null
   items: Array<{ name: string; units: number }>
 }
@@ -50,7 +54,8 @@ export function buildSimpleBoard(
   timesheetHours: Map<string, number>,
   managerNames: string[],
   by: "UNITS" | "PER_HOUR",
-  minHours = WEEK_MIN_HOURS
+  minHours = WEEK_MIN_HOURS,
+  rosterHours: Map<string, number> = new Map()
 ): SimpleBoard {
   const managers = new Set(managerNames.map(key))
   const people = new Map<string, { name: string; units: number; days: Set<string>; items: Map<string, number> }>()
@@ -63,14 +68,17 @@ export function buildSimpleBoard(
     for (const [name, n] of Object.entries(r.breakdown ?? {})) p.items.set(name, (p.items.get(name) ?? 0) + Number(n || 0))
     people.set(r.teamMemberId, p)
   }
-  const clocked = matchHours([...people.values()].map((p) => p.name), timesheetHours)
+  const names = [...people.values()].map((p) => p.name)
+  const clocked = matchHours(names, timesheetHours)
+  const rostered = matchHours(names.filter((n) => !clocked.has(n)), rosterHours)
 
   const out: SimpleRow[] = [...people.entries()].map(([id, p]) => {
     const manager = managers.has(key(p.name))
-    const raw = manager ? p.days.size * MANAGER_DAY_HOURS : clocked.get(p.name) ?? null
+    const fromRoster = !manager && !clocked.has(p.name) && rostered.has(p.name)
+    const raw = manager ? p.days.size * MANAGER_DAY_HOURS : clocked.get(p.name) ?? rostered.get(p.name) ?? null
     const hours = raw !== null && raw > 0 ? Math.round(raw * 10) / 10 : null
     return {
-      id, name: p.name, units: p.units, hours, manager, rank: null,
+      id, name: p.name, units: p.units, hours, manager, rostered: fromRoster && hours !== null, rank: null,
       perHour: hours ? Math.round((p.units / hours) * 100) / 100 : null,
       items: [...p.items.entries()].map(([name, units]) => ({ name, units })).filter((i) => i.units > 0).sort((a, b) => b.units - a.units || a.name.localeCompare(b.name)),
     }

@@ -54,3 +54,17 @@ describe("simple challenge board", () => {
     assert.equal(buildSimpleBoard(rows, hours, [], "PER_HOUR", weekMinHours(2)).rows[0].name, "Chloe Johns")
   })
 })
+
+describe("rostered hours", () => {
+  test("someone who sold but never clocked in counts their rostered hours, marked as rostered", () => {
+    const b = buildSimpleBoard(
+      [row("2026-12-11", "c", "Chloe Johns", 7), row("2026-12-11", "p", "Pauline Stefani", 7)],
+      new Map([["Pauline Stefani", 3.5]]), [], "UNITS", 8,
+      new Map([["Chloe Johns", 4], ["Pauline Stefani", 6]])
+    )
+    const c = b.rows.find((r) => r.id === "c")!, p = b.rows.find((r) => r.id === "p")!
+    assert.deepEqual([c.hours, c.rostered, c.perHour], [4, true, 1.75])
+    // A clocked-in timesheet always wins over the roster
+    assert.deepEqual([p.hours, p.rostered], [3.5, false])
+  })
+})

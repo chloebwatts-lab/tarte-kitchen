@@ -58,11 +58,27 @@ async function rowsFor(venue: Venue, from: string, to: string, groupKey?: string
   return rows.map((r) => ({ teamMemberId: r.teamMemberId, staffName: r.staffName, groupKey: r.groupKey, eligibleOrders: r.eligibleOrders, ordersWith: r.ordersWith, units: r.units, sales: Number(r.salesIncGst) }))
 }
 
-/** Timesheet hours per name at a venue between two Brisbane dates (shifts in progress count up to now). */
-async function timesheetHours(venue: Venue, from: string, to: string): Promise<Map<string, number>> {
+/**
+ * Where a venue's sellers clock in. Beach House and the Tea Garden are one
+ * site and people cover both, so Currumbin hours count across the two.
+ */
+const hoursVenues = (venue: Venue): Venue[] => (venue === "BURLEIGH" ? ["BURLEIGH"] : ["BEACH_HOUSE", "TEA_GARDEN"])
+
+/**
+ * Hours per name between two Brisbane dates, from timesheets or the roster
+ * (shifts in progress count up to now; roster shifts not started yet count
+ * nothing).
+ */
+async function labourHours(venue: Venue, from: string, to: string, source: "TIMESHEET" | "ROSTER" = "TIMESHEET"): Promise<Map<string, number>> {
   const start = new Date(aestDayRange(from).startAt), end = new Date(aestDayRange(to).endAt)
-  const shifts = await db.labourShift.findMany({ where: { venue, source: "TIMESHEET", isOpen: false, shiftStart: { gte: start, lt: end } }, select: { employeeName: true, shiftStart: true, shiftEnd: true, hours: true } })
   const now = Date.now()
+  const shifts = await db.labourShift.findMany({
+    where: {
+      venue: { in: hoursVenues(venue) }, source, isOpen: false,
+      shiftStart: { gte: start, lt: source === "ROSTER" ? new Date(Math.min(end.getTime(), now)) : end },
+    },
+    select: { employeeName: true, shiftStart: true, shiftEnd: true, hours: true },
+  })
   const out = new Map<string, number>()
   for (const s of shifts) {
     let h = Number(s.hours)
@@ -114,7 +130,7 @@ export async function getUpsellBoard(venue: Venue, date?: string): Promise<Upsel
     const team = lb.team
     let board = lb.board
     if (rows.length) {
-      const hours = matchHours(board.map((r) => r.staffName), await timesheetHours(venue, start, to))
+      const hours = matchHours(board.map((r) => r.staffName), await labourHours(venue, start, to))
       const withHours = perHourBoard(board, hours)
       board = c.metric === "PER_HOUR" ? withHours : board.map((r) => { const h = withHours.find((x) => x.teamMemberId === r.teamMemberId); return { ...r, hours: h?.hours ?? null, perHour: h?.perHour ?? null } })
     }
@@ -279,10 +295,10 @@ export async function getSimpleChallenge(venue: Venue, tab: ChallengeTab): Promi
     date: ymd(r.date), teamMemberId: r.teamMemberId, staffName: r.staffName, units: r.units, eligibleOrders: r.eligibleOrders,
     breakdown: (r.breakdown as Record<string, number> | null) ?? null,
   }))
-  const hours = await timesheetHours(venue, from, to)
+  const [hours, rostered] = await Promise.all([labourHours(venue, from, to), labourHours(venue, from, to, "ROSTER")])
   const daysSoFar = Math.round((D(to).getTime() - D(from).getTime()) / 86400000) + 1
   const minHours = weekMinHours(daysSoFar)
-  const board = buildSimpleBoard(rows, hours, managers, tab === "week" ? "PER_HOUR" : "UNITS", minHours)
+  const board = buildSimpleBoard(rows, hours, managers, tab === "week" ? "PER_HOUR" : "UNITS", minHours, rostered)
 
   const fmt = (s: string) => D(s).toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
   return {

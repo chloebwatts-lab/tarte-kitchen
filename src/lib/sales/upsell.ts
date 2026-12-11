@@ -13,8 +13,16 @@
  * 2026 Pauline's halloumi, mushrooms and fries were "missing" from the day
  * board only because her tables had not paid yet. Every recount rebuilds the
  * day from scratch, so a side removed before payment drops out again.
+ *
+ * Burleigh (Square from 22 Oct 2026) has its own reporting categories
+ * ("MAIN FOOD", "KIDS MEAL", "SIDES ONLY", "COFFEE & TEA") and its own
+ * add-on names, so until 11 Dec 2026 not one Burleigh order was eligible
+ * and its board sat on zero. Categories now match by meaning as well as by
+ * name, and a side is also any paid add-on on a dish (sauces and dietary
+ * swaps aside) or anything in a sides category, so a till with different
+ * names still counts without anyone typing a list.
  */
-import { cents, cleanItemName, isPaidOrder, type SquareOrder, type SquarePayment } from "@/lib/square/client"
+import { cents, cleanItemName, mergeItemName, isPaidOrder, type SquareOrder, type SquarePayment } from "@/lib/square/client"
 import { channelForDevice, type Channel } from "@/lib/square/breakdown"
 
 export interface GroupDef {
@@ -32,6 +40,31 @@ export interface GroupDef {
 
 const FOOD = ["Cafe Food", "Restaurant Food", "Restaurant Starters"]
 const COFFEE = ["Cafe Coffee & Tea", "Restaurant Coffee & Tea", "COFFEE - TG"]
+const FOOD_SET = new Set(FOOD.map((c) => c.toLowerCase()))
+const COFFEE_SET = new Set(COFFEE.map((c) => c.toLowerCase()))
+
+/** A food category on any till: Currumbin's names, or another till's by meaning ("MAIN FOOD", "KIDS MEAL", "SIDES ONLY"). Staff meals are not sales. */
+export function isFoodCategory(category: string | undefined): boolean {
+  const c = (category ?? "").trim().toLowerCase()
+  if (!c || /\bstaff\b/.test(c)) return false
+  return FOOD_SET.has(c) || /\bfood\b|\bstarters?\b|\bkids? meals?\b|\bsides?\b|\bbrunch\b|\bbreakfast\b|\blunch\b/.test(c)
+}
+/** A coffee category on any till: Currumbin's names, or another till's ("COFFEE & TEA"). */
+export function isCoffeeCategory(category: string | undefined): boolean {
+  const c = (category ?? "").trim().toLowerCase()
+  return !!c && (COFFEE_SET.has(c) || /\bcoffee\b/.test(c))
+}
+/** Standalone sides rung up as their own item ("SIDES ONLY" at Burleigh). */
+export function isSidesCategory(category: string | undefined): boolean {
+  return /\bsides?\b/.test((category ?? "").toLowerCase())
+}
+
+export const SIDES_KEY = "sides"
+/**
+ * Paid add-ons on a dish that are not sides: sauces, spreads, dietary swaps,
+ * sizes and packaging. Everything else paid for on top of a dish is a side.
+ */
+export const NOT_A_SIDE = /gluten|\bg\/?f\b|dairy|\bd\/?f\b|vegan|lactose|\bmilk\b|decaf|sauce|hollandaise|aioli|mayo|dressing|gravy|syrup|\bjam\b|relish|chutney|ketchup|sriracha|pesto|salsa|\bdips?\b|drizzle|glaze|honey|\bbutter\b|\boil\b|take ?away|\bno\b|\bswap|\bsub\b|substitut|instead|\bsize\b|\blarge\b|\bregular\b|\bsmall\b|surcharge|container|\bbag\b/i
 
 export const DEFAULT_GROUPS: GroupDef[] = [
   {
@@ -101,6 +134,17 @@ export interface UpsellRow {
 export interface UnassignedModifier { name: string; units: number; sales: number }
 
 export const normName = (s: string | undefined | null) => cleanItemName(s ?? undefined).toLowerCase()
+/**
+ * How a list name and a till name are compared: the restaurant copy
+ * ("Bacon - R"), a trailing full stop, "Add", "Extra", "+", "Side of", a
+ * trailing "Side" and a plural all fall away, the same on both sides.
+ */
+export const matchKey = (s: string | undefined | null) =>
+  mergeItemName(s ?? undefined).toLowerCase()
+    .replace(/^(\+\s*|add\s+|extra\s+|side of\s+)/, "")
+    .replace(/\s+side$/, "")
+    .replace(/s$/, "")
+    .trim()
 
 interface ModifierLike { name?: string; quantity?: string; base_price_money?: { amount?: number }; total_price_money?: { amount?: number } }
 interface LineLike { name?: string; quantity?: string; catalog_object_id?: string; item_type?: string; total_money?: { amount?: number }; modifiers?: ModifierLike[] }
@@ -120,13 +164,21 @@ export function computeUpsell(
   }
   const sets = groups.map((g) => ({
     g,
-    items: new Set(g.itemNames.map(normName)),
+    items: new Set(g.itemNames.map(matchKey)),
     cats: new Set(g.itemCategories.map((c) => c.toLowerCase())),
-    mods: new Set(g.modifierNames.map(normName)),
+    mods: new Set(g.modifierNames.map(matchKey)),
     base: new Set(g.baseCategories.map((c) => c.toLowerCase())),
+    // A base written in Currumbin's names also takes another till's food / coffee categories.
+    foodBase: g.baseCategories.some((c) => FOOD_SET.has(c.toLowerCase())),
+    coffeeBase: g.baseCategories.some((c) => COFFEE_SET.has(c.toLowerCase())),
+    sides: g.key === SIDES_KEY,
   }))
   const allMods = new Set(sets.flatMap((s) => [...s.mods]))
-  const foodBase = new Set(FOOD.map((c) => c.toLowerCase()))
+  const sidesOn = sets.some((s) => s.sides)
+  const priceOf = (m: ModifierLike) => cents(m.base_price_money ?? m.total_price_money).toNumber()
+  const paidSide = (m: ModifierLike) => priceOf(m) > 0 && !NOT_A_SIDE.test(cleanItemName(m.name))
+  const inBase = (s: (typeof sets)[number], c: string) =>
+    s.base.has(c) || (s.foodBase && !FOOD_SET.has(c) && isFoodCategory(c)) || (s.coffeeBase && !COFFEE_SET.has(c) && isCoffeeCategory(c))
 
   const acc = new Map<string, UpsellRow>()
   const unassigned = new Map<string, UnassignedModifier>()
@@ -148,21 +200,22 @@ export function computeUpsell(
     for (const s of sets) {
       if (s.g.channel && s.g.channel !== channel && staffId !== ONLINE_ID) continue
       if (s.g.channel && staffId === ONLINE_ID) continue
-      const eligible = s.base.size === 0 || lineCats.some((c) => s.base.has(c))
+      const eligible = s.base.size === 0 || lineCats.some((c) => inBase(s, c))
       if (!eligible) continue
       let units = 0, sales = 0
       const sold = new Map<string, number>()
-      const note = (name: string | undefined, n: number) => { const k = cleanItemName(name) || "Other"; sold.set(k, (sold.get(k) ?? 0) + n) }
+      const note = (name: string | undefined, n: number) => { const k = mergeItemName(name) || "Other"; sold.set(k, (sold.get(k) ?? 0) + n) }
       lines.forEach((li, i) => {
         if (li.item_type && li.item_type !== "ITEM") return
         const qty = Math.round(parseFloat(li.quantity ?? "1")) || 0
-        if (s.items.has(normName(li.name)) || (lineCats[i] && s.cats.has(lineCats[i]))) {
+        if (s.items.has(matchKey(li.name)) || (lineCats[i] && s.cats.has(lineCats[i])) || (s.sides && isSidesCategory(lineCats[i]))) {
           units += qty
           sales += cents(li.total_money).toNumber()
           if (qty > 0) note(li.name, qty)
         }
+        const onDish = s.sides && isFoodCategory(lineCats[i])
         for (const m of li.modifiers ?? []) {
-          if (!s.mods.has(normName(m.name))) continue
+          if (!s.mods.has(matchKey(m.name)) && !(onDish && paidSide(m))) continue
           const mq = (Math.round(parseFloat(m.quantity ?? "1")) || 1) * qty
           units += mq
           note(m.name, mq)
@@ -180,13 +233,13 @@ export function computeUpsell(
       acc.set(k, row)
     }
 
-    // Paid add-ons on food that no group counts yet: suggestions for the Sides list.
+    // Paid add-ons on food that no group counts: suggestions for the Sides list.
     lines.forEach((li, i) => {
-      if (!foodBase.has(lineCats[i])) return
+      if (!isFoodCategory(lineCats[i])) return
       const qty = Math.round(parseFloat(li.quantity ?? "1")) || 0
       for (const m of li.modifiers ?? []) {
         const price = m.total_price_money ? cents(m.total_price_money).toNumber() : cents(m.base_price_money).toNumber()
-        if (price < 2 || allMods.has(normName(m.name))) continue
+        if (price < 2 || allMods.has(matchKey(m.name)) || (sidesOn && paidSide(m))) continue
         const name = cleanItemName(m.name)
         const u = unassigned.get(name) ?? { name, units: 0, sales: 0 }
         u.units += (Math.round(parseFloat(m.quantity ?? "1")) || 1) * qty
@@ -282,6 +335,18 @@ export function matchHours(squareNames: string[], hoursByTimesheetName: Map<stri
     if (out.has(p.name) || p.t.length < 2) continue
     const hits = sheet.filter((s) => !s.used && s.t.length >= 2 && s.t[s.t.length - 1] === p.t[p.t.length - 1] && (s.t[0].startsWith(p.t[0].slice(0, 3)) || p.t[0].startsWith(s.t[0].slice(0, 3))))
     if (hits.length === 1) take(p, hits[0])
+  }
+  // Same surname and a given name that starts the same way, anywhere in the
+  // name ("Maz McKern" on Square is "Binta Mariama McKern" in Shifts), when
+  // only one person on each side fits.
+  const surname = (t: string[]) => t[t.length - 1]
+  const given = (t: string[]) => t.slice(0, -1)
+  const near = (a: string[], b: string[]) => given(a).some((x) => given(b).some((y) => x.slice(0, 2) === y.slice(0, 2)))
+  for (const p of people) {
+    if (out.has(p.name) || p.t.length < 2) continue
+    const hits = sheet.filter((s) => !s.used && s.t.length >= 2 && surname(s.t) === surname(p.t) && near(p.t, s.t))
+    const rivals = people.filter((q) => !out.has(q.name) && q.t.length >= 2 && surname(q.t) === surname(p.t) && hits.some((s) => near(q.t, s.t)))
+    if (hits.length === 1 && rivals.length === 1) take(p, hits[0])
   }
   for (const s of sheet) {
     if (s.used || s.t.length !== 1) continue

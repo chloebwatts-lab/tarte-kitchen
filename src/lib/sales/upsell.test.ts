@@ -152,3 +152,52 @@ test("perHourBoard: ranks by sides per hour, needs minimum hours, missing hours 
   assert.deepEqual(rows.map((r) => [r.staffName, r.perHour, r.rank]), [["Baily", 2, 1], ["Ana", 1.25, 2], ["NoSheet", null, null], ["Cameo", 3.33, null]])
   assert.equal(rows[0].hours, 15)
 })
+
+test("Burleigh's till (11 Dec 2026): its own categories and add-on names still count; sauces, GF and staff meals do not", () => {
+  const BCAT: Record<string, string> = { brekkie: "MAIN FOOD", hash: "SIDES ONLY", flat: "COFFEE & TEA", crois: "PASTRIES", staff: "Staff Meals", eggsR: "Restaurant Food" }
+  const bcat = (id?: string) => (id ? BCAT[id] : undefined)
+  const names = (id?: string) => (id ? ({ ayu: "Ayu Miyata", tara: "Tara Davies" } as Record<string, string>)[id] : undefined)
+  const orders = [
+    order("b1", "ayu", [
+      { name: "Big Breakfast", quantity: "1", catalog_object_id: "brekkie", total_money: money(30), modifiers: [
+        { name: "Add Bacon", base_price_money: money(6), total_price_money: money(6) },
+        { name: "Add Avocado", base_price_money: money(5), total_price_money: money(5) },
+        { name: "Hollandaise", base_price_money: money(2), total_price_money: money(2) },
+        { name: "Gluten Free Bread", base_price_money: money(2), total_price_money: money(2) },
+        { name: "No Onion", base_price_money: money(0), total_price_money: money(0) },
+      ] },
+      { name: "Hash Brown", quantity: "2", catalog_object_id: "hash", total_money: money(9) },
+      { name: "Flat White", quantity: "1", catalog_object_id: "flat", total_money: money(5.5), modifiers: [{ name: "Extra Shot", base_price_money: money(0.6), total_price_money: money(0.6) }] },
+    ]),
+    order("b2", "tara", [{ name: "Flat White", quantity: "1", catalog_object_id: "flat", total_money: money(5) }, { name: "Croissant", quantity: "1", catalog_object_id: "crois", total_money: money(6) }]),
+    order("b3", "tara", [{ name: "Staff Meal", quantity: "1", catalog_object_id: "staff", total_money: money(0), modifiers: [{ name: "Add Bacon", base_price_money: money(6), total_price_money: money(0) }] }]),
+  ]
+  const payments = [pay("p1", "b1", "Burleigh Register 1", "ayu"), pay("p2", "b2", "Burleigh Register 2", "tara"), pay("p3", "b3", "Burleigh Register 2", "tara")]
+  const { rows, unassigned } = computeUpsell(orders, payments, bcat, names, DEFAULT_GROUPS)
+  const get = (staff: string, g: string) => rows.find((r) => r.teamMemberId === staff && r.groupKey === g)
+  assert.deepEqual(get("ayu", "sides")!.breakdown, { "Add Bacon": 1, "Add Avocado": 1, "Hash Brown": 2 })
+  assert.deepEqual([get("ayu", "sides")!.eligibleOrders, get("ayu", "sides")!.units], [1, 4])
+  // A staff meal is not a sale: not eligible, nothing counted
+  assert.equal(get("tara", "sides"), undefined)
+  // Coffee extras and pastry with coffee work on "COFFEE & TEA" too
+  assert.deepEqual([get("ayu", "coffee_extras")!.eligibleOrders, get("ayu", "coffee_extras")!.units], [1, 1])
+  assert.deepEqual([get("tara", "pastry_with_coffee")!.eligibleOrders, get("tara", "pastry_with_coffee")!.ordersWith], [1, 1])
+  // Sauce and GF stay suggestions, never sides
+  assert.deepEqual(unassigned.map((u) => u.name).sort(), ["Gluten Free Bread", "Hollandaise"])
+})
+
+test("a restaurant copy of a side (\"Bacon - R\") counts and shows as the same side", () => {
+  const orders = [order("r1", "pauline", [{ name: "Eggs Your Way - R", quantity: "1", catalog_object_id: "eggs", total_money: money(30), modifiers: [{ name: "Bacon - R", base_price_money: money(0), total_price_money: money(0) }, { name: "Mushrooms.", base_price_money: money(0), total_price_money: money(0) }] }])]
+  const { rows } = computeUpsell(orders, [pay("p1", "r1", "HH 4 - RESTAURANT", "pauline")], cat, who, DEFAULT_GROUPS)
+  assert.deepEqual(rows.find((r) => r.groupKey === "sides")!.breakdown, { Bacon: 1, Mushrooms: 1 })
+})
+
+test("matchHours: same surname and a given name that starts the same way, only when one person fits", () => {
+  const m = matchHours(["Maz McKern", "Sam Smith", "Mia Lee", "Mika Lee"], new Map([["Binta Mariama McKern", 6.5], ["Jane Smith", 7], ["Mila Rose Lee", 5]]))
+  assert.equal(m.get("Maz McKern"), 6.5)
+  // Different given names: never someone else's hours
+  assert.equal(m.get("Sam Smith"), undefined)
+  // Two Lees could be Mila: nobody gets those hours
+  assert.equal(m.get("Mia Lee"), undefined)
+  assert.equal(m.get("Mika Lee"), undefined)
+})
