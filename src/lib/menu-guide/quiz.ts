@@ -89,7 +89,26 @@ function ask(id: string, prompt: string, right: string, wrong: string[], why: st
   return { id, prompt, photo, options, answer: options.indexOf(right), why }
 }
 
-const firstWord = (s: string) => s.split(" ")[0].toLowerCase()
+/**
+ * The food an add-on names: the last word before the price, without a plural
+ * s. "Double-smoked bacon $7" and "Double bacon $7" are the same thing to a
+ * guest, so one can never be the wrong answer to the other.
+ */
+const food = (offer: string) => offer.replace(/\s*\+?\$.*$/, "").trim().toLowerCase().split(" ").pop()!.replace(/s$/, "")
+
+/**
+ * The gluten free question is only asked where the menu tag and the card say
+ * the same thing: tagged GF, tagged GFO, or gluten on the card with no gluten
+ * free swap offered. A dish with no tag and no gluten is left out.
+ */
+function gfAnswer(i: MenuItem): 0 | 1 | 2 | null {
+  const gluten = i.contains.includes("GLUTEN") || i.contains.includes("WHEAT")
+  if (MENU_TAG_DISPUTED.includes(i.slug) || i.section === "Kids") return null
+  if (i.diet.includes("GF")) return gluten ? null : 0
+  if (i.diet.includes("GFO")) return gluten ? 1 : null
+  if (!gluten || /gluten free/i.test(i.swap ?? "")) return null
+  return 2
+}
 
 function mentions(item: MenuItem, a: Allergen): boolean {
   return item.contains.includes(a) || !!item.optional?.some((o) => o.allergen === a)
@@ -112,10 +131,10 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
 
   const allAdds = [...new Set(items.flatMap((i) => i.add))]
   for (const i of shuffled(items.filter((x) => x.add.length > 0), rand).slice(0, 2)) {
-    const mine = new Set(i.add.map(firstWord))
-    const wrong = shuffled(allAdds.filter((a) => !mine.has(firstWord(a))), rand)
+    const mine = new Set(i.add.map(food))
+    const wrong = shuffled(allAdds.filter((a) => !mine.has(food(a))), rand)
     const seen = new Set<string>()
-    const distinct = wrong.filter((w) => (seen.has(firstWord(w)) ? false : (seen.add(firstWord(w)), true)))
+    const distinct = wrong.filter((w) => (seen.has(food(w)) ? false : (seen.add(food(w)), true)))
     out.push(ask(`add:${i.slug}`, `A guest orders the ${i.name}. What do we offer with it?`, i.add[0], distinct, `Offer: ${i.add.join(", ")}.`, rand))
   }
 
@@ -125,8 +144,8 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
     out.push(ask(`drink:${i.slug}`, `What is our drink pick with the ${i.name}?`, i.drink.bar!, wrong, `${i.drink.bar}. Without alcohol: ${i.drink.soft}.`, rand))
   }
 
-  for (const i of shuffled(items.filter((x) => !MENU_TAG_DISPUTED.includes(x.slug) && x.section !== "Kids"), rand).slice(0, 1)) {
-    const answer = i.diet.includes("GF") ? 0 : i.diet.includes("GFO") ? 1 : 2
+  for (const i of shuffled(items.filter((x) => gfAnswer(x) !== null), rand).slice(0, 1)) {
+    const answer = gfAnswer(i)!
     const why = answer === 0 ? "GF on the menu." : answer === 1 ? (i.swap ?? "GFO on the menu.") : (i.noSwap ?? "No gluten free option on the menu.")
     out.push({ id: `gf:${i.slug}`, prompt: `Can the ${i.name} be made gluten free?`, options: GF_OPTIONS, answer, why })
   }
@@ -150,7 +169,9 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
 }
 
 export function publicQuiz(seed: number): PublicQuestion[] {
-  return buildQuiz(seed).map(({ id, prompt, photo, options }) => ({ id, prompt, photo, options }))
+  // The built id can name the right dish (allergen:FISH:<slug>), so the
+  // browser gets a plain position instead.
+  return buildQuiz(seed).map(({ prompt, photo, options }, n) => ({ id: `q${n + 1}`, prompt, photo, options }))
 }
 
 export interface Marked {

@@ -2,8 +2,8 @@ import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
-import { AT_THE_TABLE, DRINKS, HOUSE_FACTS, ITEMS, MENU_TAG_DISPUTED, SIDES, allergenTags, itemsFor } from "./data"
-import { HOUSE_QUESTIONS, PASS_SCORE, QUIZ_LENGTH, buildQuiz, markQuiz, publicQuiz } from "./quiz"
+import { AT_THE_TABLE, DRINKS, HOUSE_FACTS, ITEMS, MENU_TAG_DISPUTED, SIDES, allergenTags, itemsFor, type Allergen, type MenuItem } from "./data"
+import { HOUSE_QUESTIONS, PASS_SCORE, QUIZ_LENGTH, buildQuiz, markQuiz, publicQuiz, type Question } from "./quiz"
 
 const PHOTO_DIR = path.join(process.cwd(), "public", "kitchen", "menu-guide")
 
@@ -126,5 +126,303 @@ describe("menu quiz", () => {
     assert.equal(marked.passed, QUIZ_LENGTH - 1 >= PASS_SCORE)
     assert.equal(marked.rows[0].ok, false)
     assert.equal(marked.rows[0].right, quiz[0].options[quiz[0].answer])
+  })
+})
+
+/**
+ * Added by the pre-push test guard, 14 Dec 2026. The tests above sample the
+ * quiz. These pin the rules a silent slip would break: a tag that contradicts
+ * the allergens, a question with two right answers, an answer in the browser,
+ * a write before the gate.
+ */
+
+const SEEDS = 600
+const bySlug = new Map(ITEMS.map((i) => [i.slug, i]))
+const byName = new Map(ITEMS.map((i) => [i.name, i]))
+/** Always in the dish, or in it with a choice the guest makes. */
+const lists = (i: MenuItem, a: Allergen) => i.contains.includes(a) || !!i.optional?.some((o) => o.allergen === a)
+
+/** Every question of one kind over the seeds, with the rest of its id. */
+function eachQuestion(kind: string, fn: (q: Question, rest: string[], seed: number) => void) {
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    for (const q of buildQuiz(seed)) {
+      const [k, ...rest] = q.id.split(":")
+      if (k === kind) fn(q, rest, seed)
+    }
+  }
+}
+
+describe("menu guide data: tags and allergens agree", () => {
+  test("a dish that can be made gluten free or dairy free lists that allergen as it comes", () => {
+    const odd: string[] = []
+    for (const i of ITEMS) {
+      if (i.diet.includes("GFO") && !i.contains.includes("GLUTEN")) odd.push(`${i.slug}: gluten free option, but no gluten listed`)
+      if (i.diet.includes("DFO") && !i.contains.includes("MILK")) odd.push(`${i.slug}: dairy free option, but no dairy listed`)
+    }
+    assert.deepEqual(odd, [])
+  })
+
+  test("tags never contradict each other, and names and photos are used once", () => {
+    for (const i of ITEMS) {
+      assert.equal(new Set(i.contains).size, i.contains.length, `${i.slug}: an allergen twice`)
+      assert.equal(new Set(i.diet).size, i.diet.length, `${i.slug}: a tag twice`)
+      if (i.contains.includes("WHEAT")) assert.ok(i.contains.includes("GLUTEN"), `${i.slug}: wheat without gluten`)
+      assert.equal(i.diet.includes("GF") && i.diet.includes("GFO"), false, i.slug)
+      assert.equal(i.diet.includes("DF") && i.diet.includes("DFO"), false, i.slug)
+      assert.equal(i.diet.includes("V") && i.diet.includes("VO"), false, i.slug)
+      if (i.diet.includes("V")) assert.equal(i.contains.includes("FISH") || i.contains.includes("CRUSTACEAN"), false, `${i.slug}: vegetarian with fish or shellfish`)
+      for (const o of i.optional ?? []) {
+        assert.equal(i.contains.includes(o.allergen), false, `${i.slug}: ${o.allergen} is both always there and only with a choice`)
+        assert.ok(o.when.trim().length > 0, i.slug)
+      }
+    }
+    for (const s of SIDES) assert.equal(new Set(s.contains).size, s.contains.length, s.name)
+    assert.equal(byName.size, ITEMS.length, "dish names are quiz answers, so each is used once")
+    const photos = ITEMS.map((i) => i.photo).filter(Boolean)
+    assert.equal(new Set(photos).size, photos.length, "one photo, one dish, or the photo question has two right answers")
+    assert.equal(new Set(MENU_TAG_DISPUTED).size, MENU_TAG_DISPUTED.length)
+  })
+})
+
+describe("menu quiz: one right answer", () => {
+  test("every hand-written question has its own id and four different answers", () => {
+    assert.equal(new Set(HOUSE_QUESTIONS.map((h) => h.id)).size, HOUSE_QUESTIONS.length)
+    assert.equal(new Set(HOUSE_QUESTIONS.map((h) => h.prompt)).size, HOUSE_QUESTIONS.length)
+    for (const h of HOUSE_QUESTIONS) {
+      assert.equal(h.wrong.length, 3, h.id)
+      const said = [h.right, ...h.wrong].map((s) => s.trim().toLowerCase())
+      assert.ok(said.every((s) => s.length > 0), h.id)
+      assert.equal(new Set(said).size, 4, `${h.id}: two answers read the same`)
+      assert.ok(h.prompt.trim().length > 0 && h.why.trim().length > 0, h.id)
+    }
+  })
+
+  test("hand-written questions that name a dish agree with its card", () => {
+    const house = (id: string) => {
+      const h = HOUSE_QUESTIONS.find((x) => x.id === id)
+      assert.ok(h, `question ${id}`)
+      return h!
+    }
+    const dish = (name: string) => {
+      const i = byName.get(name)
+      assert.ok(i, `dish ${name}`)
+      return i!
+    }
+    const afternoon = house("afternoon")
+    assert.equal(dish(afternoon.right).afternoon, true)
+    for (const w of afternoon.wrong) assert.notEqual(dish(w).afternoon, true, w)
+    const peanuts = house("peanuts")
+    assert.ok(dish(peanuts.right).contains.includes("PEANUT"))
+    for (const w of peanuts.wrong) assert.equal(lists(dish(w), "PEANUT"), false, w)
+    house("roti-veg")
+    const roti = dish("Roti Canai")
+    assert.ok(roti.contains.includes("FISH"))
+    assert.equal(roti.diet.includes("V") || roti.diet.includes("VO"), false)
+    house("burrata-soy")
+    assert.ok(dish("Crispy Chilli Burrata").contains.includes("SOY"))
+  })
+
+  test("four answers to every question, three to the gluten free one, and the seeds reach every question", () => {
+    const house = new Set<string>()
+    const gf = new Set<string>()
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      for (const q of buildQuiz(seed)) {
+        const [kind, about] = q.id.split(":")
+        assert.equal(q.options.length, kind === "gf" ? 3 : 4, `${seed} ${q.id}`)
+        assert.equal(new Set(q.options.map((o) => o.trim().toLowerCase())).size, q.options.length, `${seed} ${q.id}`)
+        assert.ok(Number.isInteger(q.answer), `${seed} ${q.id}`)
+        if (kind === "house") house.add(about)
+        if (kind === "gf") gf.add(about)
+      }
+    }
+    assert.equal(house.size, HOUSE_QUESTIONS.length, "every hand-written question came up")
+    assert.ok(gf.size >= 20, "the gluten free question got around the menu")
+    for (const slug of gf) {
+      assert.equal(MENU_TAG_DISPUTED.includes(slug), false, `${slug}: disputed tag, not for the quiz yet`)
+      assert.notEqual(bySlug.get(slug)!.section, "Kids", slug)
+    }
+    for (const seed of [0, 1, 0xffffffff]) assert.equal(buildQuiz(seed).length, QUIZ_LENGTH, `seed ${seed}`)
+  })
+
+  test("the gluten free question never contradicts the dish card", () => {
+    const odd = new Set<string>()
+    eachQuestion("gf", (q, [slug]) => {
+      const i = bySlug.get(slug)!
+      const gluten = i.contains.includes("GLUTEN") || i.contains.includes("WHEAT")
+      const right = q.options[q.answer]
+      if (/already/i.test(right)) {
+        if (gluten) odd.add(`${slug}: the quiz says it is already gluten free, the card lists gluten`)
+      } else if (/^yes/i.test(right)) {
+        if (!gluten || !i.diet.includes("GFO")) odd.add(`${slug}: the quiz says ask for the option, the card has no gluten free option`)
+      } else {
+        if (!gluten) odd.add(`${slug}: the quiz says it cannot be gluten free, the card lists no gluten`)
+        if (/gluten free/i.test(i.swap ?? "")) odd.add(`${slug}: the quiz says it cannot be gluten free, the card says "${i.swap}"`)
+      }
+    })
+    assert.deepEqual([...odd].sort(), [])
+  })
+
+  test("an allergy question never calls a dish safe when a guest choice adds the allergen", () => {
+    let asked = 0
+    eachQuestion("allergen", (q, [a], seed) => {
+      asked++
+      q.options.forEach((name, n) => {
+        const i = byName.get(name)!
+        if (n === q.answer) assert.ok(i.contains.includes(a as Allergen), `${seed} ${q.id}: ${name}`)
+        else assert.equal(lists(i, a as Allergen), false, `${seed} ${q.id}: ${name}`)
+      })
+    })
+    assert.equal(asked, SEEDS, "one allergy question in every quiz")
+  })
+
+  test("an allergy question never calls a dish safe when its own card names the allergen", () => {
+    // The words the cards use. A card that says to leave something off for a
+    // sesame allergy is not a safe pick for sesame.
+    const SAID: Record<string, RegExp> = {
+      PEANUT: /peanut/i,
+      CRUSTACEAN: /shellfish|prawn|crab/i,
+      FISH: /\bfish\b|anchov|salmon|tuna/i,
+      SESAME: /sesame/i,
+      TREE_NUT: /\bnuts?\b|pistachio|praline|macadamia|almond|hazelnut/i,
+    }
+    const odd = new Set<string>()
+    eachQuestion("allergen", (q, [a]) => {
+      assert.ok(SAID[a], `add the card words for ${a} to this test`)
+      q.options.forEach((name, n) => {
+        if (n === q.answer) return
+        const i = byName.get(name)!
+        const card = [i.say, i.where ?? "", ...(i.know ?? [])].join(" ")
+        if (SAID[a].test(card)) odd.add(`${a}: ${name} is offered as the safe pick, but its card names it`)
+      })
+    })
+    assert.deepEqual([...odd].sort(), [])
+  })
+
+  test("the add-on question never marks wrong a food the dish's own card offers", () => {
+    // "Double-smoked bacon $7" and "Double bacon $7" are the same food to a
+    // guest: the last word before the price.
+    const food = (offer: string) => offer.replace(/\s*\+?\$.*$/, "").trim().toLowerCase().split(" ").pop()!
+    const odd = new Set<string>()
+    eachQuestion("add", (q, [slug]) => {
+      const i = bySlug.get(slug)!
+      const mine = new Set(i.add.map(food))
+      q.options.forEach((o, n) => {
+        if (n !== q.answer && mine.has(food(o))) odd.add(`${i.name}: "${o}" is marked wrong, the card offers ${i.add.join(", ")}`)
+      })
+    })
+    assert.deepEqual([...odd].sort(), [])
+  })
+})
+
+describe("menu quiz: what the browser gets, and marking", () => {
+  test("the browser copy is the same questions in the same order, without the answer or the reason", () => {
+    for (let seed = 1; seed <= 100; seed++) {
+      const full = buildQuiz(seed)
+      const sent = publicQuiz(seed)
+      assert.equal(sent.length, full.length)
+      const wire = JSON.stringify(sent)
+      sent.forEach((p, n) => {
+        for (const k of Object.keys(p)) assert.ok(["id", "prompt", "photo", "options"].includes(k), `${seed}: ${k} went to the browser`)
+        assert.equal(p.prompt, full[n].prompt)
+        assert.deepEqual(p.options, full[n].options)
+        assert.equal(wire.includes(JSON.stringify(full[n].why).slice(1, -1)), false, `${seed} ${p.id}: the reason went to the browser`)
+      })
+    }
+  })
+
+  test(
+    "a question id never names the right answer",
+    () => {
+      for (let seed = 1; seed <= 50; seed++) {
+        const full = buildQuiz(seed)
+        publicQuiz(seed).forEach((p, n) => {
+          if (p.photo) return // the photo's own file name is the dish either way
+          const right = byName.get(full[n].options[full[n].answer])
+          if (right) assert.equal(p.id.includes(right.slug), false, `${seed} ${p.id}`)
+        })
+      }
+    }
+  )
+
+  test("marking: junk of every kind is wrong, and only what was answered counts", () => {
+    const seed = 2026
+    const quiz = buildQuiz(seed)
+    const right = quiz.map((q) => q.answer)
+    const junk: unknown[] = [
+      null, undefined, 7, { 0: right[0], length: QUIZ_LENGTH }, right.join(""), right.map(String),
+      right.map((n) => n + 0.5), right.map(() => -1), right.map(() => NaN), right.map(() => Infinity),
+      right.map((n) => [n]), right.map(() => true), right.map(() => null),
+    ]
+    junk.forEach((answers, n) => {
+      const m = markQuiz(seed, answers)
+      assert.equal(m.score, 0, `junk ${n}`)
+      assert.equal(m.total, QUIZ_LENGTH, `junk ${n}`)
+      assert.equal(m.passed, false, `junk ${n}`)
+      assert.ok(m.rows.every((r) => r.chosen === null && !r.ok), `junk ${n}`)
+    })
+
+    const half = markQuiz(seed, right.slice(0, 5))
+    assert.equal(half.score, 5)
+    assert.equal(half.passed, false)
+    assert.equal(half.rows[5].chosen, null)
+    assert.equal(markQuiz(seed, [...right, 0, 0, 0]).score, QUIZ_LENGTH, "extra answers are ignored")
+    const gaps: number[] = []
+    gaps[QUIZ_LENGTH - 1] = right[QUIZ_LENGTH - 1]
+    assert.equal(markQuiz(seed, gaps).score, 1)
+
+    const justPassed = markQuiz(seed, right.map((a, n) => (n < QUIZ_LENGTH - PASS_SCORE ? -1 : a)))
+    assert.equal(justPassed.score, PASS_SCORE)
+    assert.equal(justPassed.passed, true)
+    const justMissed = markQuiz(seed, right.map((a, n) => (n <= QUIZ_LENGTH - PASS_SCORE ? -1 : a)))
+    assert.equal(justMissed.score, PASS_SCORE - 1)
+    assert.equal(justMissed.passed, false)
+
+    // The mark lines up with what the browser was shown.
+    const picks = publicQuiz(seed).map((p, n) => p.options.indexOf(quiz[n].options[quiz[n].answer]))
+    assert.equal(markQuiz(seed, picks).score, QUIZ_LENGTH)
+    const wrongPick = (right[0] + 1) % quiz[0].options.length
+    const row = markQuiz(seed, [wrongPick, ...right.slice(1)]).rows[0]
+    assert.equal(row.ok, false)
+    assert.equal(row.chosen, quiz[0].options[wrongPick])
+    assert.equal(row.right, quiz[0].options[right[0]])
+  })
+})
+
+describe("menu guide: gates and migration (read from the source)", () => {
+  const read = (...p: string[]) => fs.readFileSync(path.join(process.cwd(), ...p), "utf8")
+  /** Where each step first shows in a function body, in the order given. */
+  const inOrder = (body: string, steps: string[]) => {
+    const at = steps.map((s) => body.indexOf(s))
+    assert.ok(at.every((n) => n >= 0), `missing: ${steps.filter((_, n) => at[n] < 0).join(", ")}`)
+    assert.deepEqual([...at].sort((a, b) => a - b), at, `out of order: ${steps.join(" > ")}`)
+  }
+
+  test("both server actions check the page gate first, and every check comes before the write", () => {
+    const bodies = read("src", "lib", "actions", "menu-guide.ts").split(/\nexport async function /).slice(1)
+    assert.deepEqual(bodies.map((b) => b.slice(0, b.indexOf("("))), ["submitMenuQuiz", "saveMenuPhoto"])
+    for (const b of bodies) assert.match(b.split("\n")[1].trim(), /^await assertPage\("\/kitchen\/menu(\/quiz)?"\)$/)
+    inOrder(bodies[0], ['assertPage("/kitchen/menu/quiz")', "Number.isInteger(seed)", "markQuiz(", "db.menuQuizAttempt.create("])
+    inOrder(bodies[1], ['assertPage("/kitchen/menu")', "personIsManager()", "ITEMS.some(", "isOurCloudinaryUrl(", "db.menuGuidePhoto.upsert("])
+  })
+
+  test("the pages carry their gates, and the quiz page hands the browser the public copy only", () => {
+    assert.ok(read("src", "app", "kitchen", "menu", "page.tsx").includes('await requirePage("/kitchen/menu")'))
+    const quizPage = read("src", "app", "kitchen", "menu", "quiz", "page.tsx")
+    assert.ok(quizPage.includes('await requirePage("/kitchen/menu/quiz")'))
+    assert.ok(quizPage.includes("publicQuiz("))
+    assert.equal(/buildQuiz|markQuiz|HOUSE_QUESTIONS/.test(quizPage), false)
+    assert.equal(/buildQuiz|markQuiz|HOUSE_QUESTIONS/.test(read("src", "components", "kitchen", "MenuQuiz.tsx")), false)
+    assert.ok(read("src", "app", "kitchen", "managers", "menu-quiz", "page.tsx").includes('await requireManager("/kitchen/managers/menu-quiz")'))
+  })
+
+  test("the migration only adds: two new tables and their indexes", () => {
+    const sql = read("prisma", "migrations", "20261214090000_menu_guide", "migration.sql")
+      .split("\n")
+      .filter((l) => !l.trim().startsWith("--"))
+      .join("\n")
+    const statements = sql.split(";").map((s) => s.trim()).filter(Boolean)
+    for (const s of statements) assert.match(s, /^CREATE (TABLE|INDEX) "menu_(quiz_attempts|guide_photos)/, s.slice(0, 60))
+    assert.equal(statements.filter((s) => s.startsWith("CREATE TABLE")).length, 2)
+    assert.equal(/\b(DROP|ALTER|DELETE|UPDATE|TRUNCATE|INSERT|RENAME)\b/i.test(sql), false)
   })
 })
