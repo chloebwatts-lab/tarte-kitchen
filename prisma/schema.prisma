@@ -4581,3 +4581,38 @@ model OrderPushSub {
 
   @@index([venue])
 }
+
+// ============================================================
+// MENU GUIDE (Chloe, 14 Dec 2026): Currumbin front of house learn the menu
+// on /kitchen/menu and test themselves on /kitchen/menu/quiz. The dishes
+// live in src/lib/menu-guide/data.ts; only quiz results and the photos a
+// manager adds are stored.
+// ============================================================
+
+/// One finished menu quiz. Managers see these on /kitchen/managers/menu-quiz.
+model MenuQuizAttempt {
+  id         String   @id @default(cuid())
+  personId   String
+  personName String
+  score      Int
+  total      Int
+  /// The questions they got wrong, as asked.
+  missed     String[] @default([])
+  createdAt  DateTime @default(now())
+
+  @@index([personId, createdAt])
+  @@index([createdAt])
+  @@map("menu_quiz_attempts")
+}
+
+/// A dish photo a manager added from a phone (Cloudinary). slug is the dish
+/// slug in src/lib/menu-guide/data.ts; one photo per dish, the newest wins.
+model MenuGuidePhoto {
+  slug       String   @id
+  url        String
+  publicId   String
+  uploadedBy String   @default("")
+  uploadedAt DateTime @default(now())
+
+  @@map("menu_guide_photos")
+}

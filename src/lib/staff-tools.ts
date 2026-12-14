@@ -3,7 +3,7 @@ import {
   CalendarCheck, ClipboardCheck, ClipboardList, Croissant, Eye, Lock,
   MessageSquarePlus, PackageOpen, PackageSearch, Printer, Scale, ShieldCheck,
   MessageCircleQuestion, ShoppingBasket, ShoppingCart, Snowflake, Trash2, Wrench, Megaphone, Sunrise,
-  Handshake, GraduationCap, ListChecks, Compass, Tag, BarChart3, PartyPopper, CakeSlice, House,
+  Handshake, GraduationCap, ListChecks, Compass, Tag, BarChart3, PartyPopper, CakeSlice, House, BookOpen,
 } from "lucide-react"
 
 type Icon = ComponentType<{ className?: string; strokeWidth?: number }>
@@ -74,6 +74,16 @@ export const TOOL_GROUPS: ToolGroup[] = [
     tools: [],
   },
   {
+    slug: "menu",
+    title: "Menu guide",
+    sub: "Know every dish. Then take the quiz",
+    icon: BookOpen,
+    tools: [
+      { title: "Menu guide", sub: "Currumbin: what to say, what to offer, allergens", href: "/kitchen/menu", icon: BookOpen },
+      { title: "Menu quiz", sub: "12 quick questions. 10 is a pass", href: "/kitchen/menu/quiz", icon: GraduationCap },
+    ],
+  },
+  {
     slug: "spotted",
     title: "Broken or spotted",
     sub: "Report it in ten seconds",
@@ -111,6 +121,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { title: "Said + Done", sub: "Kitchen commitments, week by week", href: "/kitchen/commitments", icon: Handshake },
       { title: "Meeting agenda", sub: "What people have raised, and what was decided", href: "/kitchen/managers/agenda", icon: MessageSquarePlus },
       { title: "Staff training", sub: "Food handler records", href: "/kitchen/training", icon: GraduationCap },
+      { title: "Menu quiz results", sub: "Who has done the menu quiz, and how they went", href: "/kitchen/managers/menu-quiz", icon: ListChecks },
       { title: "Stock list", sub: "Set up what the stock walk asks about", href: "/kitchen/managers/stock-setup", icon: PackageSearch },
       { title: "Where to order it", sub: "Type a product. The supplier we chose, and the dearer one we didn't", href: "/kitchen/managers/preferred", icon: ShoppingCart },
       { title: "Ask me anything", sub: "Type a question. The answer, or who to ask", href: "/kitchen/managers/ask", icon: MessageCircleQuestion },
