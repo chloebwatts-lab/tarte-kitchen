@@ -1,4 +1,4 @@
-import { DRINKS, ITEMS, type Allergen, type MenuItem } from "./data"
+import { DRINKS, ITEMS, MENU_TAG_DISPUTED, type Allergen, type MenuItem } from "./data"
 
 /**
  * The menu quiz. Questions are built from the menu guide data, so the quiz
@@ -26,14 +26,19 @@ interface Fixed { id: string; prompt: string; right: string; wrong: [string, str
 
 /** Written by hand: the house facts and the swaps that matter most. */
 export const HOUSE_QUESTIONS: Fixed[] = [
-  { id: "allergy", prompt: "A guest says they have an allergy. What do you do first?", right: "Tell the kitchen and check before you answer", wrong: ["Read the menu and say it should be fine", "Tell them to pick something plain", "Ask another waiter"], why: "Never guess. The kitchen checks every time." },
+  { id: "allergy", prompt: "A guest says they have an allergy. What do you do?", right: "Check the dish card, tell them what is in it, and put the allergy on the order", wrong: ["Say it should be fine", "Tell them to pick something plain", "Guess from the menu wording"], why: "The card says what is in the dish and where. The allergy goes on the order so the kitchen sees it." },
+  { id: "traces", prompt: "A coeliac guest asks if a dish is completely safe. What is the honest answer?", right: "What is in the dish, and that one kitchen means we cannot promise no traces", wrong: ["Yes, completely safe", "We cannot serve coeliacs at all", "No idea, it is up to them"], why: "One kitchen handles gluten, nuts, sesame, fish and shellfish. Say what is in the dish and that we cannot promise no traces." },
+  { id: "afternoon", prompt: "It is 2.30pm on a Tuesday. Which of these can a guest still order?", right: "Fish & Chips", wrong: ["Roti Canai", "Crumpet Benny", "Steak & Frites"], why: "Afternoon menu, Monday to Friday 2 to 3pm: snacks, chicken sandwich, salmon bagel, fish and chips, prawn roll, Niçoise and crab linguine." },
+  { id: "nicoise-say", prompt: "How do you say Niçoise?", right: "nee-SWAHZ", wrong: ["nih-COYZ", "NICK-oh-see", "nee-COY-see"], why: "nee-SWAHZ. A classic salad from Nice, France." },
+  { id: "roti-veg", prompt: "A vegetarian asks about the Roti Canai. What do you say?", right: "It is not vegetarian, there is fish sauce in the green curry", wrong: ["Yes, it is vegetarian", "Only without the hash", "Only without the eggs"], why: "The green curry sauce has fish sauce in it." },
+  { id: "burrata-soy", prompt: "Why does the Crispy Chilli Burrata have soy in it?", right: "Tamari in the crispy chilli", wrong: ["Soy milk in the burrata", "Soy sauce on the tomatoes", "It does not"], why: "The house crispy chilli is made with tamari. The burrata is the dairy." },
   { id: "coffee", prompt: "Who roasts our coffee?", right: "Parallel Roasters", wrong: ["We roast it ourselves", "It changes every week", "A supermarket brand"], why: "Parallel Roasters. It is our own Tarte House Blend." },
   { id: "gfo", prompt: "What does GFO on the menu mean?", right: "We can make it gluten free", wrong: ["It is already gluten free", "It has no dairy", "It is vegetarian"], why: "GFO is gluten free option. GF means it already is." },
   { id: "bakery", prompt: "Where do our sourdough and bagels come from?", right: "Our own bakery makes them", wrong: ["Another bakery delivers them", "They come in frozen", "From the supermarket"], why: "Our own bakery makes the sourdough, bagels, crumpets and pastries." },
   { id: "bar-open", prompt: "When does the bar open?", right: "10am", wrong: ["8am", "11:30am", "Midday"], why: "No alcohol before 10am." },
   { id: "happy-hour", prompt: "When is happy hour?", right: "2 to 3pm, cocktails $15", wrong: ["4 to 5pm, cocktails $15", "2 to 3pm, half price wine", "All day Friday"], why: "2 to 3pm. All cocktails $15." },
   { id: "sunday", prompt: "What is the Sunday surcharge?", right: "5%", wrong: ["10%", "15%", "There is none"], why: "5% on Sundays." },
-  { id: "nicoise-swap", prompt: "A guest wants the Niçoise without tuna. What can you offer?", right: "Sirloin for $3 more, or grilled halloumi", wrong: ["Nothing, it cannot change", "Prawns for $3 more", "Barramundi for $5 more"], why: "Sirloin (+$3) or grilled halloumi. Poached chicken in the afternoon." },
+  { id: "nicoise-swap", prompt: "A guest wants the Niçoise without tuna. What can you offer?", right: "Sirloin for $3 more, or grilled halloumi", wrong: ["Nothing, it cannot change", "Prawns for $3 more", "Barramundi for $5 more"], why: "Sirloin (+$3) or grilled halloumi. Poached chicken on the afternoon menu." },
   { id: "brunch-edit", prompt: "The Tarte Brunch Edit comes with a choice. What is it?", right: "Hot smoked salmon, sautéed greens or prosciutto", wrong: ["Bacon, sausage or mushrooms", "White, grain or gluten free bread", "Poached, fried or scrambled eggs"], why: "Salmon (+$3), greens or prosciutto. Always ask which." },
   { id: "burrata-bread", prompt: "A guest orders the Crispy Chilli Burrata. What do you always offer?", right: "Fresh sourdough, because it comes without bread", wrong: ["Fries", "A side of bacon", "Nothing, it is a full dish"], why: "It comes without bread. Sourdough is $5.50." },
   { id: "raw-tuna", prompt: "What do you tell a guest before they order the Pressed Tuna?", right: "It is served raw", wrong: ["It is very spicy", "It takes 25 minutes", "It comes with fries"], why: "The tuna is raw. Say so before they order." },
@@ -41,7 +46,7 @@ export const HOUSE_QUESTIONS: Fixed[] = [
   { id: "milanese-fries", prompt: "Side fries are only $5 with one dish. Which one?", right: "Chicken Milanese", wrong: ["Steak & Frites", "Fish & Chips", "Chicken Sandwich"], why: "Chicken Milanese: add side fries $5 or a fried egg $4." },
   { id: "crumpet", prompt: "What makes our benny different?", right: "It sits on our own crumpet", wrong: ["It has no hollandaise", "It is served cold", "It comes on a bagel"], why: "Our own wholemeal crumpet, with miso hollandaise." },
   { id: "crab", prompt: "What crab is in the Crab Linguine?", right: "Wild caught spanner crab", wrong: ["Blue swimmer crab", "Crab stick", "Mud crab"], why: "Real picked spanner crab, wild caught." },
-  { id: "fish", prompt: "What fish is in the Fish & Chips?", right: "Gurnard", wrong: ["Barramundi", "Flathead", "Basa"], why: "Tempura gurnard from New Zealand." },
+  { id: "fish", prompt: "What fish is in the Fish & Chips?", right: "Gurnard", wrong: ["Barramundi", "Flathead", "Basa"], why: "Tempura gurnard, a sweet, firm white fish." },
   { id: "kids", prompt: "What does the Kids Lunch Board price include?", right: "The meal, a fresh juice and a mini cookie", wrong: ["Just the meal", "The meal and a milkshake", "The meal and an ice cream"], why: "Juice and a mini choc chip cookie are included." },
   { id: "steak", prompt: "A guest orders the Steak & Frites. What do you always ask?", right: "How they would like it cooked", wrong: ["If they want it gluten free", "If they want bread", "Nothing"], why: "Always ask how they want the steak cooked." },
 ]
@@ -87,7 +92,7 @@ function ask(id: string, prompt: string, right: string, wrong: string[], why: st
 const firstWord = (s: string) => s.split(" ")[0].toLowerCase()
 
 function mentions(item: MenuItem, a: Allergen): boolean {
-  return item.contains.includes(a) || !!item.ask?.includes(a) || !!item.optional?.some((o) => o.allergen === a)
+  return item.contains.includes(a) || !!item.optional?.some((o) => o.allergen === a)
 }
 
 export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
@@ -120,7 +125,7 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
     out.push(ask(`drink:${i.slug}`, `What is our drink pick with the ${i.name}?`, i.drink.bar!, wrong, `${i.drink.bar}. Without alcohol: ${i.drink.soft}.`, rand))
   }
 
-  for (const i of shuffled(items.filter((x) => !x.ask?.includes("GLUTEN") && x.section !== "Kids"), rand).slice(0, 1)) {
+  for (const i of shuffled(items.filter((x) => !MENU_TAG_DISPUTED.includes(x.slug) && x.section !== "Kids"), rand).slice(0, 1)) {
     const answer = i.diet.includes("GF") ? 0 : i.diet.includes("GFO") ? 1 : 2
     const why = answer === 0 ? "GF on the menu." : answer === 1 ? (i.swap ?? "GFO on the menu.") : (i.noSwap ?? "No gluten free option on the menu.")
     out.push({ id: `gf:${i.slug}`, prompt: `Can the ${i.name} be made gluten free?`, options: GF_OPTIONS, answer, why })
@@ -131,7 +136,7 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
     const has = shuffled(items.filter((i) => i.contains.includes(a)), rand)
     const clear = shuffled(items.filter((i) => !mentions(i, a)), rand)
     if (has.length === 0 || clear.length < 3) continue
-    out.push(ask(`allergen:${a}:${has[0].slug}`, `A guest is allergic to ${ALLERGY_WORD[a]}. Which dish is off the table?`, has[0].name, clear.map((i) => i.name), `The ${has[0].name} has ${ALLERGY_WORD[a]}. Still check with the kitchen every time.`, rand))
+    out.push(ask(`allergen:${a}:${has[0].slug}`, `A guest is allergic to ${ALLERGY_WORD[a]}. Which dish is off the table?`, has[0].name, clear.map((i) => i.name), `The ${has[0].name} has ${ALLERGY_WORD[a]}. Put the allergy on the order so the kitchen sees it.`, rand))
     break
   }
 

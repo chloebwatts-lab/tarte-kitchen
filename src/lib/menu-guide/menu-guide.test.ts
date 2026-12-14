@@ -2,7 +2,7 @@ import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
-import { DRINKS, HOUSE_FACTS, ITEMS, SIDES, allergenTags, itemsFor } from "./data"
+import { AT_THE_TABLE, DRINKS, HOUSE_FACTS, ITEMS, MENU_TAG_DISPUTED, SIDES, allergenTags, itemsFor } from "./data"
 import { HOUSE_QUESTIONS, PASS_SCORE, QUIZ_LENGTH, buildQuiz, markQuiz, publicQuiz } from "./quiz"
 
 const PHOTO_DIR = path.join(process.cwd(), "public", "kitchen", "menu-guide")
@@ -39,7 +39,22 @@ describe("menu guide data", () => {
         assert.equal(i.contains.includes("WHEAT"), false, i.slug)
       }
       if (i.diet.includes("DF")) assert.equal(i.contains.includes("MILK"), false, i.slug)
-      for (const a of i.ask ?? []) assert.equal(i.contains.includes(a), false, `${i.slug}: ${a} is both contained and to check`)
+    }
+  })
+
+  test("every dish has a line to sell it and says where its allergens are", () => {
+    for (const i of ITEMS) {
+      assert.ok(i.sell.length > 20, `${i.slug}: sell line`)
+      if (i.contains.length > 0 && i.section !== "Kids") assert.ok(i.where, `${i.slug}: where the allergens are`)
+    }
+  })
+
+  test("a dish whose menu tag is disputed is never shown as gluten free", () => {
+    for (const slug of MENU_TAG_DISPUTED) {
+      const item = ITEMS.find((i) => i.slug === slug)
+      assert.ok(item, slug)
+      assert.equal(item!.diet.includes("GF"), false, slug)
+      assert.ok(item!.contains.includes("GLUTEN"), slug)
     }
   })
 
@@ -50,7 +65,7 @@ describe("menu guide data", () => {
   })
 
   test("no em dashes anywhere staff will read", () => {
-    const all = JSON.stringify([ITEMS, SIDES, DRINKS, HOUSE_FACTS, HOUSE_QUESTIONS])
+    const all = JSON.stringify([ITEMS, SIDES, DRINKS, HOUSE_FACTS, HOUSE_QUESTIONS, AT_THE_TABLE])
     assert.equal(all.includes("—"), false)
     assert.equal(all.includes("–"), false)
   })

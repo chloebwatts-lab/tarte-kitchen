@@ -6,7 +6,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Camera, GraduationCap, Printer } from "lucide-react"
 import {
-  ALLERGEN_LABEL, DIET_LABEL, DRINKS, HOUSE_FACTS, MENU_LABEL, SECTIONS, SIDES,
+  ALLERGEN_LABEL, AT_THE_TABLE, DIET_LABEL, DRINKS, HOUSE_FACTS, MENU_LABEL, SECTIONS, SIDES,
   allergenTags, itemsFor, type MenuItem, type MenuKey, type Section,
 } from "@/lib/menu-guide/data"
 import { photoUploadsReady, uploadPastryPhoto } from "@/lib/pastry/upload-photo"
@@ -43,11 +43,13 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function Allergens({ item }: { item: MenuItem }) {
   const tags = allergenTags(item.contains)
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {tags.length === 0 && !item.ask?.length && <span className="text-[var(--tk-ink-soft)]">None listed. Still check.</span>}
-      {tags.map((t) => <Chip key={t}>{t}</Chip>)}
-      {item.optional?.map((o) => <Chip key={o.allergen} tone="line">{ALLERGEN_LABEL[o.allergen]} {o.when}</Chip>)}
-      {item.ask?.map((a) => <Chip key={a} tone="warn">{ALLERGEN_LABEL[a]}: ask the chef</Chip>)}
+    <div>
+      <div className="flex flex-wrap gap-1.5">
+        {tags.length === 0 && <span className="text-[var(--tk-ink-soft)]">None on the recipe card.</span>}
+        {tags.map((t) => <Chip key={t}>{t}</Chip>)}
+        {item.optional?.map((o) => <Chip key={o.allergen} tone="line">{ALLERGEN_LABEL[o.allergen]} {o.when}</Chip>)}
+      </div>
+      {item.where && <div className="mt-2 text-[15px] leading-snug text-[var(--tk-ink-soft)]">{item.where}</div>}
     </div>
   )
 }
@@ -104,16 +106,23 @@ function Card({ item, uploaded, canAddPhoto }: { item: MenuItem; uploaded: Recor
         <div className="min-w-0 flex-1">
           <h2 className="tk-display text-[23px] font-bold leading-tight text-[var(--tk-charcoal)] md:text-[26px]">{item.name}</h2>
           <div className="mt-1 text-[16px] font-semibold text-[var(--tk-ink-soft)]">{item.price}</div>
-          {item.diet.length > 0 && (
+          {(item.diet.length > 0 || item.afternoon) && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {item.diet.map((d) => <Chip key={d} tone="sage">{DIET_LABEL[d]}</Chip>)}
+              {item.afternoon && <Chip tone="line">Afternoon menu too</Chip>}
             </div>
           )}
         </div>
       </div>
       <dl className="divide-y divide-[var(--tk-line)] border-t border-[var(--tk-line)] px-3 md:px-4">
-        <Row label="Say">{item.say}</Row>
+        <Row label="What">{item.say}</Row>
+        <Row label="Sell it"><span className="font-semibold">{item.sell}</span></Row>
         {item.from && <Row label="From">{item.from}</Row>}
+        {item.know && item.know.length > 0 && (
+          <Row label="Know">
+            <ul className="space-y-1">{item.know.map((k) => <li key={k}>{k}</li>)}</ul>
+          </Row>
+        )}
         {(item.swap || item.noSwap) && (
           <Row label="Swap">
             {item.swap && <div><b>Can:</b> {item.swap}</div>}
@@ -126,7 +135,6 @@ function Card({ item, uploaded, canAddPhoto }: { item: MenuItem; uploaded: Recor
           {item.drink.soft}
         </Row>
         <Row label="Allergy"><Allergens item={item} /></Row>
-        {item.tip && <Row label="Tip">{item.tip}</Row>}
       </dl>
     </article>
   )
@@ -175,6 +183,8 @@ export function MenuGuide({ uploaded, canAddPhoto }: { uploaded: Record<string, 
           {HOUSE_FACTS.map((f) => <li key={f}>{f}</li>)}
         </ol>
       </details>
+
+      <p className="rounded-2xl border border-[var(--tk-line)] bg-[var(--tk-card)] p-4 text-[16px] font-semibold leading-snug text-[var(--tk-charcoal)]">{AT_THE_TABLE}</p>
 
       <div className="grid grid-cols-2 gap-2 rounded-2xl border border-[var(--tk-line)] bg-[var(--tk-card)] p-1.5">
         {(Object.keys(MENU_LABEL) as MenuKey[]).map((m) => (
@@ -237,7 +247,7 @@ export function MenuGuide({ uploaded, canAddPhoto }: { uploaded: Record<string, 
       )}
 
       <p className="rounded-2xl bg-[var(--tk-warn-soft)] p-4 text-[16px] font-semibold text-[var(--tk-warn)]">
-        Allergy? Never guess. Tell the kitchen, check, then answer the guest.
+        Allergy? Read the card, answer the guest, then put the allergy on the order so the kitchen sees it.
       </p>
     </div>
   )
