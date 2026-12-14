@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { groupPrices, lineMatches, searchWords, suppliersForKind, type PriceLine } from "./group"
+import { groupPrices, hasEveryWord, lineMatches, searchWords, suppliersForKind, wordForms, type PriceLine } from "./group"
 
 const d = (iso: string) => new Date(`${iso}T00:00:00Z`)
 function line(p: Partial<PriceLine> & { description: string; supplier: string }): PriceLine {
@@ -114,4 +114,62 @@ test("a name that says the words comes first", () => {
 test("search words never carry SQL wildcards or separators into the ILIKE patterns", () => {
   assert.deepEqual(searchWords("100%_ cups; DROP"), ["100", "cup", "drop"])
   assert.deepEqual(searchWords("%%  __"), [])
+})
+
+test("frozen strawberries and blueberries find the IQF lines, berry or berries (Shawna, 13 Dec 2026)", () => {
+  const fermex = line({ supplier: "Fermex", description: "Strawberry IQF 1kg" })
+  const bidfood = line({ supplier: "Bidfood", description: "STRAWBERRIES IQF CATCHOICE 1KG" })
+  const blue = line({ supplier: "Bidfood", description: "BLUEBERRIES IQF CATCHOICE 1KG" })
+  for (const q of ["frozen strawberries", "strawberry frozen", "strawberries", "iqf strawberry"]) {
+    assert.equal(lineMatches(fermex, searchWords(q), []), true, q)
+    assert.equal(lineMatches(bidfood, searchWords(q), []), true, q)
+  }
+  assert.equal(lineMatches(blue, searchWords("frozen blueberries"), []), true)
+  assert.equal(lineMatches(blue, searchWords("frozen strawberries"), []), false)
+  assert.equal(lineMatches(line({ supplier: "Fermex", description: "Strawberry Puree 1kg" }), searchWords("frozen strawberries"), []), false)
+  assert.ok(wordForms("frozen").includes("iqf"))
+  assert.deepEqual(wordForms("glass"), ["glass"])
+})
+
+test("single wall white paper cups finds the 8oz cups, any word order", () => {
+  const hay = "cups paper 237ml 8oz 90mm single wall white caterers c 50's"
+  assert.equal(hasEveryWord(hay, searchWords("single wall white paper cups")), true)
+  assert.equal(hasEveryWord(hay, searchWords("white paper cup")), true)
+  assert.equal(hasEveryWord(hay, searchWords("double wall cups")), false)
+  assert.equal(hasEveryWord(hay, []), false)
+})
+
+test("the best match leads: a name that starts with the word, plural or not", () => {
+  const out = groupPrices(
+    [
+      line({ supplier: "Fermex", description: "Yoghurt Strawberry 2kg", invoiceDate: d("2026-12-10") }),
+      line({ supplier: "Fermex", description: "Strawberry IQF 1kg", invoiceDate: d("2026-12-01") }),
+    ],
+    "strawberries"
+  )
+  assert.equal(out[0].name.toLowerCase().startsWith("strawberry"), true)
+})
+
+test("word forms: short words and vowel-y words stay as typed, groups work from any member", () => {
+  // Too short to flip: "pie", "fries" (searched as "frie") never grow a "fry"/"py" form.
+  assert.deepEqual(wordForms("pie"), ["pie"])
+  assert.deepEqual(wordForms(searchWords("fries")[0]), ["frie"])
+  // Vowel before y: "tray" must not become "traie".
+  assert.deepEqual(wordForms("tray"), ["tray"])
+  assert.deepEqual(wordForms("berry").sort(), ["berrie", "berry"])
+  // IQF or FRZ typed finds a line that says frozen, and the other way round.
+  assert.deepEqual(wordForms("iqf").sort(), ["frozen", "frz", "iqf"])
+  assert.deepEqual(wordForms("frz").sort(), ["frozen", "frz", "iqf"])
+  // Every form is plain letters, so nothing can widen the ILIKE pattern.
+  for (const w of searchWords("frozen strawberries blueberries 100%_ cups")) {
+    for (const f of wordForms(w)) assert.match(f, /^[a-z0-9&'.-]+$/)
+  }
+})
+
+test("Where to order it sheet text: frozen finds FRZ, upper case invoice text, empty query finds nothing", () => {
+  const hay = "Blueberries FRZ 2kg Bidfood".toLowerCase()
+  assert.equal(hasEveryWord(hay, searchWords("Frozen Blueberry")), true)
+  assert.equal(hasEveryWord(hay, searchWords("frozen strawberry")), false)
+  assert.equal(hasEveryWord(hay, searchWords("   ")), false)
+  assert.equal(hasEveryWord(hay, searchWords("%_")), false)
 })

@@ -67,6 +67,31 @@ export function searchWords(query: string): string[] {
 }
 
 /**
+ * Words the supplier may write for the same thing. Invoices and forms say
+ * "IQF" (or "FRZ") where a person types "frozen" (Shawna, 13 Dec 2026:
+ * frozen strawberries and blueberries did not show).
+ */
+const SAME_WORDS: string[][] = [["frozen", "iqf", "frz"]]
+
+/**
+ * Every way a search word may be written on an invoice or a form, any one
+ * of which counts. "strawberries" (searched as "strawberrie") also finds
+ * "Strawberry IQF 1kg", and "strawberry" also finds "STRAWBERRIES IQF".
+ */
+export function wordForms(w: string): string[] {
+  const out = new Set([w])
+  if (w.length > 4 && w.endsWith("ie")) out.add(`${w.slice(0, -2)}y`)
+  if (w.length > 4 && /[^aeiou]y$/.test(w)) out.add(`${w.slice(0, -1)}ie`)
+  for (const group of SAME_WORDS) if (group.includes(w)) for (const g of group) out.add(g)
+  return [...out]
+}
+
+/** Every search word is in the text, in one of its forms. `text` must be lower case. */
+export function hasEveryWord(text: string, words: string[]): boolean {
+  return words.length > 0 && words.every((w) => wordForms(w).some((f) => text.includes(f)))
+}
+
+/**
  * Suppliers that only sell one kind of thing, found by that kind's name
  * ("eggs" -> the egg farms). Kinds of more than one word ("Fruit & Veg")
  * are left out: "fruit" would list every line the grocer sends.
@@ -90,7 +115,7 @@ export function lineMatches(l: Pick<PriceLine, "ingredientName" | "description" 
   if (words.length === 0) return false
   if (l.supplier && kindSuppliers.includes(l.supplier)) return true
   const hay = `${l.ingredientName ?? ""} ${l.description} ${l.supplier ?? ""}`.toLowerCase()
-  return words.every((w) => hay.includes(w))
+  return hasEveryWord(hay, words)
 }
 
 const VENUE_ORDER: Record<PriceVenue, number> = { BURLEIGH: 0, BEACH_HOUSE: 1, TEA_GARDEN: 2 }
@@ -151,8 +176,8 @@ export function groupPrices(lines: PriceLine[], query: string, limit = 40, kindS
   const rank = (it: ItemPrices) => {
     if (kindSuppliers.length > 0 && it.rows.some((r) => r.supplier && kindSuppliers.includes(r.supplier))) return 0
     const tokens = it.name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
-    if (words.length === 0 || !words.every((w) => tokens.some((t) => t.startsWith(w)))) return 3
-    return words.some((w) => isWord(tokens[0] ?? "", w)) ? 1 : 2
+    if (words.length === 0 || !words.every((w) => wordForms(w).some((f) => tokens.some((t) => t.startsWith(f))))) return 3
+    return words.some((w) => wordForms(w).some((f) => isWord(tokens[0] ?? "", f) || (f.endsWith("ie") && tokens[0] === `${f}s`))) ? 1 : 2
   }
   out.sort((a, b) => rank(a) - rank(b) || b.latestAt - a.latestAt || b.rows.length - a.rows.length)
   return out.slice(0, limit).map(({ latestAt: _latestAt, ...rest }) => rest)

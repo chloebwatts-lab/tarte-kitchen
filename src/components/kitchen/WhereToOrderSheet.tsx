@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { ArrowRight, Ban, ClipboardList } from "lucide-react"
+import { hasEveryWord, searchWords } from "@/lib/price-check/group"
 import type { Dept, SheetRow } from "@/lib/where-to-order/sheet"
 
 const DEPT_LABEL: Record<Dept, string> = {
@@ -40,9 +41,8 @@ function price(r: SheetRow): string {
 
 /** Every word of the query in the item, product or supplier. */
 export function sheetMatches(r: SheetRow, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   const hay = `${r.item} ${r.product} ${r.orderFrom}`.toLowerCase()
-  return words.length > 0 && words.every((w) => hay.includes(w))
+  return hasEveryWord(hay, searchWords(query))
 }
 
 function SheetLine({ r, showDept }: { r: SheetRow; showDept: boolean }) {

@@ -3,7 +3,7 @@
 import { assertFullManager } from "@/lib/manager-auth"
 import { assertPage } from "@/lib/tier-auth"
 import { db } from "@/lib/db"
-import { groupPrices, lineMatches, searchWords, suppliersForKind, type ItemPrices, type PriceLine, type PriceVenue } from "@/lib/price-check/group"
+import { groupPrices, lineMatches, searchWords, suppliersForKind, wordForms, type ItemPrices, type PriceLine, type PriceVenue } from "@/lib/price-check/group"
 
 /**
  * Price check for the staff area. Answers "what do we pay for X, and is it
@@ -48,11 +48,12 @@ export async function searchPrices(query: string): Promise<IngredientPrices[]> {
   if (words.length === 0) return []
   const kindSuppliers = suppliersForKind(q)
 
-  // Every word somewhere in the ingredient, the description or the supplier;
-  // or a supplier found by its kind ("eggs"). Params: $1 bad statuses, $2
-  // kind suppliers, $3.. one per word.
+  // Every word somewhere in the ingredient, the description or the supplier,
+  // in any of its forms ("frozen" or "IQF"); or a supplier found by its kind
+  // ("eggs"). Params: $1 bad statuses, $2 kind suppliers, $3.. one array of
+  // forms per word.
   const hay = `(coalesce(ing.name, '') || ' ' || li.description || ' ' || coalesce(s.name, inv."supplierName", ''))`
-  const wordSql = words.map((_, i) => `${hay} ILIKE $${i + 3}`).join(" AND ")
+  const wordSql = words.map((_, i) => `${hay} ILIKE ANY($${i + 3}::text[])`).join(" AND ")
   const rows = await db.$queryRawUnsafe<Raw[]>(
     `
     SELECT
@@ -82,7 +83,7 @@ export async function searchPrices(query: string): Promise<IngredientPrices[]> {
     `,
     BAD_STATUS,
     kindSuppliers,
-    ...words.map((w) => `%${w}%`)
+    ...words.map((w) => wordForms(w).map((f) => `%${f}%`))
   )
 
   const lines: PriceLine[] = rows

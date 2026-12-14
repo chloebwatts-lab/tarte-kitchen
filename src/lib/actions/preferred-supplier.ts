@@ -4,7 +4,7 @@ import { assertFullManager } from "@/lib/manager-auth"
 import { assertPage } from "@/lib/tier-auth"
 import { db } from "@/lib/db"
 import { rankRows, type FormRow, type RankedRow } from "@/lib/preferred-supplier"
-import { searchWords } from "@/lib/price-check/group"
+import { searchWords, wordForms } from "@/lib/price-check/group"
 
 /**
  * Managers' "Where to order it" lookup. Searches every approved supplier
@@ -29,12 +29,13 @@ export async function searchPreferred(query: string): Promise<RankedRow[]> {
     // Every order-form row (chosen or not), and the invoice-priced items we still buy.
     where: {
       OR: [{ priceSource: "FORM" }, { priceSource: "INVOICE", active: true }],
+      // Each word in any of its forms: "strawberries" finds "Strawberry IQF", "frozen" finds "IQF".
       AND: words.map((w) => ({
-        OR: [
-          { name: { contains: w, mode: "insensitive" as const } },
-          { category: { contains: w, mode: "insensitive" as const } },
-          { supplier: { name: { contains: w, mode: "insensitive" as const } } },
-        ],
+        OR: wordForms(w).flatMap((f) => [
+          { name: { contains: f, mode: "insensitive" as const } },
+          { category: { contains: f, mode: "insensitive" as const } },
+          { supplier: { name: { contains: f, mode: "insensitive" as const } } },
+        ]),
       })),
     },
     include: { supplier: { select: { name: true } } },
