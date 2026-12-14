@@ -509,12 +509,29 @@ describe("menu guide, second pass: the card's words, its tags and the quiz agree
     }
   })
 
-  test("the gluten free question gives a reason about gluten (known gap, see report)", { todo: "Whipped Yoghurt & Poached Pear answers No with the reason \"No dairy free version.\": quiz.ts should use noSwap only when it speaks of gluten" }, () => {
+  test("the gluten free question gives a reason about gluten", () => {
     const odd = new Set<string>()
     eachQuestion("gf", (q, [slug]) => {
       if (q.options[q.answer] === GF_NO && !/gluten/i.test(q.why)) odd.add(`${slug}: "${q.why}"`)
+      if (/dairy free/i.test(q.why) && !/gluten/i.test(q.why)) odd.add(`${slug}: "${q.why}"`)
     })
     assert.deepEqual([...odd], [])
+  })
+
+  test("the add-on question never marks wrong a food that is already on the plate", () => {
+    const odd = new Set<string>()
+    let asked = 0
+    eachQuestion("add", (q, [slug]) => {
+      asked++
+      const i = bySlug.get(slug)!
+      const plate = `${i.say} ${i.swap ?? ""}`.toLowerCase()
+      q.options.forEach((o, n) => {
+        if (n !== q.answer && plate.includes(foodOf(o))) odd.add(`${i.name}: "${o}" is marked wrong, the dish has it`)
+      })
+      assert.equal(q.options.length, 4, `${slug}: four answers`)
+    })
+    assert.equal(asked, SEEDS * 2, "two add-on questions in every quiz")
+    assert.deepEqual([...odd].sort(), [])
   })
 
   test("the add-on question shows four different foods, and every dish has three others to offer as wrong answers", () => {

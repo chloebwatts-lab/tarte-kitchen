@@ -132,7 +132,9 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
   const allAdds = [...new Set(items.flatMap((i) => i.add))]
   for (const i of shuffled(items.filter((x) => x.add.length > 0), rand).slice(0, 2)) {
     const mine = new Set(i.add.map(food))
-    const wrong = shuffled(allAdds.filter((a) => !mine.has(food(a))), rand)
+    // A food already on the plate (the Benny's salmon or bacon) is not a wrong answer either.
+    const onPlate = (a: string) => new RegExp(`\\b${food(a).replace(/[^a-z]/g, "")}`, "i").test(`${i.say} ${i.swap ?? ""}`)
+    const wrong = shuffled(allAdds.filter((a) => !mine.has(food(a)) && !onPlate(a)), rand)
     const seen = new Set<string>()
     const distinct = wrong.filter((w) => (seen.has(food(w)) ? false : (seen.add(food(w)), true)))
     out.push(ask(`add:${i.slug}`, `A guest orders the ${i.name}. What do we offer with it?`, i.add[0], distinct, `Offer: ${i.add.join(", ")}.`, rand))
@@ -146,7 +148,9 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
 
   for (const i of shuffled(items.filter((x) => gfAnswer(x) !== null), rand).slice(0, 1)) {
     const answer = gfAnswer(i)!
-    const why = answer === 0 ? "GF on the menu." : answer === 1 ? (i.swap ?? "GFO on the menu.") : (i.noSwap ?? "No gluten free option on the menu.")
+    const glutenIs = (i.where ?? "").split(/(?<=\.)\s+/).find((s) => /gluten/i.test(s))
+    const no = i.noSwap && /gluten/i.test(i.noSwap) ? i.noSwap : ["No gluten free version.", glutenIs].filter(Boolean).join(" ")
+    const why = answer === 0 ? "GF on the menu." : answer === 1 ? (i.swap ?? "GFO on the menu.") : no
     out.push({ id: `gf:${i.slug}`, prompt: `Can the ${i.name} be made gluten free?`, options: GF_OPTIONS, answer, why })
   }
 
@@ -155,7 +159,7 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
     const has = shuffled(items.filter((i) => i.contains.includes(a)), rand)
     const clear = shuffled(items.filter((i) => !mentions(i, a)), rand)
     if (has.length === 0 || clear.length < 3) continue
-    out.push(ask(`allergen:${a}:${has[0].slug}`, `A guest is allergic to ${ALLERGY_WORD[a]}. Which dish is off the table?`, has[0].name, clear.map((i) => i.name), `The ${has[0].name} has ${ALLERGY_WORD[a]}. Put the allergy on the order so the kitchen sees it.`, rand))
+    out.push(ask(`allergen:${a}:${has[0].slug}`, `A guest is allergic to ${ALLERGY_WORD[a]}. Which dish has it?`, has[0].name, clear.map((i) => i.name), `The ${has[0].name} has ${ALLERGY_WORD[a]}. Put the allergy on the order so the kitchen sees it.`, rand))
     break
   }
 
