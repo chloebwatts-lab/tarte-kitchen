@@ -426,3 +426,149 @@ describe("menu guide: gates and migration (read from the source)", () => {
     assert.equal(/\b(DROP|ALTER|DELETE|UPDATE|TRUNCATE|INSERT|RENAME)\b/i.test(sql), false)
   })
 })
+
+/**
+ * Added by the pre-push test guard on the second pass, 14 Dec 2026. These pin
+ * the rules the fix brought in, straight from the dish data where they can be,
+ * so they do not depend on which seeds happen to come up.
+ */
+
+/** The food an add-on names: the last word before the price, plural or not. */
+const foodOf = (offer: string) => offer.replace(/\s*\+?\$.*$/, "").trim().toLowerCase().split(" ").pop()!.replace(/s$/, "")
+const hasGluten = (i: MenuItem) => i.contains.includes("GLUTEN") || i.contains.includes("WHEAT")
+const GF_ALREADY = "It is already gluten free"
+const GF_ASK = "Yes, ask for the gluten free option"
+const GF_NO = "No"
+
+describe("menu guide, second pass: the card's words, its tags and the quiz agree", () => {
+  test("a dish that does not list a quiz allergen never names it on its own card", () => {
+    // Togarashi is the sesame on the Miso Scramble, the everything bagel
+    // seasoning is sesame, and Worcestershire is the fish in the BBQ sauce.
+    const SAID: Partial<Record<Allergen, RegExp>> = {
+      PEANUT: /peanut/i,
+      CRUSTACEAN: /shellfish|prawn|crab|lobster/i,
+      FISH: /\bfish\b|anchov|salmon|tuna|worcestershire/i,
+      SESAME: /sesame|togarashi|everything bagel/i,
+      TREE_NUT: /\bnuts?\b|pistachio|praline|macadamia|almond|hazelnut/i,
+    }
+    const odd: string[] = []
+    for (const i of ITEMS) {
+      const card = [i.say, i.sell, i.where ?? "", i.swap ?? "", ...(i.know ?? [])].join(" ")
+      for (const a of Object.keys(SAID) as Allergen[]) {
+        if (!lists(i, a) && SAID[a]!.test(card)) odd.push(`${i.slug}: the card says "${card.match(SAID[a]!)![0]}" but ${a} is not listed`)
+      }
+    }
+    assert.deepEqual(odd, [])
+    assert.ok(bySlug.get("miso-scramble")!.contains.includes("SESAME"), "togarashi")
+  })
+
+  test("a card that offers a gluten free or dairy free swap carries the tag for it", () => {
+    const odd: string[] = []
+    for (const i of ITEMS) {
+      const swap = i.swap ?? ""
+      if (/gluten free/i.test(swap) && !i.diet.includes("GFO")) odd.push(`${i.slug}: "${swap}" with no gluten free option tag`)
+      if (/dairy free/i.test(swap) && !i.diet.includes("DFO")) odd.push(`${i.slug}: "${swap}" with no dairy free option tag`)
+    }
+    assert.deepEqual(odd, [])
+    const avo = bySlug.get("avo-toast")!
+    assert.ok(avo.diet.includes("DFO") && avo.contains.includes("MILK"), "Avo Toast: dairy free on request means dairy as it comes")
+    assert.ok(bySlug.get("christmas-sandwich")!.diet.includes("GFO"))
+  })
+
+  test("the gluten free question follows the menu tag, and is asked of exactly the dishes where tag and card agree", () => {
+    const expected = new Map<string, string>()
+    for (const i of ITEMS) {
+      if (MENU_TAG_DISPUTED.includes(i.slug) || i.section === "Kids") continue
+      if (i.diet.includes("GF")) {
+        if (!hasGluten(i)) expected.set(i.slug, GF_ALREADY)
+      } else if (i.diet.includes("GFO")) {
+        if (hasGluten(i)) expected.set(i.slug, GF_ASK)
+      } else if (hasGluten(i) && !/gluten free/i.test(i.swap ?? "")) {
+        expected.set(i.slug, GF_NO)
+      }
+    }
+    const asked = new Map<string, string>()
+    let questions = 0
+    eachQuestion("gf", (q, [slug]) => {
+      questions++
+      assert.deepEqual(q.options, [GF_ALREADY, GF_ASK, GF_NO])
+      asked.set(slug, q.options[q.answer])
+    })
+    assert.equal(questions, SEEDS, "one gluten free question in every quiz")
+    assert.deepEqual([...asked].sort(), [...expected].sort())
+    // The ones a guest will ask about.
+    assert.equal(asked.get("pressed-tuna"), GF_ALREADY)
+    assert.equal(asked.get("christmas-sandwich"), GF_ASK)
+    assert.equal(asked.get("chicken-sandwich"), GF_ASK)
+    assert.equal(asked.get("fish-and-chips"), GF_NO)
+    assert.equal(asked.get("crab-linguine"), GF_NO)
+    // No tag and no gluten on the card: "No" would be wrong, so it is not asked.
+    for (const slug of ["tuna-nicoise", "crispy-chilli-burrata", ...MENU_TAG_DISPUTED, "kids-lunch-board"]) {
+      assert.ok(bySlug.has(slug), slug)
+      assert.equal(asked.has(slug), false, slug)
+    }
+  })
+
+  test("the gluten free question gives a reason about gluten (known gap, see report)", { todo: "Whipped Yoghurt & Poached Pear answers No with the reason \"No dairy free version.\": quiz.ts should use noSwap only when it speaks of gluten" }, () => {
+    const odd = new Set<string>()
+    eachQuestion("gf", (q, [slug]) => {
+      if (q.options[q.answer] === GF_NO && !/gluten/i.test(q.why)) odd.add(`${slug}: "${q.why}"`)
+    })
+    assert.deepEqual([...odd], [])
+  })
+
+  test("the add-on question shows four different foods, and every dish has three others to offer as wrong answers", () => {
+    const all = [...new Set(ITEMS.flatMap((i) => i.add).map(foodOf))]
+    for (const i of ITEMS) {
+      if (i.add.length === 0) continue
+      const mine = new Set(i.add.map(foodOf))
+      assert.ok(all.filter((f) => !mine.has(f)).length >= 3, `${i.slug}: fewer than three other foods, the question would come up short`)
+    }
+    const shown = new Map<string, Set<string>>()
+    eachQuestion("add", (q, [slug], seed) => {
+      const i = bySlug.get(slug)!
+      assert.equal(q.options[q.answer], i.add[0], `${seed} ${q.id}`)
+      assert.equal(new Set(q.options.map(foodOf)).size, 4, `${seed} ${q.id}: the same food twice in ${q.options.join(" | ")}`)
+      const mine = new Set(i.add.map(foodOf))
+      q.options.forEach((o, n) => {
+        if (n !== q.answer) assert.equal(mine.has(foodOf(o)), false, `${seed} ${i.name}: "${o}" is marked wrong, the card offers ${i.add.join(", ")}`)
+      })
+      if (!shown.has(slug)) shown.set(slug, new Set())
+      for (const o of q.options) shown.get(slug)!.add(o)
+    })
+    // Same food under another name or price, or with a plural.
+    const never: [string, string[]][] = [
+      ["blt", ["Avo $6.50", "Double-smoked bacon $7"]],
+      ["chicken-milanese", ["Fries $10", "Poached or fried egg $4", "Miso scrambled eggs $5.50"]],
+      ["steak-frites", ["Fresh green salad $9", "Poached or fried egg $4"]],
+      ["brunch-edit", ["Smoked salmon $9.50"]],
+    ]
+    for (const [slug, offers] of never) {
+      assert.ok(shown.has(slug), `${slug} came up`)
+      for (const o of offers) {
+        assert.ok(ITEMS.some((i) => i.add.includes(o)), `${o} is still an add-on somewhere`)
+        assert.equal(shown.get(slug)!.has(o), false, `${slug}: ${o}`)
+      }
+    }
+  })
+
+  test("the browser gets q1 to q12 and no built id, the quiz screen never reads an id, and marking goes by position", () => {
+    const plain = Array.from({ length: QUIZ_LENGTH }, (_, n) => `q${n + 1}`)
+    for (let seed = 1; seed <= 200; seed++) {
+      const full = buildQuiz(seed)
+      const sent = publicQuiz(seed)
+      assert.deepEqual(sent.map((p) => p.id), plain, `seed ${seed}`)
+      const wire = JSON.stringify(sent)
+      for (const q of full) assert.equal(wire.includes(JSON.stringify(q.id)), false, `${seed}: ${q.id} went to the browser`)
+      assert.equal(/"(house|from|add|drink|gf|allergen|photo):/.test(wire), false, `seed ${seed}`)
+      // Answer from what the browser was shown, in the order it was shown.
+      const picks = sent.map((p, n) => p.options.indexOf(full[n].options[full[n].answer]))
+      const marked = markQuiz(seed, picks)
+      assert.equal(marked.score, QUIZ_LENGTH, `seed ${seed}`)
+      assert.equal(marked.total, QUIZ_LENGTH)
+      marked.rows.forEach((r, n) => assert.equal(r.prompt, sent[n].prompt))
+    }
+    const screen = fs.readFileSync(path.join(process.cwd(), "src", "components", "kitchen", "MenuQuiz.tsx"), "utf8")
+    assert.equal(/\.id\b/.test(screen), false, "the quiz screen keys on the option and the prompt, not the id")
+  })
+})
