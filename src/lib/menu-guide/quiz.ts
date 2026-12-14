@@ -126,7 +126,7 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
   for (const i of withOrigin.slice(0, 1)) {
     const others = items.filter((o) => o.origin && o.slug !== i.slug).map((o) => o.origin!.where)
     const wrong = shuffled([...new Set([...others, ...PLACE_DECOYS])].filter((w) => w !== i.origin!.where), rand)
-    out.push(ask(`from:${i.slug}`, `Where is ${i.origin!.what} from?`, i.origin!.where, wrong, i.from ?? i.origin!.where, rand))
+    out.push(ask(`from:${i.slug}`, `Where do we get ${i.origin!.what} from?`, i.origin!.where, wrong, i.from ?? i.origin!.where, rand))
   }
 
   const allAdds = [...new Set(items.flatMap((i) => i.add))]
