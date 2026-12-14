@@ -149,7 +149,7 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
   for (const i of shuffled(items.filter((x) => gfAnswer(x) !== null), rand).slice(0, 1)) {
     const answer = gfAnswer(i)!
     const glutenIs = (i.where ?? "").split(/(?<=\.)\s+/).find((s) => /gluten/i.test(s))
-    const no = i.noSwap && /gluten/i.test(i.noSwap) ? i.noSwap : ["No gluten free version.", glutenIs].filter(Boolean).join(" ")
+    const no = i.noSwap && /gluten/i.test(i.noSwap) ? i.noSwap : ["No gluten free option on the menu.", glutenIs].filter(Boolean).join(" ")
     const why = answer === 0 ? "GF on the menu." : answer === 1 ? (i.swap ?? "GFO on the menu.") : no
     out.push({ id: `gf:${i.slug}`, prompt: `Can the ${i.name} be made gluten free?`, options: GF_OPTIONS, answer, why })
   }

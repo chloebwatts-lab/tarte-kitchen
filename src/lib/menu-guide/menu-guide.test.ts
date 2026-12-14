@@ -589,3 +589,70 @@ describe("menu guide, second pass: the card's words, its tags and the quiz agree
     assert.equal(/\.id\b/.test(screen), false, "the quiz screen keys on the option and the prompt, not the id")
   })
 })
+
+/**
+ * Added by the pre-push test guard on the third pass, 14 Dec 2026: the plate
+ * rule for add-on answers, checked from the dish data for every add-on name,
+ * and the plainer allergy wording.
+ */
+describe("menu guide, third pass: the plate rule and the allergy wording", () => {
+  /** A food already in the dish or its swap line, by the start of a word. */
+  const onThePlate = (i: MenuItem, offer: string) => new RegExp(`\\b${foodOf(offer)}`, "i").test(`${i.say} ${i.swap ?? ""}`)
+
+  test("every add-on names a plain food word, and every dish keeps three foods to offer as wrong answers", () => {
+    const offers = [...new Set(ITEMS.flatMap((i) => i.add))]
+    assert.ok(offers.length >= 20)
+    // A blank or odd word would match every dish and take the add-on out of the quiz.
+    for (const o of offers) assert.match(foodOf(o), /^[a-z]{3,}$/, `${o}: the quiz reads its food as "${foodOf(o)}"`)
+    for (const i of ITEMS) {
+      if (i.add.length === 0) continue
+      const mine = new Set(i.add.map(foodOf))
+      const left = new Set(offers.filter((o) => !mine.has(foodOf(o)) && !onThePlate(i, o)).map(foodOf))
+      assert.ok(left.size >= 3, `${i.slug}: only ${left.size} foods left to offer as wrong answers`)
+    }
+    // The rule knows a plate when it sees one, and leaves the rest alone.
+    const benny = bySlug.get("crumpet-benny")!
+    assert.equal(onThePlate(benny, "Smoked salmon $9.50"), true)
+    assert.equal(onThePlate(benny, "Double-smoked bacon $7"), true)
+    assert.equal(onThePlate(benny, "Burrata $10"), false)
+    assert.equal(onThePlate(bySlug.get("tuna-nicoise")!, "Grilled halloumi $8"), true, "the halloumi is in the swap line")
+    assert.equal(onThePlate(bySlug.get("crab-linguine")!, "Fries $10"), false)
+  })
+
+  test("a choice that comes with the dish is never shown as a wrong add-on, and the allergy question asks which dish has it", () => {
+    const shown = new Map<string, Set<string>>()
+    eachQuestion("add", (q, [slug], seed) => {
+      const i = bySlug.get(slug)!
+      q.options.forEach((o, n) => {
+        if (n !== q.answer) assert.equal(onThePlate(i, o), false, `${seed} ${i.name}: "${o}" is marked wrong, the dish has it`)
+      })
+      if (!shown.has(slug)) shown.set(slug, new Set())
+      for (const o of q.options) shown.get(slug)!.add(o)
+    })
+    const never: [string, string[]][] = [
+      ["crumpet-benny", ["Smoked salmon $9.50", "Hot smoked salmon +$3", "Double-smoked bacon $7", "Double bacon $7"]],
+      ["chilli-benny", ["Smoked salmon $9.50", "Double-smoked bacon $7"]],
+      ["brunch-edit", ["Prosciutto $9", "House potato hash $7.50"]],
+      ["steak-frites", ["Fries $10", "Side fries $5"]],
+    ]
+    for (const [slug, offers] of never) {
+      assert.ok(shown.has(slug), `${slug} came up`)
+      assert.ok(shown.get(slug)!.size > 4, `${slug}: still has a spread of wrong answers`)
+      for (const o of offers) {
+        assert.ok(ITEMS.some((i) => i.add.includes(o)), `${o} is still an add-on somewhere`)
+        assert.equal(shown.get(slug)!.has(o), false, `${slug}: ${o}`)
+      }
+    }
+    eachQuestion("allergen", (q, _rest, seed) => {
+      assert.match(q.prompt, /^A guest is allergic to [a-z ]+\. Which dish has it\?$/, `seed ${seed}`)
+    })
+    // The pear's only "cannot" line is about dairy, so the reason comes from where its gluten is.
+    let pear = ""
+    eachQuestion("gf", (q, [slug]) => {
+      if (slug === "whipped-yoghurt-pear") pear = q.why
+    })
+    assert.match(pear, /gluten/i)
+    assert.match(pear, /granola/i)
+    assert.equal(/dairy/i.test(pear), false, pear)
+  })
+})
