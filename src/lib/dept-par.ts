@@ -31,6 +31,17 @@ export function mayEditPar(args: { ownerName: string | null | undefined; person:
   return meetsTier(args.tier, "MANAGER")
 }
 
+/**
+ * Currumbin keeps one set of pars. The Beach House and the Tea Garden share
+ * the kitchen and its deliveries, and every Currumbin par was set under the
+ * Beach House (Jess, Oct 2026). Opened under the Tea Garden (15 Dec 2026:
+ * "par level disappeared" on Jess's iPad), the form reads and saves the Beach
+ * House pars instead of a blank set of its own.
+ */
+export function parVenue<V extends "BURLEIGH" | "BEACH_HOUSE" | "TEA_GARDEN" | "BOTH">(venue: V): V | "BEACH_HOUSE" {
+  return venue === "TEA_GARDEN" ? "BEACH_HOUSE" : venue
+}
+
 /** Nobody holds a hundred thousand packs of anything; above this is a typo. */
 export const MAX_PAR = 99_999
 

@@ -2,7 +2,7 @@
 
 import { assertPage, assertTier, getTier, hasTier } from "@/lib/tier-auth"
 import { getPerson } from "@/lib/person-session"
-import { mayEditPar, parsePar } from "@/lib/dept-par"
+import { mayEditPar, parsePar, parVenue } from "@/lib/dept-par"
 
 import { db } from "@/lib/db"
 import { revalidatePath } from "next/cache"
@@ -375,7 +375,7 @@ export async function getDeptForm(params: {
       where: { venue_dept_requestDate: { venue, dept, requestDate: date } },
       include: { lines: true },
     }),
-    db.deptItemPar.findMany({ where: { venue }, select: { approvedItemId: true, par: true } }),
+    db.deptItemPar.findMany({ where: { venue: parVenue(venue) }, select: { approvedItemId: true, par: true } }),
     getTier(),
     getPerson(),
     // Other sections' lines today, not ordered yet: they count against the week too.
@@ -576,12 +576,14 @@ export async function saveItemPar(params: {
     return { ok: false, error: `Only ${owner?.ownerName ?? "the department head"} can change par levels.`, par: null }
   }
   const par = parsePar(params.par)
+  // Tea Garden saves to the Beach House: Currumbin has one set of pars.
+  const at = parVenue(venue)
   if (par == null) {
-    await db.deptItemPar.deleteMany({ where: { venue, approvedItemId } })
+    await db.deptItemPar.deleteMany({ where: { venue: at, approvedItemId } })
   } else {
     await db.deptItemPar.upsert({
-      where: { venue_approvedItemId: { venue, approvedItemId } },
-      create: { venue, approvedItemId, par: new Decimal(par), updatedBy: person?.name ?? null },
+      where: { venue_approvedItemId: { venue: at, approvedItemId } },
+      create: { venue: at, approvedItemId, par: new Decimal(par), updatedBy: person?.name ?? null },
       update: { par: new Decimal(par), updatedBy: person?.name ?? null },
     })
   }

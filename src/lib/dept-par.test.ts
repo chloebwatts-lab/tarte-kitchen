@@ -1,6 +1,6 @@
 import { test, describe } from "node:test"
 import assert from "node:assert/strict"
-import { MAX_PAR, isDeptOwner, mayEditPar, parsePar } from "./dept-par"
+import { MAX_PAR, isDeptOwner, mayEditPar, parsePar, parVenue } from "./dept-par"
 
 const jess = { id: "s-jess", name: "Jessica Passos Le Rose" }
 const jose = { id: "s-jose", name: "Jose Luis Rincon Aya" }
@@ -141,4 +141,12 @@ test("parsePar: a typo past the cap clears rather than overflowing the column", 
   assert.equal(parsePar(MAX_PAR), MAX_PAR)
   assert.equal(parsePar(MAX_PAR + 1), null)
   assert.equal(parsePar("99999999999"), null)
+})
+
+test("parVenue: Currumbin has one set of pars, kept under the Beach House", () => {
+  // 15 Dec 2026: the pastry form opened under the Tea Garden showed every par blank
+  assert.equal(parVenue("TEA_GARDEN"), "BEACH_HOUSE")
+  assert.equal(parVenue("BEACH_HOUSE"), "BEACH_HOUSE")
+  // Burleigh keeps its own
+  assert.equal(parVenue("BURLEIGH"), "BURLEIGH")
 })
