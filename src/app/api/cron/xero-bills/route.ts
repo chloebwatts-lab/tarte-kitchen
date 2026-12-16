@@ -66,7 +66,9 @@ export async function GET(req: NextRequest) {
           // Pushed rows are left out (they are done; the Xero read still sees their bills).
           const rows = await db.invoice.findMany({
             where: { invoiceDate: { gte: new Date(`${from}T00:00:00Z`) }, xeroInvoiceId: null },
-            select: { id: true, supplierName: true, venue: true, invoiceNumber: true, invoiceDate: true, dueDate: true, subtotal: true, gst: true, total: true, status: true, pdfUrl: true, xeroInvoiceId: true, xeroPushError: true, extractedData: true },
+            select: { id: true, supplierName: true, venue: true, invoiceNumber: true, invoiceDate: true, dueDate: true, subtotal: true, gst: true, total: true, status: true, pdfUrl: true, xeroInvoiceId: true, xeroPushError: true, extractedData: true,
+              // The document's lines: a delivery or freight fee left out of the subtotal counts only from these.
+              lineItems: { select: { description: true, lineTotal: true }, orderBy: { sortOrder: "asc" } } },
           })
           return rows.map((r): KitchenInvoice => {
             const x = (r.extractedData && typeof r.extractedData === "object" && !Array.isArray(r.extractedData) ? r.extractedData : {}) as Record<string, unknown>
@@ -96,6 +98,7 @@ export async function GET(req: NextRequest) {
               hasPdf: !!r.pdfUrl,
               xeroInvoiceId: r.xeroInvoiceId,
               pushError: r.xeroPushError,
+              lines: r.lineItems.map((l) => ({ description: l.description, amount: num(l.lineTotal) })),
             }
           })
         },

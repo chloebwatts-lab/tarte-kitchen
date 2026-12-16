@@ -542,3 +542,135 @@ test("a same-day same-total bill in the other org with no number is held, not ta
   assert.equal(r.drafts.length, 0)
   assert.match(r.holds[0].reason, /^possible duplicate: Tarte Currumbin already has a DRAFT bill from this supplier dated 2026-11-10 for the same total, numbered \(none\)/)
 })
+
+// A milk supplier whose invoices leave a GST-free 10.00 delivery fee out of the
+// subtotal: goods plus the fee line equal the total, GST 0.00. Its bills were
+// keyed by hand in two lines, milk and delivery. Made-up names and figures.
+const MILK = { ContactID: "c-milk", Name: "Creekside Milk Co" }
+const MILK_ORGS = (): Record<BillOrg, OrgRead> => {
+  const o = orgs()
+  o["Tarte Bakery"].contacts = [...o["Tarte Bakery"].contacts, MILK]
+  const two = (n: string, date: string, goods: number) =>
+    bill({
+      Contact: MILK,
+      Date: date,
+      DueDate: date,
+      InvoiceNumber: n,
+      Total: goods + 10,
+      Status: "PAID",
+      LineItems: [
+        { AccountCode: "520", TaxType: "EXEMPTEXPENSES", LineAmount: goods },
+        { AccountCode: "612", TaxType: "EXEMPTEXPENSES", LineAmount: 10 },
+      ],
+    })
+  o["Tarte Bakery"].bills = [...o["Tarte Bakery"].bills, two("4410", "2026-10-25", 1120.4), two("4520", "2026-11-01", 1088.15)]
+  return o
+}
+const milkLines = (goods: number, fee: number | null, feeWord = "Delivery Fee") => [
+  { description: "2L Light Milk", amount: round2(goods * 0.2) },
+  { description: "2L Full Cream Milk", amount: round2(goods - round2(goods * 0.2)) },
+  ...(fee == null ? [] : [{ description: feeWord, amount: fee }]),
+]
+const round2 = (n: number) => Math.round(n * 100) / 100
+const milkInv = (p: Partial<KitchenInvoice>) =>
+  inv({ id: "milk", supplierName: "Creekside Milk Co", invoiceNumber: "4630", subtotal: 975.43, gst: 0, total: 985.43, lines: milkLines(975.43, 10), ...p })
+
+test("a GST-free delivery fee left out of the subtotal counts: two lines, milk and delivery, both GST free, tying to the cent", () => {
+  const r = planDrafts([milkInv({})], MILK_ORGS(), OPTS)
+  assert.equal(r.drafts.length, 1, JSON.stringify(r.holds))
+  const d = r.drafts[0]
+  assert.equal(d.payload.Status, "DRAFT")
+  assert.deepEqual(d.payload.LineItems, [
+    { Description: "Creekside Milk Co 4630 (goods)", Quantity: 1, UnitAmount: 975.43, AccountCode: "520", TaxType: "EXEMPTEXPENSES", TaxAmount: 0 },
+    // The fee copies the supplier's own delivery line coding, not the milk account.
+    { Description: "Creekside Milk Co 4630 (delivery or freight, GST free)", Quantity: 1, UnitAmount: 10, AccountCode: "612", TaxType: "EXEMPTEXPENSES", TaxAmount: 0 },
+  ])
+  const sum = d.payload.LineItems.reduce((s, l) => s + Math.round(l.UnitAmount * 100) + Math.round(l.TaxAmount * 100), 0)
+  assert.equal(sum, 98543)
+  assert.deepEqual(d.notes, [])
+  // The same with splitMixed on (as the nightly run has it).
+  assert.equal(planDrafts([milkInv({})], MILK_ORGS(), { ...OPTS, splitMixed: true }).drafts.length, 1)
+  // "Freight" reads the same as "Delivery Fee".
+  assert.equal(planDrafts([milkInv({ lines: milkLines(975.43, 10, "Freight charge") })], MILK_ORGS(), OPTS).drafts.length, 1)
+})
+
+test("a real mismatch on a delivery fee invoice is still held", () => {
+  const why = (p: Partial<KitchenInvoice>) => {
+    const r = planDrafts([milkInv(p)], MILK_ORGS(), { ...OPTS, splitMixed: true })
+    assert.equal(r.drafts.length, 0, JSON.stringify(r.drafts.map((x) => x.payload.LineItems)))
+    return r.holds[0].reason
+  }
+  // No lines read off the document: nothing explains the 10.00.
+  assert.match(why({ lines: null }), /do not add up: subtotal 975.43 plus GST 0.00 is not the total 985.43/)
+  // The gap is 10.01, the fee is 10.00: one cent out is a hold.
+  assert.match(why({ total: 985.44 }), /do not add up/)
+  // The fee line is 12.00 but the gap is 10.00.
+  assert.match(why({ lines: milkLines(975.43, 12) }), /do not add up/)
+  // A line that is not delivery or freight (a crate deposit) never closes the gap.
+  assert.match(why({ lines: milkLines(975.43, 10, "Crate deposit") }), /do not add up/)
+  // The subtotal already includes the fee and the total is 10.00 over it: the milk lines
+  // do not add up to the subtotal, so the fee is not proven to sit outside it. Held.
+  assert.match(why({ subtotal: 985.43, total: 995.43 }), /do not add up/)
+  // A milk line Kitchen could not read an amount for: nothing is proven. Held.
+  assert.match(why({ lines: [...milkLines(975.43, 10), { description: "2L Skim Milk", amount: null }] }), /do not add up/)
+  // GST that fits neither the goods, the fee, nor both.
+  assert.match(why({ gst: 7, total: 992.43 }), /do not add up/)
+})
+
+test("delivery fee GST follows the invoice: on everything, on the goods only, or none", () => {
+  const o = MILK_ORGS()
+  const W = { ContactID: "c-pantry", Name: "Pantry Direct" }
+  o["Tarte Bakery"].contacts.push(W)
+  o["Tarte Bakery"].bills.push(
+    bill({ Contact: W, Date: "2026-11-01", InvoiceNumber: "PD-1", Total: 132, Status: "PAID", LineItems: [{ AccountCode: "530", TaxType: "INPUT", LineAmount: 110 }, { AccountCode: "615", TaxType: "INPUT", LineAmount: 10 }] }),
+    bill({ Contact: W, Date: "2026-11-02", InvoiceNumber: "PD-2", Total: 50, Status: "PAID", LineItems: [{ AccountCode: "531", TaxType: "EXEMPTEXPENSES", LineAmount: 50 }] })
+  )
+  const pantry = (p: Partial<KitchenInvoice>) => inv({ supplierName: "Pantry Direct", invoiceNumber: "PD-9", lines: [{ description: "Dry goods", amount: 200 }, { description: "Delivery", amount: 10 }], ...p })
+  // GST on goods and fee: 200 + 10, GST 21.00, total 231.00.
+  const all = planDrafts([pantry({ subtotal: 200, gst: 21, total: 231 })], o, OPTS)
+  assert.deepEqual(
+    all.drafts[0].payload.LineItems.map((l) => [l.UnitAmount, l.AccountCode, l.TaxType, l.TaxAmount]),
+    [
+      [200, "530", "INPUT", 20],
+      [10, "615", "INPUT", 1],
+    ]
+  )
+  // GST on the goods only: the fee is GST free, coded to the supplier's usual GST-free account, with a note.
+  const goods = planDrafts([pantry({ subtotal: 200, gst: 20, total: 230 })], o, OPTS)
+  assert.deepEqual(
+    goods.drafts[0].payload.LineItems.map((l) => [l.UnitAmount, l.AccountCode, l.TaxType, l.TaxAmount]),
+    [
+      [200, "530", "INPUT", 20],
+      [10, "531", "EXEMPTEXPENSES", 0],
+    ]
+  )
+  assert.match(goods.drafts[0].notes.join(), /coded to the supplier's usual account \(no earlier fee line to copy\)/)
+  // A GST-free fee for a supplier with no GST-free history at all: held, never guessed.
+  const noFree = MILK_ORGS()
+  noFree["Tarte Bakery"].contacts.push(W)
+  noFree["Tarte Bakery"].bills.push(o["Tarte Bakery"].bills.find((b) => b.InvoiceNumber === "PD-1")!)
+  assert.match(planDrafts([pantry({ subtotal: 200, gst: 20, total: 230 })], noFree, OPTS).holds[0].reason, /fee carries no GST but the supplier's approved bills in Xero all carry GST/)
+})
+
+test("a delivery fee invoice already keyed by hand is held as already in Xero, never drafted again", () => {
+  const o = MILK_ORGS()
+  // Keyed by hand (AUTHORISED, two lines) before the fix: same number, same contact.
+  o["Tarte Bakery"].bills.push(
+    bill({ Contact: MILK, Date: "2026-11-15", InvoiceNumber: "4630", Total: 985.43, LineItems: [{ AccountCode: "520", TaxType: "EXEMPTEXPENSES", LineAmount: 975.43 }, { AccountCode: "612", TaxType: "EXEMPTEXPENSES", LineAmount: 10 }] })
+  )
+  const r = planDrafts([milkInv({ invoiceDate: "2026-11-15" })], o, { ...OPTS, splitMixed: true })
+  assert.equal(r.drafts.length, 0)
+  assert.match(r.holds[0].reason, /^already in Xero: Tarte Bakery AUTHORISED bill 4630 dated 2026-11-15/)
+})
+
+test("a goods line inside the subtotal that only sounds like a fee never closes the gap: held", () => {
+  const why = (lines: KitchenInvoice["lines"]) => {
+    const r = planDrafts([milkInv({ lines })], MILK_ORGS(), { ...OPTS, splitMixed: true })
+    assert.equal(r.drafts.length, 0, JSON.stringify(r.drafts.map((x) => x.payload.LineItems)))
+    return r.holds[0].reason
+  }
+  // "Delivery crates" are goods inside the 975.43; with the real fee line the fee words come to 205.09, not the 10.00 gap.
+  assert.match(why([{ description: "Delivery crates 2L Milk", amount: 195.09 }, { description: "2L Full Cream Milk", amount: 780.34 }, { description: "Delivery Fee", amount: 10 }]), /do not add up/)
+  // A goods line worth exactly the gap but inside the subtotal: the other lines come to 965.43, not 975.43, so nothing is proven.
+  assert.match(why([{ description: "Delivery bags 100pk", amount: 10 }, { description: "2L Full Cream Milk", amount: 965.43 }]), /do not add up/)
+})

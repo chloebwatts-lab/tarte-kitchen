@@ -296,3 +296,63 @@ test("a document date with an impossible month is held, never sent to Xero", () 
   assert.equal(r.drafts.length, 0)
   assert.match(r.holds[0].reason, /could not be read/)
 })
+
+test("delivery fee outside the subtotal, 1,500 random invoices: drafts tie to the cent in at most two lines with 10% or nil GST each; every mismatch is held", () => {
+  const rand = rng(20261216)
+  const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1))
+  const invoices: KitchenInvoice[] = []
+  const mode = new Map<string, string>()
+  for (let i = 0; i < 1500; i++) {
+    const sub = int(10000, 500000) // cents
+    const fee = int(100, 5000)
+    const kind = ["nil", "all", "goods", "fee", "off-total", "not-a-fee", "lines-off"][int(0, 6)]
+    let gst = 0
+    if (kind === "all") gst = Math.round((sub + fee) / 10)
+    if (kind === "goods") gst = Math.round(sub / 10)
+    if (kind === "fee") gst = Math.round(fee / 10)
+    let total = sub + fee + gst
+    if (kind === "off-total") {
+      const off = int(1, 999) * (int(0, 1) ? 1 : -1)
+      // Never exactly minus the fee (that would add up without it).
+      total += off === -fee ? off + 1 : off
+    }
+    const first = int(1, sub - 1)
+    const lines = [
+      { description: "Butter 5kg", amount: first / 100 },
+      { description: "Cream 2L", amount: (sub - first + (kind === "lines-off" ? int(1, 99) : 0)) / 100 },
+      { description: kind === "not-a-fee" ? "Pallet deposit" : ["Delivery Fee", "Freight", "Delivery charge"][int(0, 2)], amount: fee / 100 },
+    ]
+    const id = `f${i}`
+    mode.set(id, kind)
+    invoices.push(inv({ id, venue: i % 2 ? "BURLEIGH" : "BEACH_HOUSE", invoiceNumber: `CB-${300000 + i}`, subtotal: sub / 100, gst: gst / 100, total: total / 100, lines }))
+  }
+  const r = planDrafts(invoices, orgs(), OPTS)
+  const seen = [...r.drafts.map((d) => d.invoiceId), ...r.holds.map((h) => h.invoiceId), ...r.skipped.map((s) => s.invoiceId)]
+  assert.equal(new Set(seen).size, invoices.length)
+  assert.equal(seen.length, invoices.length)
+  // Each good kind is drafted (Bakery and Currumbin both have the GST and GST-free history these need).
+  for (const k of ["nil", "all", "goods", "fee"]) assert.ok(r.drafts.filter((d) => mode.get(d.invoiceId) === k).length > 100, `${k} drafted`)
+  const byId = new Map(invoices.map((x) => [x.id, x]))
+  for (const d of r.drafts) {
+    const m = mode.get(d.invoiceId)!
+    assert.ok(["nil", "all", "goods", "fee"].includes(m), `${d.invoiceId} (${m}) must be held, was drafted`)
+    const p = d.payload
+    assert.equal(p.Status, "DRAFT")
+    assert.ok(p.LineItems.length >= 1 && p.LineItems.length <= 2)
+    let sum = 0
+    for (const l of p.LineItems) {
+      assert.ok(l.UnitAmount > 0)
+      const k = taxKind(l.TaxType)
+      assert.ok(k)
+      if (k === "nil") assert.equal(l.TaxAmount, 0)
+      else assert.ok(Math.abs(cents(l.TaxAmount) * 10 - cents(l.UnitAmount)) <= 21, `GST ${l.TaxAmount} on ${l.UnitAmount}`)
+      sum += cents(l.UnitAmount) + cents(l.TaxAmount)
+    }
+    assert.equal(sum, cents(byId.get(d.invoiceId)!.total!), `${d.invoiceId} ties to the cent`)
+  }
+  for (const h of r.holds) {
+    const m = mode.get(h.invoiceId)!
+    if (["off-total", "not-a-fee", "lines-off"].includes(m) && !/^(GST does not reconcile|Kitchen figures do not add up)/.test(h.reason))
+      assert.fail(`${h.invoiceId} (${m}) held for the wrong reason: ${h.reason}`)
+  }
+})

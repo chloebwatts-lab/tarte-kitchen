@@ -15,8 +15,11 @@
  * - The bill total must equal the Kitchen total to the cent. GST must be 10%
  *   of the subtotal or nil (within 2 cents); with splitMixed, an invoice whose
  *   GST is between those becomes two lines, the GST items (GST / 10%) and the
- *   GST-free rest, the way mixed invoices were keyed by hand. Anything else
- *   is a hold.
+ *   GST-free rest, the way mixed invoices were keyed by hand. A delivery or
+ *   freight line the supplier left out of its subtotal counts only when those
+ *   lines close the gap to the total exactly; it becomes its own line, with
+ *   the GST the invoice shows for it and the supplier's own fee coding.
+ *   Anything else is a hold.
  * - Duplicates: the same supplier and invoice number already in EITHER org,
  *   any status (Dext and hand-keyed drafts included), is a hold. So is the
  *   same supplier, date and total under a different number.
@@ -60,6 +63,9 @@ export interface KitchenInvoice {
   xeroInvoiceId?: string | null
   /** The last push failed (or got no answer): held until a person clears it. */
   pushError?: string | null
+  /** The document's lines (description and line total), when Kitchen read them. Only the
+   *  delivery or freight lines are used: a fee some suppliers leave out of their subtotal. */
+  lines?: { description: string; amount: number | null }[] | null
 }
 
 export interface XeroContact {
@@ -371,6 +377,77 @@ export function codingFor(contactId: string, bills: XeroBill[], want: GstKind): 
   }
 }
 
+/** A delivery or freight charge, by the invoice's own wording ("Delivery Fee", "Freight"). */
+const FEE_WORDS = /\b(deliver(y|ies)|freight|cartage|carriage|shipping)\b/i
+export function isFeeLine(description: string | null | undefined): boolean {
+  return !!description && FEE_WORDS.test(description)
+}
+
+/**
+ * The delivery or freight fee (in cents) a Kitchen invoice leaves out of its
+ * subtotal: its delivery or freight lines, when every other line adds up to
+ * the subtotal to the cent (so the fee is proven to sit outside it). Null
+ * when there is no such line or the lines do not show that.
+ */
+export function feeOutsideSubtotal(inv: Pick<KitchenInvoice, "lines" | "subtotal">): number | null {
+  const lines = inv.lines ?? []
+  if (inv.subtotal == null || !lines.length || lines.some((l) => l.amount == null)) return null
+  const fees = lines.filter((l) => isFeeLine(l.description))
+  const feeCents = fees.reduce((s, l) => s + cents(l.amount!), 0)
+  if (!fees.length || feeCents <= 0) return null
+  const goodsCents = lines.filter((l) => !isFeeLine(l.description)).reduce((s, l) => s + cents(l.amount!), 0)
+  return goodsCents === cents(inv.subtotal) ? feeCents : null
+}
+
+/**
+ * The GST on the goods and on a fee left out of the subtotal, read from the
+ * invoice's own GST figure: on everything, on nothing, on the goods only, or
+ * on the fee only. Anything else (or a fee too small to tell) is null.
+ */
+export function feeGst(subtotal: number, gst: number, fee: number): { goods: GstKind; fee: GstKind } | null {
+  if (cents(fee) <= 0) return null
+  const all = gstKindOf(round2(subtotal + fee), gst)
+  if (all) return { goods: all, fee: all }
+  if (gstKindOf(subtotal, gst) === "ten") return { goods: "ten", fee: "nil" }
+  if (cents(gst) > 0 && cents(fee) >= 50 && Math.abs(Math.round(fee * 10) - cents(gst)) <= 1) return { goods: "nil", fee: "ten" }
+  return null
+}
+
+/**
+ * Coding for a fee line: the account the supplier's own AUTHORISED or PAID
+ * bills used for a line of exactly this amount and GST kind, beside other
+ * lines (the delivery line of a bill keyed in two lines). The most used over
+ * its latest CODING_LOOKBACK such lines; on a tie, the latest. Null when it
+ * has none.
+ */
+export function feeCodingFor(contactId: string, bills: XeroBill[], want: GstKind, fee: number): Pick<Coding, "accountCode" | "taxType" | "tracking" | "fromNumber" | "fromDate"> | null {
+  const hits: { bill: XeroBill; line: XeroBillLine }[] = []
+  const mine = bills
+    .filter((b) => b.Contact.ContactID === contactId && CODED_STATUSES.has(b.Status) && (b.Type ?? "ACCPAY") === "ACCPAY" && (b.LineItems ?? []).length > 1)
+    .sort((a, b) => (a.Date < b.Date ? 1 : a.Date > b.Date ? -1 : 0))
+  for (const b of mine)
+    for (const l of b.LineItems ?? [])
+      if (l.AccountCode && taxKind(l.TaxType) === want && l.LineAmount != null && cents(l.LineAmount) === cents(fee)) hits.push({ bill: b, line: l })
+  if (!hits.length) return null
+  const count = new Map<string, { n: number; first: { bill: XeroBill; line: XeroBillLine } }>()
+  for (const h of hits.slice(0, CODING_LOOKBACK)) {
+    const k = `${h.line.AccountCode}|${h.line.TaxType}`
+    const c = count.get(k)
+    if (c) c.n += 1
+    else count.set(k, { n: 1, first: h })
+  }
+  // Map keeps first-seen order (newest first), so a stable sort breaks a tie on the latest.
+  const top = [...count.values()].sort((a, b) => b.n - a.n)[0].first
+  const tracking = (top.line.Tracking ?? []).filter((t) => t.Name && t.Option).map((t) => ({ Name: t.Name!, Option: t.Option! }))
+  return {
+    accountCode: top.line.AccountCode!,
+    taxType: top.line.TaxType!,
+    ...(tracking.length ? { tracking } : {}),
+    fromNumber: top.bill.InvoiceNumber ?? top.bill.InvoiceID,
+    fromDate: top.bill.Date,
+  }
+}
+
 /** "INV-000290275" -> { prefix: "", digits: "290275" }; "OMI35877" -> { prefix: "OMI", digits: "35877" } */
 export function numberParts(s: string | null | undefined): { prefix: string; value: number; width: number } | null {
   const n = normNumber(s)
@@ -566,6 +643,8 @@ export function planDrafts(invoices: KitchenInvoice[], orgs: Record<BillOrg, Org
     // The two parts of a two-line draft, ex GST: [GST items, GST-free items].
     let split: { taxable: number; free: number } | null = null
     let kind: GstKind | null = null
+    // A delivery or freight fee left out of the subtotal (its own line on the bill).
+    let fee: { amount: number; kind: GstKind; tax: number } | null = null
     if (addsUp) {
       kind = gstKindOf(inv.subtotal, gst)
       // Mixed: GST items worth GST / 10%, the rest GST-free. Only when both
@@ -578,11 +657,22 @@ export function planDrafts(invoices: KitchenInvoice[], orgs: Record<BillOrg, Org
         continue
       }
     } else {
+      const outside = round2(inv.total - inv.subtotal - gst)
+      // The invoice's own delivery or freight lines close the gap to the cent
+      // (a supplier that leaves its delivery fee out of the subtotal): the fee
+      // is its own line, with the GST the invoice's GST figure shows for it.
+      const feeCents = feeOutsideSubtotal(inv)
+      const feeKinds = feeCents != null && feeCents === cents(outside) ? feeGst(inv.subtotal, gst, outside) : null
+      const feeTax = !feeKinds || feeKinds.fee === "nil" ? 0 : feeKinds.goods === "nil" ? round2(gst) : round2(outside / 10)
+      // The goods keep what is left of the GST, never less than nothing.
+      if (feeKinds && cents(gst) >= cents(feeTax)) {
+        kind = feeKinds.goods
+        fee = { amount: outside, kind: feeKinds.fee, tax: feeTax }
+      }
       // A taxable fee outside the subtotal (a delivery or card fee): the
       // subtotal is the GST-free goods, and what is left of the total after
       // the subtotal and GST carries exactly that GST at 10%.
-      const outside = round2(inv.total - inv.subtotal - gst)
-      if (opts.splitMixed === true && gst > 0 && outside >= 0.5 && Math.abs(Math.round(outside * 10) - cents(gst)) <= 1)
+      else if (opts.splitMixed === true && gst > 0 && outside >= 0.5 && Math.abs(Math.round(outside * 10) - cents(gst)) <= 1)
         split = { taxable: outside, free: round2(inv.subtotal) }
       else {
         hold(`Kitchen figures do not add up: subtotal ${inv.subtotal.toFixed(2)} plus GST ${gst.toFixed(2)} is not the total ${inv.total.toFixed(2)}`)
@@ -658,6 +748,24 @@ export function planDrafts(invoices: KitchenInvoice[], orgs: Record<BillOrg, Org
       hold("mixed GST invoice, but the supplier's approved bills in Xero all carry GST, so there is no GST-free account to copy")
       continue
     }
+    // The fee line: the supplier's own delivery line coding, else its usual account for that GST kind.
+    let feeCoding: Pick<Coding, "accountCode" | "taxType" | "tracking"> | null = null
+    if (fee) {
+      feeCoding = feeCodingFor(contact.ContactID, orgs[org].bills, fee.kind, fee.amount)
+      if (!feeCoding) {
+        const usual = codingFor(contact.ContactID, orgs[org].bills, fee.kind)
+        if ("reason" in usual) {
+          hold(
+            fee.kind === "nil"
+              ? "the delivery or freight fee carries no GST but the supplier's approved bills in Xero all carry GST, so there is no account to copy for it"
+              : "the delivery or freight fee carries GST but the supplier's approved bills in Xero are all GST-free, so there is no account to copy for it"
+          )
+          continue
+        }
+        feeCoding = usual
+        notes.push(`delivery or freight fee ${fee.amount.toFixed(2)} is coded to the supplier's usual account (no earlier fee line to copy); check the account`)
+      }
+    }
     if (opts.capPerOrg != null && (perOrg.get(org) ?? 0) >= opts.capPerOrg) {
       hold(`over today's cap of ${opts.capPerOrg} drafts for ${org}; drafted on the next run`)
       continue
@@ -665,8 +773,8 @@ export function planDrafts(invoices: KitchenInvoice[], orgs: Record<BillOrg, Org
 
     const dueFromInvoice = inv.dueDate && inv.dueDate >= billDate && inv.dueDate <= addDays(billDate, 120) ? inv.dueDate : null
     const dueDate = dueFromInvoice ?? addDays(billDate, coding.termsDays ?? 14)
-    const taxAmount = kind === "nil" ? 0 : round2(gst)
-    const line = (c: Coding, unit: number, tax: number, label: string) => ({
+    const taxAmount = kind === "nil" ? 0 : round2(gst - (fee?.tax ?? 0))
+    const line = (c: Pick<Coding, "accountCode" | "taxType" | "tracking">, unit: number, tax: number, label: string) => ({
       Description: `${inv.supplierName} ${number}${label}`,
       Quantity: 1 as const,
       UnitAmount: round2(unit),
@@ -678,7 +786,9 @@ export function planDrafts(invoices: KitchenInvoice[], orgs: Record<BillOrg, Org
     const lineItems =
       split && freeCoding && !("reason" in freeCoding)
         ? [line(coding, split.taxable, taxAmount, " (GST items)"), line(freeCoding, split.free, 0, " (GST-free items)")]
-        : [line(coding, inv.subtotal, taxAmount, "")]
+        : fee && feeCoding
+          ? [line(coding, inv.subtotal, taxAmount, " (goods)"), line(feeCoding, fee.amount, fee.tax, ` (delivery or freight${fee.kind === "nil" ? ", GST free" : ""})`)]
+          : [line(coding, inv.subtotal, taxAmount, "")]
     const payload: DraftPayload = {
       Type: "ACCPAY",
       Status: "DRAFT",
