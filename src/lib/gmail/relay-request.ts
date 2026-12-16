@@ -38,7 +38,8 @@ export function parseRelayAttachments(raw: unknown): Parsed<EmailAttachment[]> {
     const { filename, mimeType, data } = a as Record<string, unknown>
     if (typeof filename !== "string" || !filename.trim() || filename.length > RELAY_FILENAME_MAX || /[\r\n\\/"]/.test(filename))
       return { ok: false, error: `${n}: filename must be a plain name under ${RELAY_FILENAME_MAX} characters` }
-    if (typeof mimeType !== "string" || !(mimeType in TYPES)) return { ok: false, error: `${n}: type must be one of ${Object.keys(TYPES).join(", ")}` }
+    // Own keys only: `in` also accepts "constructor", "toString", "__proto__".
+    if (typeof mimeType !== "string" || !Object.hasOwn(TYPES, mimeType)) return { ok: false, error: `${n}: type must be one of ${Object.keys(TYPES).join(", ")}` }
     if (typeof data !== "string" || !data) return { ok: false, error: `${n}: data must be base64` }
     const b64 = data.replace(/\s+/g, "")
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64) || b64.length % 4 !== 0) return { ok: false, error: `${n}: data must be base64` }
