@@ -777,3 +777,274 @@ describe("menu guide, third pass: the plate rule and the allergy wording", () =>
     assert.equal(/dairy/i.test(pear), false, pear)
   })
 })
+
+/**
+ * Added by the pre-push test guard, 16 Dec 2026: the four diet answers. A
+ * Yes never sits on a card whose own words name the thing, a Can be takes
+ * out every part the card says carries it, and each hand-written question
+ * gives the card's own answer. Read from the dish data, not from seeds.
+ */
+describe("menu guide, fourth pass: the diet answers and the card's own words agree", () => {
+  const sentences = (s?: string) => (s ?? "").split(/(?<=\.)\s+/).filter(Boolean)
+  /** Which of these words a line names, as whole words. */
+  const named = (text: string, words: string[]) => words.filter((w) => new RegExp(`\\b${w}\\b`, "i").test(text))
+  const says = (text: string, word: string) => named(text, [word]).length > 0
+  /** The sentences of "where" that put a thing in the dish. "No gluten." is not one. */
+  const carries = (i: MenuItem, what: RegExp) => sentences(i.where).filter((s) => what.test(s) && !/^No\b/.test(s))
+  const MEAT = ["bacon", "prosciutto", "salami", "finocchiona", "chicken", "sirloin", "steak", "patty", "tuna", "salmon", "prawns?", "crab", "gurnard", "barramundi", "anchovy"]
+  const DAIRY = ["cream cheese", "butter", "buttermilk", "cream", "cheese", "cheddar", "parmesan", "halloumi", "burrata", "yoghurt", "mascarpone", "hollandaise", "ricotta", "custard", "milk", "brioche", "crème fraîche"]
+  const DAIRY_PARTS = [...DAIRY, "jam", "hash", "bun", "crumbing", "cookie", "curd", "filling", "pancakes"]
+  const BREAD = ["sourdough", "bagel", "bun", "brioche", "crumpet", "bread", "toast"]
+  const GLUTEN_PARTS = [...BREAD, "roti", "tortilla", "wonton", "tempura", "batter", "crumb", "crumbed", "pasta", "linguine", "granola", "biscuit", "cookie", "pancakes", "soy sauce", "BBQ sauce", "L'entrecôte sauce", "mustard butter"]
+  const EGG = ["eggs?", "meringue", "mayo", "hollandaise", "custard", "honey"]
+  const EGG_PARTS = ["meringue", "mayo", "hollandaise", "custard", "pasta", "bun", "cookie", "filling", "fritter"]
+
+  test("a Yes is never on a card whose own words name the thing", () => {
+    const odd: string[] = []
+    for (const i of ITEMS) {
+      if (i.can.GF.is === "yes") {
+        if (lists(i, "GLUTEN") || lists(i, "WHEAT")) odd.push(`${i.slug}: gluten free, with gluten on the allergy line`)
+        for (const w of named(i.say, GLUTEN_PARTS)) odd.push(`${i.slug}: gluten free, the dish has ${w}`)
+        for (const s of carries(i, /gluten|flour|every allergen/i)) odd.push(`${i.slug}: gluten free, but "${s}"`)
+      }
+      if (i.can.DF.is === "yes") {
+        if (i.contains.includes("MILK")) odd.push(`${i.slug}: dairy free, with dairy on the allergy line`)
+        for (const w of named(i.say, DAIRY)) odd.push(`${i.slug}: dairy free, the dish has ${w}`)
+        for (const s of carries(i, /dairy|every allergen/i)) odd.push(`${i.slug}: dairy free, but "${s}"`)
+        // Dairy that only comes with a choice (halloumi on the two salads): the answer says so.
+        for (const o of i.optional ?? []) {
+          if (o.allergen === "MILK" && !says(i.can.DF.how ?? "", o.when.split(" ").pop()!)) odd.push(`${i.slug}: dairy free, but not ${o.when}, and the answer does not say so`)
+        }
+      }
+      if (i.can.V.is === "yes" && !V_AS_PRINTED.includes(i.slug)) {
+        for (const a of ["FISH", "CRUSTACEAN"] as Allergen[]) if (i.contains.includes(a)) odd.push(`${i.slug}: vegetarian, with ${a} on the allergy line`)
+        for (const w of named(i.say, [...MEAT, "fish"])) odd.push(`${i.slug}: vegetarian, the dish has ${w}`)
+      }
+      if (i.can.VE.is === "yes") {
+        if (i.can.DF.is !== "yes") odd.push(`${i.slug}: vegan but not dairy free`)
+        for (const w of named(i.say, [...MEAT, "fish", ...DAIRY, ...EGG])) odd.push(`${i.slug}: vegan, the dish has ${w}`)
+        for (const s of carries(i, /dairy|egg|every allergen/i)) odd.push(`${i.slug}: vegan, but "${s}"`)
+      }
+    }
+    assert.deepEqual(odd, [])
+    // The rule sees a slip when there is one.
+    assert.deepEqual(named("Smoked salmon on our own bagel with herbed cream cheese", DAIRY), ["cream cheese", "cream", "cheese"])
+    assert.deepEqual(named("Avo on grain sourdough with spicy caramelised peanuts", [...MEAT, ...DAIRY, ...EGG]), [])
+    assert.equal(carries(bySlug.get("pea-fritters")!, /gluten/i).length, 0, "No gluten. is not a carrier")
+    assert.equal(carries(bySlug.get("blt")!, /dairy/i).length, 1)
+  })
+
+  test("a Can be takes out every part the card says carries it", () => {
+    const odd: string[] = []
+    for (const i of ITEMS) {
+      const gf = i.can.GF
+      if (gf.is === "can") {
+        const said = carries(i, /gluten|flour|every allergen/i)
+        if (said.length === 0) odd.push(`${i.slug}: can be gluten free, but the card does not say where the gluten is`)
+        for (const s of said) {
+          const parts = named(s, GLUTEN_PARTS)
+          if (parts.length === 0) odd.push(`${i.slug}: "${s}" names no part this test knows, add it to the list`)
+          for (const p of parts) {
+            const byBread = BREAD.includes(p) && /gluten free bread/i.test(gf.how!)
+            if (!byBread && !says(gf.how!, p)) odd.push(`${i.slug}: gluten is in the ${p}, but the change is "${gf.how}"`)
+          }
+        }
+      }
+      const df = i.can.DF
+      if (df.is === "can") {
+        const said = carries(i, /dairy|every allergen/i)
+        if (said.length === 0) odd.push(`${i.slug}: can be dairy free, but the card does not say where the dairy is`)
+        for (const s of said) {
+          const parts = named(s, DAIRY_PARTS)
+          if (parts.length === 0) odd.push(`${i.slug}: "${s}" names no part this test knows, add it to the list`)
+          for (const p of parts) if (!says(df.how!, p)) odd.push(`${i.slug}: dairy is in the ${p}, but the change is "${df.how}"`)
+        }
+      }
+      const ve = i.can.VE
+      if (ve.is === "can") {
+        for (const a of ["MILK", "FISH", "CRUSTACEAN"] as Allergen[]) if (i.contains.includes(a)) odd.push(`${i.slug}: can be vegan, with ${a} on the allergy line`)
+        if (i.contains.includes("EGG")) {
+          const parts = carries(i, /\begg\b/i).flatMap((s) => named(s, EGG_PARTS))
+          if (parts.length === 0) odd.push(`${i.slug}: can be vegan, but the card does not say where the egg is`)
+          for (const p of parts) if (!says(ve.how!, p)) odd.push(`${i.slug}: egg is in the ${p}, but the change is "${ve.how}"`)
+        }
+      }
+      const v = i.can.V
+      if (v.is === "can") {
+        const how = v.how!
+        if (/^Pick the /.test(how)) {
+          // A choice the dish already comes with: it is one of the picks, and not meat or fish.
+          const pick = how.replace(/^Pick the /, "").replace(/\.$/, "")
+          if (!(i.swap ?? "").toLowerCase().includes(pick.toLowerCase())) odd.push(`${i.slug}: "${how}" is not one of the picks in "${i.swap}"`)
+          if (named(pick, [...MEAT, "fish"]).length > 0) odd.push(`${i.slug}: "${how}" is not vegetarian`)
+        } else {
+          for (const w of named(i.say, MEAT)) if (!says(how, w)) odd.push(`${i.slug}: ${w} is in the dish, but the vegetarian change is "${how}"`)
+        }
+        if (i.contains.includes("CRUSTACEAN")) odd.push(`${i.slug}: can be vegetarian, with shellfish on the allergy line`)
+        if (i.contains.includes("FISH")) {
+          for (const p of carries(i, /\bfish\b/i).flatMap((s) => named(s, MEAT))) if (!says(how, p)) odd.push(`${i.slug}: fish is the ${p}, but the vegetarian change is "${how}"`)
+        }
+      }
+      // Halloumi brought in by any answer or swap is dairy the card has to list.
+      const brought = [...DIET_KEYS.map((k) => (i.can[k].is === "can" ? i.can[k].how ?? "" : "")), i.swap ?? ""].join(" ")
+      if (says(brought, "halloumi") && !lists(i, "MILK")) odd.push(`${i.slug}: halloumi comes in, but dairy is not on the allergy line`)
+    }
+    assert.deepEqual(odd, [])
+    // The ones a slip would hurt most, by name.
+    const how = (slug: string, k: DietKey) => bySlug.get(slug)!.can[k].how ?? ""
+    assert.match(how("steak-frites", "GF"), /No L'entrecôte sauce and no mustard butter/)
+    assert.match(how("maple-bacon-bagel", "GF"), /no mustard butter/)
+    assert.match(how("blt", "DF"), /No butter and no bacon jam/)
+    assert.match(how("wombok-chicken-salad", "GF"), /No crispy wonton/)
+    assert.match(how("grilled-barramundi", "GF"), /Without the roti/)
+    assert.match(how("acai", "VE"), /No meringue/)
+  })
+
+  test("a dish left vegetarian as printed still tells staff about the fish", () => {
+    assert.ok(V_AS_PRINTED.length > 0)
+    for (const slug of V_AS_PRINTED) {
+      const i = bySlug.get(slug)
+      assert.ok(i, slug)
+      assert.equal(i!.can.V.is, "yes", slug)
+      assert.equal(i!.can.VE.is, "no", slug)
+      assert.ok(i!.contains.includes("FISH"), `${slug}: fish stays on the allergy line`)
+      assert.match(i!.where ?? "", /fish sauce/i, slug)
+      assert.ok((i!.know ?? []).some((k) => /fish sauce/i.test(k) && /fish allergy/i.test(k)), `${slug}: the card tells staff to say so`)
+    }
+    assert.match(HOUSE_QUESTIONS.find((h) => h.id === "roti-fish")!.right, /fish sauce/i)
+    assert.equal(dietPairs().some((p) => p.key === "V" && V_AS_PRINTED.includes(p.item.slug)), false)
+    // Nothing else is vegetarian or vegan with fish in it.
+    for (const i of ITEMS) {
+      if (V_AS_PRINTED.includes(i.slug)) continue
+      if (i.can.V.is === "yes" || i.can.VE.is !== "no") assert.equal(lists(i, "FISH") || lists(i, "CRUSTACEAN"), false, i.slug)
+    }
+  })
+
+  test("the diet question asks every Yes and Can be, and a dairy free No only where the card gives the reason", () => {
+    const base = bySlug.get("eggs-your-way")!
+    const N = { is: "no" as const }
+    const Y = { is: "yes" as const }
+    const dish = (slug: string, can: MenuItem["can"], section: MenuItem["section"] = "Brunch"): MenuItem => ({ ...base, slug, name: slug, section, can, diet: dietOf(can) })
+    const pairs = dietPairs([
+      dish("all-no", { V: N, VE: N, GF: N, DF: N }),
+      dish("no-with-reasons", { V: N, VE: { is: "no", how: "Eggs." }, GF: { is: "no", how: "The toast." }, DF: { is: "no", how: "The butter." } }),
+      dish("kids-board", { V: Y, VE: N, GF: Y, DF: Y }, "Kids"),
+      dish(V_AS_PRINTED[0], { V: Y, VE: N, GF: N, DF: { is: "can", how: "No butter." } }),
+      dish("all-yes", { V: Y, VE: Y, GF: Y, DF: Y }),
+    ]).map((p) => `${p.item.slug}:${p.key}`)
+    assert.deepEqual(pairs, ["no-with-reasons:DF", `${V_AS_PRINTED[0]}:DF`, "all-yes:V", "all-yes:VE", "all-yes:DF"])
+    assert.deepEqual(dietPairs([]), [])
+    assert.deepEqual(dietOf({ V: N, VE: N, GF: N, DF: N }), [])
+    assert.deepEqual(dietOf({ V: Y, VE: Y, GF: Y, DF: Y }), ["V", "VE", "GF", "DF"])
+    assert.deepEqual(dietOf({ V: { is: "can", how: "No bacon." }, VE: N, GF: { is: "can", how: "Gluten free bread." }, DF: { is: "can", how: "No butter." } }), ["VO", "GFO", "DFO"])
+  })
+
+  test("every diet pair comes up in the quiz, and its right answer never calls a listed allergen absent", () => {
+    const pairs = dietPairs()
+    const asked = new Map<string, Question>()
+    eachQuestion("diet", (q, [key, slug]) => asked.set(`${key}:${slug}`, q))
+    assert.equal(asked.size, pairs.length, "the seeds reach every dish and diet pair")
+    for (const { item, key } of pairs) {
+      const q = asked.get(`${key}:${item.slug}`)!
+      const right = q.options[q.answer]
+      const c = item.can[key]
+      if (right === dietOptions(key)[0]) {
+        assert.equal(c.is, "yes", q.id)
+        const never: Allergen[] = key === "DF" ? ["MILK"] : key === "V" ? ["FISH", "CRUSTACEAN"] : ["MILK", "EGG", "FISH", "CRUSTACEAN"]
+        for (const a of never) assert.equal(item.contains.includes(a), false, `${q.id}: the quiz says already, the card lists ${a}`)
+      } else if (right === "Yes, with a change") {
+        assert.equal(c.is, "can", q.id)
+        assert.equal(q.why, c.how, q.id)
+      } else {
+        assert.equal(right, "No", q.id)
+        assert.equal(key, "DF", `${q.id}: only a dairy free No is asked`)
+        assert.equal(q.why, `No dairy free version. ${c.how}`, q.id)
+      }
+    }
+  })
+
+  test("each swap and diet question gives the card's own answer", () => {
+    const rule = (id: string) => {
+      const r = RULE_QUESTIONS.find((x) => x.id === id)
+      assert.ok(r, `question ${id}`)
+      return r!
+    }
+    const dish = (slug: string) => {
+      const i = bySlug.get(slug)
+      assert.ok(i, `dish ${slug}`)
+      return i!
+    }
+    const plain = (s?: string) => (s ?? "").replace(/\.$/, "")
+    // Sides: free on the steak, $2 on the burger, and each is the other's wrong answer.
+    assert.equal(rule("steak-salad").right, "Yes, no charge")
+    assert.ok(rule("steak-salad").wrong.includes("Yes, for $2 more"))
+    assert.equal(rule("burger-salad").right, "Yes, for $2 more")
+    assert.ok(rule("burger-salad").wrong.includes("Yes, no charge"))
+    // No other card swaps the fries, crisps or salad on the plate.
+    for (const i of ITEMS) {
+      if (i.slug === "steak-frites" || i.slug === "oklahoma-burger") continue
+      assert.equal(/instead of (the )?(fries|crisps|salad)/i.test(i.swap ?? ""), false, `${i.slug}: "${i.swap}"`)
+    }
+    assert.equal(dish("prawn-roll").noSwap, "No fries instead of the crisps. Add fries as a side.")
+    assert.equal(rule("prawn-fries").right, "No swap, but they can add fries as a side")
+    assert.match(dish("wombok-chicken-salad").swap!, /^Halloumi instead of the chicken\./)
+    assert.equal(rule("wombok-swap").right, "Grilled halloumi instead")
+    for (const w of rule("wombok-swap").wrong) assert.equal(/halloumi/i.test(w), false, w)
+    // Diets: the right answer is the card's change, word for word where it can be.
+    assert.equal(`${rule("benny-veg").right}.`, dish("crumpet-benny").can.V.how)
+    assert.equal(dish("chilli-benny").can.V.how, dish("crumpet-benny").can.V.how)
+    assert.deepEqual(ITEMS.filter((i) => i.can.VE.is === "yes").map((i) => i.name), [rule("vegan-dish").right], "one dish is vegan as it comes")
+    assert.equal(rule("acai-vegan").right, "Yes, without the meringue")
+    assert.equal(dish("acai").can.VE.how, "No meringue.")
+    assert.ok(rule("acai-vegan").wrong.includes("Yes, as it comes"))
+    assert.equal(rule("lox-df").right, "Yes, without the cream cheese")
+    assert.match(dish("lox-bagel").can.DF.how!, /^No herb cream cheese\.$/)
+    assert.ok(rule("lox-df").wrong.includes("Yes, as it comes"))
+    assert.equal(rule("eggs-df").right, plain(dish("eggs-your-way").can.DF.how))
+    assert.equal(rule("fritters-gf").right, "Yes, as they come")
+    assert.equal(lists(dish("pea-fritters"), "GLUTEN") || lists(dish("pea-fritters"), "WHEAT"), false)
+    assert.equal(rule("burger-gf").right.toLowerCase(), `yes, on ${plain(dish("oklahoma-burger").can.GF.how).toLowerCase()}`)
+    assert.equal(rule("fish-grilled").right, "Sorry, no. Offer the Grilled Barramundi without the roti")
+    assert.match(dish("fish-and-chips").can.GF.how!, /We don't grill it instead/)
+    assert.equal(dish("grilled-barramundi").can.GF.how, "Without the roti.")
+    assert.match(rule("nicoise-veg").right, /^The dressing has anchovy\. We can do lemon dressing instead$/)
+    assert.match(dish("tuna-nicoise").where!, /anchovy in the dressing/)
+    // A question about a No never has Yes as its right answer.
+    for (const id of ["prawn-fries", "off-menu", "fish-grilled", "card-no"]) assert.equal(/^yes/i.test(rule(id).right), false, id)
+  })
+
+  test("every quiz has the same make-up, whatever the seed", () => {
+    const want = { rule: 2, house: 2, from: 1, add: 2, drink: 1, gf: 1, diet: 1, allergen: 1, photo: 1 }
+    const seeds = [...Array.from({ length: SEEDS }, (_, n) => n), 0x7fffffff, 0x80000000, 0xffffffff, -1, 1.5, NaN, Infinity]
+    for (const seed of seeds) {
+      const got: Record<string, number> = {}
+      for (const q of buildQuiz(seed)) {
+        const kind = q.id.split(":")[0]
+        got[kind] = (got[kind] ?? 0) + 1
+        assert.equal(q.options.filter((o) => o === q.options[q.answer]).length, 1, `${seed} ${q.id}: one right answer`)
+      }
+      assert.deepEqual(got, want, `seed ${seed}`)
+    }
+  })
+
+  test("the gluten free question is not asked where the answer and the allergy line disagree", () => {
+    const base = bySlug.get("eggs-your-way")!
+    const dish = (slug: string, GF: MenuItem["can"]["GF"], contains: Allergen[]): MenuItem => {
+      const can = { ...base.can, GF }
+      return { ...base, slug, name: slug, contains, can, diet: dietOf(can) }
+    }
+    const menu = [
+      dish("yes-with-gluten", { is: "yes" }, ["GLUTEN", "WHEAT", "EGG"]),
+      dish("can-without-gluten", { is: "can", how: "Gluten free bread." }, ["EGG"]),
+      dish("no-without-gluten", { is: "no" }, ["EGG"]),
+      dish("no-with-wheat", { is: "no" }, ["WHEAT", "EGG"]),
+    ]
+    for (let seed = 1; seed <= 40; seed++) {
+      const gf = buildQuiz(seed, menu).filter((q) => q.id.startsWith("gf:"))
+      assert.equal(gf.length, 1, `seed ${seed}`)
+      assert.equal(gf[0].id, "gf:no-with-wheat")
+      assert.equal(gf[0].options[gf[0].answer], GF_NO)
+      assert.equal(gf[0].why, "No gluten free version. It has gluten.")
+    }
+  })
+})
