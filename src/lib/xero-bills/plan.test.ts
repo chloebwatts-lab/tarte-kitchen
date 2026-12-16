@@ -674,3 +674,17 @@ test("a goods line inside the subtotal that only sounds like a fee never closes 
   // A goods line worth exactly the gap but inside the subtotal: the other lines come to 965.43, not 975.43, so nothing is proven.
   assert.match(why([{ description: "Delivery bags 100pk", amount: 10 }, { description: "2L Full Cream Milk", amount: 965.43 }]), /do not add up/)
 })
+
+test("no GST figure in Kitchen is held, never guessed from total minus subtotal", () => {
+  // GST-free milk with a 10.00 delivery fee outside the subtotal and no GST read: guessing
+  // would have drafted 10.00 of GST that was never charged.
+  const r = planDrafts([milkInv({ gst: null })], MILK_ORGS(), { ...OPTS, splitMixed: true })
+  assert.equal(r.drafts.length, 0, JSON.stringify(r.drafts.map((x) => x.payload.LineItems)))
+  assert.match(r.holds[0].reason, /^GST not read from the invoice/)
+  // An ordinary taxable invoice with no GST read is held too, even though 10.00 on 100.00 would fit.
+  const t = planDrafts([inv({ id: "t", gst: null })], orgs(), { ...OPTS, splitMixed: true })
+  assert.equal(t.drafts.length, 0)
+  assert.match(t.holds[0].reason, /^GST not read from the invoice/)
+  // With the GST read (10.00), the same invoice drafts.
+  assert.equal(planDrafts([inv({ id: "t" })], orgs(), OPTS).drafts.length, 1)
+})

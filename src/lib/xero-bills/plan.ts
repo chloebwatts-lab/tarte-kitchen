@@ -20,6 +20,8 @@
  *   lines close the gap to the total exactly; it becomes its own line, with
  *   the GST the invoice shows for it and the supplier's own fee coding.
  *   Anything else is a hold.
+ * - GST must be read off the invoice: no GST figure in Kitchen is a hold, never
+ *   total minus subtotal.
  * - Duplicates: the same supplier and invoice number already in EITHER org,
  *   any status (Dext and hand-keyed drafts included), is a hold. So is the
  *   same supplier, date and total under a different number.
@@ -638,7 +640,12 @@ export function planDrafts(invoices: KitchenInvoice[], orgs: Record<BillOrg, Org
       skipped.push({ invoiceId: inv.id, supplierName: inv.supplierName, status: inv.status, reason: `the document is dated ${billDate}, before the cutoff ${opts.cutoff}` })
       continue
     }
-    const gst = inv.gst ?? round2(inv.total - inv.subtotal)
+    // GST is never guessed from total minus subtotal: a fee or a misread would pass as GST never charged.
+    if (inv.gst == null) {
+      hold("GST not read from the invoice (Kitchen has no GST figure, and it is never guessed from the total); check the PDF")
+      continue
+    }
+    const gst = inv.gst
     const addsUp = cents(inv.subtotal) + cents(gst) === cents(inv.total)
     // The two parts of a two-line draft, ex GST: [GST items, GST-free items].
     let split: { taxable: number; free: number } | null = null
