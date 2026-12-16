@@ -45,6 +45,7 @@ export const PRIVATE_SENT_PATTERNS: PrivateSentPattern[] = [
   { key: "bookkeeping-week", sender: "CBK Wednesday report task", re: /^Bookkeeping this week, /, query: 'subject:"Bookkeeping this week"', appOnly: true },
   { key: "owner-daily", sender: "Shifts owner daily", re: /^Tarte today, .*: wages and COGS$/, query: 'subject:"wages and COGS"', appOnly: true },
   { key: "payroll-check", sender: "Shifts payroll check", re: /^Tarte Shifts payroll check, week ending /, query: 'subject:"payroll check"', appOnly: true },
+  { key: "approve-contract", sender: "Shifts APPROVE CONTRACT (a contract with pay, for Chloe)", re: /^APPROVE CONTRACT: /, query: 'subject:"APPROVE CONTRACT"', appOnly: true },
   { key: "gm-rosters", sender: "Kitchen GM morning note", re: /^Today: Rosters and wages \(/, query: 'subject:"Rosters and wages"', appOnly: true },
   { key: "gm-money", sender: "Kitchen GM morning note", re: /^Today: Kitchen and money \(/, query: 'subject:"Kitchen and money"', appOnly: true },
   { key: "gm-report", sender: "Kitchen GM Monday report", re: /^Oliver's Monday report, /, query: 'subject:"Monday report"', appOnly: true },

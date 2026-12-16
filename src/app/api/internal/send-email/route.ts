@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server"
 import { sendHtmlEmail } from "@/lib/gmail/send"
+import { parseInReplyTo, parseRelayAttachments, relayPrivateCopy } from "@/lib/gmail/relay-request"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 60
@@ -12,13 +13,19 @@ export const maxDuration = 60
 // @tarte.com.au unless the caller passes `external: true` (Tarte Shifts'
 // onboarding emails go to new hires' personal addresses). The secret only
 // lives in the droplet .env files, so this never becomes an open relay.
+//
+// Optional (16 Dec 2026, for Tarte Shifts when its own Gmail fails):
+// `attachments` [{ filename, mimeType, data: base64 }] (PDF, JPEG, PNG or
+// CSV; 5 files, 10 MB each, 15 MB in all; src/lib/gmail/relay-request.ts)
+// and `inReplyTo` (a Message-ID, to thread a resend). The reply says how
+// many files went, so a caller can tell an old relay that dropped them.
 export async function POST(req: NextRequest) {
   const authHeader = req.headers.get("authorization")
   if (!process.env.CRON_SECRET || authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
     return new Response("Unauthorized", { status: 401 })
   }
 
-  let body: { to?: unknown; subject?: unknown; html?: unknown; text?: unknown; external?: unknown; privateCopy?: unknown }
+  let body: { to?: unknown; subject?: unknown; html?: unknown; text?: unknown; external?: unknown; privateCopy?: unknown; attachments?: unknown; inReplyTo?: unknown }
   try {
     body = await req.json()
   } catch {
@@ -26,6 +33,10 @@ export async function POST(req: NextRequest) {
   }
 
   const { to, subject, html, text, external, privateCopy } = body
+  const files = parseRelayAttachments(body.attachments)
+  if (!files.ok) return Response.json({ error: files.error }, { status: 400 })
+  const replyTo = parseInReplyTo(body.inReplyTo)
+  if (!replyTo.ok) return Response.json({ error: replyTo.error }, { status: 400 })
   if (typeof to !== "string" || typeof subject !== "string" || typeof html !== "string") {
     return Response.json(
       { error: "Required fields: to (string), subject (string), html (string)" },
@@ -68,9 +79,13 @@ export async function POST(req: NextRequest) {
       subject,
       html,
       text: typeof text === "string" && text.length > 0 ? text : subject,
-      privateCopy: privateCopy === true && !allowExternal,
+      // Mail to our own addresses only: `external` (Shifts sets it on every
+      // send) must not stop an APPROVE CONTRACT copy to chloe@ being trashed.
+      privateCopy: relayPrivateCopy(privateCopy, recipients),
+      attachments: files.value,
+      inReplyTo: replyTo.value,
     })
-    return Response.json({ ok: true, to: recipients, subject, id: sent.id })
+    return Response.json({ ok: true, to: recipients, subject, id: sent.id, attachments: files.value.length })
   } catch (e) {
     return Response.json(
       { error: e instanceof Error ? e.message : String(e) },

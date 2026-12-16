@@ -126,6 +126,8 @@ export function buildHtmlMime(p: {
   text: string
   boundary: string
   attachments?: EmailAttachment[]
+  /** A Message-ID (<id@host>) this one answers, so it threads with it. */
+  inReplyTo?: string | null
 }): string {
   const alt = (b: string) => [
     `--${b}`,
@@ -142,7 +144,14 @@ export function buildHtmlMime(p: {
     ``,
     `--${b}--`,
   ]
-  const head = [`To: ${p.to}`, `From: ${p.from}`, `Subject: ${stripHeaderNewlines(p.subject)}`, `MIME-Version: 1.0`]
+  const ref = p.inReplyTo ? stripHeaderNewlines(p.inReplyTo).trim() : ""
+  const head = [
+    `To: ${p.to}`,
+    `From: ${p.from}`,
+    `Subject: ${stripHeaderNewlines(p.subject)}`,
+    ...(ref ? [`In-Reply-To: ${ref}`, `References: ${ref}`] : []),
+    `MIME-Version: 1.0`,
+  ]
   if (!p.attachments?.length)
     return [...head, `Content-Type: multipart/alternative; boundary="${p.boundary}"`, ``, ...alt(p.boundary), ``].join("\r\n")
   const mixed = `${p.boundary}_m`
@@ -188,6 +197,8 @@ export async function sendHtmlEmail(params: {
   privateCopy?: boolean
   /** Files to attach (e.g. a CSV of detail behind a short summary). */
   attachments?: EmailAttachment[]
+  /** Thread it under this earlier Message-ID (<id@host>). */
+  inReplyTo?: string | null
 }): Promise<SentRef> {
   const connection = await getActiveGmailConnection()
   if (!connection) {
@@ -210,6 +221,7 @@ export async function sendHtmlEmail(params: {
     text: params.text,
     boundary,
     attachments: params.attachments,
+    inReplyTo: params.inReplyTo,
   })
 
   const base64 = Buffer.from(raw, "utf-8")
