@@ -6,8 +6,8 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Camera, GraduationCap, Printer } from "lucide-react"
 import {
-  ALLERGEN_LABEL, AT_THE_TABLE, DIET_LABEL, DRINKS, HOUSE_FACTS, MENU_LABEL, SECTIONS, SIDES,
-  allergenTags, itemsFor, type MenuItem, type MenuKey, type Section,
+  ALLERGEN_LABEL, AT_THE_TABLE, CAN_WORD, DIET_KEYS, DIET_LABEL, DIET_NAME, DRINKS, HOUSE_FACTS, MENU_LABEL, SECTIONS, SIDES, SWAP_RULES,
+  allergenTags, itemsFor, type Can, type DietKey, type MenuItem, type MenuKey, type Section,
 } from "@/lib/menu-guide/data"
 import { photoUploadsReady, uploadPastryPhoto } from "@/lib/pastry/upload-photo"
 import { saveMenuPhoto } from "@/lib/actions/menu-guide"
@@ -37,6 +37,31 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
       <dt className="pt-[3px] text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--tk-ink-mute)]">{label}</dt>
       <dd className="text-[16px] leading-snug text-[var(--tk-charcoal)]">{children}</dd>
     </div>
+  )
+}
+
+const CAN_LOOK: Record<Can["is"], string> = {
+  yes: "bg-[var(--tk-charcoal)] text-white",
+  can: "bg-[var(--tk-gold-soft)] text-[var(--tk-charcoal)]",
+  no: "border border-[var(--tk-line)] text-[var(--tk-ink-mute)]",
+}
+
+/** Vegetarian, vegan, gluten free, dairy free: yes, can be (and how), or no (and why). */
+function Diets({ item }: { item: MenuItem }) {
+  return (
+    <ul className="space-y-1.5">
+      {DIET_KEYS.map((k) => {
+        const c = item.can[k]
+        return (
+          <li key={k} className="grid grid-cols-[62px_1fr] items-start gap-x-2">
+            <span className={`mt-[1px] rounded-full px-1.5 py-1 text-center text-[12px] font-bold leading-none ${CAN_LOOK[c.is]}`}>{CAN_WORD[c.is]}</span>
+            <span className={c.is === "no" ? "text-[var(--tk-ink-soft)]" : ""}>
+              <b>{DIET_NAME[k]}</b>{c.how ? <>. {c.how}</> : null}
+            </span>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
@@ -123,6 +148,7 @@ function Card({ item, uploaded, canAddPhoto }: { item: MenuItem; uploaded: Recor
             <ul className="space-y-1">{item.know.map((k) => <li key={k}>{k}</li>)}</ul>
           </Row>
         )}
+        <Row label="Diet"><Diets item={item} /></Row>
         {(item.swap || item.noSwap) && (
           <Row label="Swap">
             {item.swap && <div><b>Can:</b> {item.swap}</div>}
@@ -162,9 +188,15 @@ const DRINK_GROUPS: { title: string; kinds: string[] }[] = [
 export function MenuGuide({ uploaded, canAddPhoto }: { uploaded: Record<string, string>; canAddPhoto: boolean }) {
   const [menu, setMenu] = useState<MenuKey>("restaurant")
   const [tab, setTab] = useState<Tab>("All")
+  const [diet, setDiet] = useState<DietKey | null>(null)
   const items = itemsFor(menu)
   const sections = SECTIONS.filter((s) => items.some((i) => i.section === s))
-  const shown = tab === "All" ? items : items.filter((i) => i.section === tab)
+  const inTab = tab === "All" ? items : items.filter((i) => i.section === tab)
+  // With a diet picked: only the dishes that are a Yes or a Can be, the Yes ones first.
+  const shown = diet
+    ? [...inTab.filter((i) => i.can[diet].is === "yes"), ...inTab.filter((i) => i.can[diet].is === "can")]
+    : inTab
+  const dishTab = tab !== "Sides" && tab !== "Drinks"
 
   return (
     <div className="space-y-4">
@@ -181,6 +213,13 @@ export function MenuGuide({ uploaded, canAddPhoto }: { uploaded: Record<string, 
         <summary className="cursor-pointer text-[17px] font-bold text-[var(--tk-charcoal)]">Know these first</summary>
         <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-[16px] leading-snug text-[var(--tk-charcoal)]">
           {HOUSE_FACTS.map((f) => <li key={f}>{f}</li>)}
+        </ol>
+      </details>
+
+      <details open className="rounded-2xl bg-[var(--tk-gold-soft)] p-4">
+        <summary className="cursor-pointer text-[17px] font-bold text-[var(--tk-charcoal)]">Swaps and special diets</summary>
+        <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-[16px] leading-snug text-[var(--tk-charcoal)]">
+          {SWAP_RULES.map((f) => <li key={f}>{f}</li>)}
         </ol>
       </details>
 
@@ -204,6 +243,24 @@ export function MenuGuide({ uploaded, canAddPhoto }: { uploaded: Record<string, 
           <Pill key={t} on={tab === t} onClick={() => setTab(t)}>{t}</Pill>
         ))}
       </div>
+
+      {dishTab && (
+        <div>
+          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+            <Pill on={diet === null} onClick={() => setDiet(null)}>Any diet</Pill>
+            {DIET_KEYS.map((k) => (
+              <Pill key={k} on={diet === k} onClick={() => setDiet(diet === k ? null : k)}>{DIET_NAME[k]}</Pill>
+            ))}
+          </div>
+          {diet && (
+            <p className="mt-2 px-1 text-[16px] font-semibold text-[var(--tk-charcoal)]">
+              {shown.length === 0
+                ? `Nothing ${DIET_NAME[diet].toLowerCase()} here.`
+                : `${DIET_NAME[diet]}: ${shown.filter((i) => i.can[diet].is === "yes").length} as they come, ${shown.filter((i) => i.can[diet].is === "can").length} with a change. The card says what changes.`}
+            </p>
+          )}
+        </div>
+      )}
 
       {tab === "Sides" ? (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3">

@@ -1,4 +1,4 @@
-import { DRINKS, ITEMS, MENU_TAG_DISPUTED, type Allergen, type MenuItem } from "./data"
+import { DIET_NAME, DRINKS, ITEMS, MENU_TAG_DISPUTED, V_AS_PRINTED, type Allergen, type DietKey, type MenuItem } from "./data"
 
 /**
  * The menu quiz. Questions are built from the menu guide data, so the quiz
@@ -30,7 +30,7 @@ export const HOUSE_QUESTIONS: Fixed[] = [
   { id: "traces", prompt: "A coeliac guest asks if a dish is completely safe. What is the honest answer?", right: "What is in the dish, and that one kitchen means we cannot promise no traces", wrong: ["Yes, completely safe", "We cannot serve coeliacs at all", "No idea, it is up to them"], why: "One kitchen handles gluten, nuts, sesame, fish and shellfish. Say what is in the dish and that we cannot promise no traces." },
   { id: "afternoon", prompt: "It is 2.30pm on a Tuesday. Which of these can a guest still order?", right: "Fish & Chips", wrong: ["Roti Canai", "Crumpet Benny", "Steak & Frites"], why: "Afternoon menu, Monday to Friday 2 to 3pm: snacks, chicken sandwich, salmon bagel, fish and chips, prawn roll, Niçoise and crab linguine." },
   { id: "nicoise-say", prompt: "How do you say Niçoise?", right: "nee-SWAHZ", wrong: ["nih-COYZ", "NICK-oh-see", "nee-COY-see"], why: "nee-SWAHZ. A classic salad from Nice, France." },
-  { id: "roti-veg", prompt: "A vegetarian asks about the Roti Canai. What do you say?", right: "It is not vegetarian, there is fish sauce in the green curry", wrong: ["Yes, it is vegetarian", "Only without the hash", "Only without the eggs"], why: "The green curry sauce has fish sauce in it." },
+  { id: "roti-fish", prompt: "A guest with a fish allergy asks about the Roti Canai. What do you say?", right: "It has fish sauce in the green curry", wrong: ["There is no fish in it", "Only the roti has fish", "Fish is only in the hash"], why: "The green curry sauce has fish sauce in it. Put the allergy on the order." },
   { id: "burrata-soy", prompt: "Why does the Crispy Chilli Burrata have soy in it?", right: "Tamari in the crispy chilli", wrong: ["Soy milk in the burrata", "Soy sauce on the tomatoes", "It does not"], why: "The house crispy chilli is made with tamari. The burrata is the dairy." },
   { id: "coffee", prompt: "Who roasts our coffee?", right: "Parallel Roasters", wrong: ["We roast it ourselves", "It changes every week", "A supermarket brand"], why: "Parallel Roasters. It is our own Tarte House Blend." },
   { id: "gfo", prompt: "What does GFO on the menu mean?", right: "We can make it gluten free", wrong: ["It is already gluten free", "It has no dairy", "It is vegetarian"], why: "GFO is gluten free option. GF means it already is." },
@@ -51,6 +51,29 @@ export const HOUSE_QUESTIONS: Fixed[] = [
   { id: "steak", prompt: "A guest orders the Steak & Frites. What do you always ask?", right: "How they would like it cooked", wrong: ["If they want it gluten free", "If they want bread", "Nothing"], why: "Always ask how they want the steak cooked." },
 ]
 
+/**
+ * Swaps and special diets (Chloe, 15 and 16 Dec 2026). The questions front
+ * of house kept taking to the chefs. Two of these are in every quiz, and
+ * the tests hold each one to the dish card it is about.
+ */
+export const RULE_QUESTIONS: Fixed[] = [
+  { id: "steak-salad", prompt: "A guest wants salad instead of fries on the Steak & Frites. What do you say?", right: "Yes, no charge", wrong: ["Yes, for $2 more", "No, the plate comes as it is", "Yes, for $5 more"], why: "Steak & Frites: salad instead of fries, no charge." },
+  { id: "burger-salad", prompt: "A guest wants salad instead of fries on the Oklahoma Burger. What do you say?", right: "Yes, for $2 more", wrong: ["Yes, no charge", "No, the plate comes as it is", "Yes, for $5 more"], why: "Oklahoma Burger: salad instead of fries, +$2." },
+  { id: "prawn-fries", prompt: "A guest wants fries instead of the crisps on the Prawn Roll. What do you say?", right: "No swap, but they can add fries as a side", wrong: ["Yes, no charge", "Yes, for $2 more", "Go and ask the kitchen"], why: "Only the steak and the burger swap a side. Every other plate comes as it is. Add a side." },
+  { id: "off-menu", prompt: "A guest asks for roasted potatoes instead of fries. What do you say?", right: "Sorry, we don't do that. Offer something from the sides list", wrong: ["Go and ask the chef", "Yes, for $2 more", "Yes, no charge"], why: "If it is not on the menu the answer is no. Offer the sides list." },
+  { id: "wombok-swap", prompt: "A guest wants the Wombok Chicken Salad without chicken. What can you offer?", right: "Grilled halloumi instead", wrong: ["Sirloin for $3 more", "Seared tuna for $3 more", "Nothing, it cannot change"], why: "Halloumi instead of the chicken. Sirloin and tuna are upstairs only." },
+  { id: "benny-veg", prompt: "A vegetarian wants the Crumpet Benny. What do you say?", right: "No bacon or salmon, same price. Mushrooms or halloumi are a paid side", wrong: ["It cannot be vegetarian", "We swap the bacon for halloumi, no charge", "We swap the bacon for avo, no charge"], why: "No bacon or salmon, same price. Mushrooms or halloumi go on as a paid side." },
+  { id: "vegan-dish", prompt: "A vegan guest asks what they can have. Which dish is vegan as it comes?", right: "Avo Toast", wrong: ["Pea Fritters", "Miso Scramble", "Whipped Yoghurt & Poached Pear"], why: "The Avo Toast is vegan as it comes. The Acai is vegan without the meringue." },
+  { id: "acai-vegan", prompt: "A vegan guest wants the Acai. What do you say?", right: "Yes, without the meringue", wrong: ["Yes, as it comes", "No, it cannot be vegan", "Yes, without the banana"], why: "The meringue is egg. Leave it off and the Acai is vegan." },
+  { id: "lox-df", prompt: "A dairy free guest wants the Lox Bagel. What do you say?", right: "Yes, without the cream cheese", wrong: ["No, it cannot be dairy free", "Yes, as it comes", "Yes, on gluten free bread"], why: "The dairy is the herb cream cheese. Leave it off." },
+  { id: "eggs-df", prompt: "A dairy free guest orders Eggs Your Way. What changes?", right: "No butter on the toast", wrong: ["Nothing, it is already dairy free", "It cannot be dairy free", "Gluten free bread"], why: "The only dairy is the butter on the toast." },
+  { id: "fish-grilled", prompt: "A gluten free guest asks for the Fish & Chips with the fish grilled. What do you say?", right: "Sorry, no. Offer the Grilled Barramundi without the roti", wrong: ["Yes, no charge", "Yes, for $2 more", "Go and ask the kitchen"], why: "We don't grill the fish instead. The Grilled Barramundi is gluten free without the roti." },
+  { id: "fritters-gf", prompt: "A guest asks if the Pea Fritters are gluten free. What do you say?", right: "Yes, as they come", wrong: ["Only without the sweet chilli sauce", "No, there is flour in them", "Only on gluten free bread"], why: "Gluten free flour in the fritter and tamari in the sweet chilli." },
+  { id: "burger-gf", prompt: "A gluten free guest wants the Oklahoma Burger. What do you say?", right: "Yes, on gluten free bread instead of the bun", wrong: ["No, it cannot be gluten free", "Yes, as it comes", "Yes, without the cheese"], why: "Gluten free bread instead of the seeded bun." },
+  { id: "nicoise-veg", prompt: "A vegetarian wants the Niçoise with halloumi. What must you tell them?", right: "The dressing has anchovy. We can do lemon dressing instead", wrong: ["Nothing, halloumi makes it vegetarian", "It cannot be vegetarian", "The potatoes are cooked in butter"], why: "Tell them the dressing has anchovy. If that is a no, lemon dressing instead." },
+  { id: "card-no", prompt: "The card says No for gluten free. The guest asks if the kitchen can do it anyway. What do you do?", right: "It is a no. Offer a dish the card says Yes or Can be for", wrong: ["Go and ask the chef", "Say yes and tell the kitchen", "Tell them to order it and see"], why: "If the card says No, it is a no. Offer a dish that says Yes or Can be." },
+]
+
 const PLACE_DECOYS = ["Thailand", "Tasmania", "Vietnam", "Western Australia", "Norway"]
 
 const ALLERGY_WORD: Partial<Record<Allergen, string>> = {
@@ -62,6 +85,28 @@ const ALLERGY_WORD: Partial<Record<Allergen, string>> = {
 }
 
 const GF_OPTIONS = ["It is already gluten free", "Yes, ask for the gluten free option", "No"]
+
+/** The same three answers for vegetarian, vegan and dairy free. */
+export const dietOptions = (k: DietKey) => [`It is already ${DIET_NAME[k].toLowerCase()}`, "Yes, with a change", "No"]
+const DIET_ANSWER = { yes: 0, can: 1, no: 2 } as const
+
+/**
+ * Dish and diet pairs worth asking: every Yes and Can be, and a No only
+ * where the card gives the reason (the cream in the Miso Scramble). Gluten
+ * free has its own question. Kids boards and the Roti Canai's V are left out.
+ */
+export function dietPairs(items: MenuItem[] = ITEMS): { item: MenuItem; key: DietKey }[] {
+  const out: { item: MenuItem; key: DietKey }[] = []
+  for (const item of items) {
+    if (item.section === "Kids") continue
+    for (const key of ["V", "VE", "DF"] as DietKey[]) {
+      if (key === "V" && V_AS_PRINTED.includes(item.slug)) continue
+      const c = item.can[key]
+      if (c.is !== "no" || (key === "DF" && c.how)) out.push({ item, key })
+    }
+  }
+  return out
+}
 
 /** Small seeded generator (mulberry32). Same seed, same quiz. */
 export function rng(seed: number): () => number {
@@ -97,18 +142,19 @@ function ask(id: string, prompt: string, right: string, wrong: string[], why: st
 const food = (offer: string) => offer.replace(/\s*\+?\$.*$/, "").trim().toLowerCase().split(" ").pop()!.replace(/s$/, "")
 
 /**
- * The gluten free question is only asked where the menu tag and the card say
- * the same thing: tagged GF, tagged GFO, or gluten on the card with no gluten
- * free swap offered. A dish with no tag and no gluten is left out.
+ * The gluten free question follows the card's own answer, and is only asked
+ * where that answer and the allergens agree: Yes with no gluten listed, Can
+ * be or No with gluten listed. Disputed menu tags and kids boards are left out.
  */
 function gfAnswer(i: MenuItem): 0 | 1 | 2 | null {
   const gluten = i.contains.includes("GLUTEN") || i.contains.includes("WHEAT")
   if (MENU_TAG_DISPUTED.includes(i.slug) || i.section === "Kids") return null
-  if (i.diet.includes("GF")) return gluten ? null : 0
-  if (i.diet.includes("GFO")) return gluten ? 1 : null
-  if (!gluten || /gluten free/i.test(i.swap ?? "")) return null
-  return 2
+  if (i.can.GF.is === "yes") return gluten ? null : 0
+  return gluten ? (i.can.GF.is === "can" ? 1 : 2) : null
 }
+
+/** Everything the card says is on or can go on the plate. */
+const plateText = (i: MenuItem) => [i.say, i.swap ?? "", ...Object.values(i.can).map((c) => c.how ?? "")].join(" ")
 
 function mentions(item: MenuItem, a: Allergen): boolean {
   return item.contains.includes(a) || !!item.optional?.some((o) => o.allergen === a)
@@ -118,7 +164,10 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
   const rand = rng(seed)
   const out: Question[] = []
 
-  for (const f of shuffled(HOUSE_QUESTIONS, rand).slice(0, 4)) {
+  for (const f of shuffled(RULE_QUESTIONS, rand).slice(0, 2)) {
+    out.push(ask(`rule:${f.id}`, f.prompt, f.right, f.wrong, f.why, rand))
+  }
+  for (const f of shuffled(HOUSE_QUESTIONS, rand).slice(0, 2)) {
     out.push(ask(`house:${f.id}`, f.prompt, f.right, f.wrong, f.why, rand))
   }
 
@@ -133,7 +182,7 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
   for (const i of shuffled(items.filter((x) => x.add.length > 0), rand).slice(0, 2)) {
     const mine = new Set(i.add.map(food))
     // A food already on the plate (the Benny's salmon or bacon) is not a wrong answer either.
-    const onPlate = (a: string) => new RegExp(`\\b${food(a).replace(/[^a-z]/g, "")}`, "i").test(`${i.say} ${i.swap ?? ""}`)
+    const onPlate = (a: string) => new RegExp(`\\b${food(a).replace(/[^a-z]/g, "")}`, "i").test(plateText(i))
     const wrong = shuffled(allAdds.filter((a) => !mine.has(food(a)) && !onPlate(a)), rand)
     const seen = new Set<string>()
     const distinct = wrong.filter((w) => (seen.has(food(w)) ? false : (seen.add(food(w)), true)))
@@ -141,17 +190,23 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
   }
 
   const barDrinks = DRINKS.filter((d) => d.kind === "wine" || d.kind === "beer" || d.kind === "cocktail").map((d) => d.name)
-  for (const i of shuffled(items.filter((x) => x.drink.bar), rand).slice(0, 2)) {
+  for (const i of shuffled(items.filter((x) => x.drink.bar), rand).slice(0, 1)) {
     const wrong = shuffled(barDrinks.filter((d) => d !== i.drink.bar), rand)
     out.push(ask(`drink:${i.slug}`, `What is our drink pick with the ${i.name}?`, i.drink.bar!, wrong, `${i.drink.bar}. Without alcohol: ${i.drink.soft}.`, rand))
   }
 
   for (const i of shuffled(items.filter((x) => gfAnswer(x) !== null), rand).slice(0, 1)) {
     const answer = gfAnswer(i)!
-    const glutenIs = (i.where ?? "").split(/(?<=\.)\s+/).find((s) => /gluten/i.test(s))
-    const no = i.noSwap && /gluten/i.test(i.noSwap) ? i.noSwap : ["No gluten free option on the menu.", glutenIs].filter(Boolean).join(" ")
-    const why = answer === 0 ? "GF on the menu." : answer === 1 ? (i.swap ?? "GFO on the menu.") : no
+    const how = i.can.GF.how
+    const why = answer === 0 ? (how ?? "Gluten free as it comes.") : answer === 1 ? how! : `No gluten free version. ${how ?? "It has gluten."}`
     out.push({ id: `gf:${i.slug}`, prompt: `Can the ${i.name} be made gluten free?`, options: GF_OPTIONS, answer, why })
+  }
+
+  for (const { item, key } of shuffled(dietPairs(items), rand).slice(0, 1)) {
+    const c = item.can[key]
+    const name = DIET_NAME[key].toLowerCase()
+    const why = c.is === "yes" ? (c.how ?? `${DIET_NAME[key]} as it comes.`) : c.is === "can" ? c.how! : `No ${name} version. ${c.how ?? ""}`.trim()
+    out.push({ id: `diet:${key}:${item.slug}`, prompt: `A ${name} guest wants the ${item.name}. Can they have it?`, options: dietOptions(key), answer: DIET_ANSWER[c.is], why })
   }
 
   const allergens = shuffled(Object.keys(ALLERGY_WORD) as Allergen[], rand)

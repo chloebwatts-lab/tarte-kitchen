@@ -17,6 +17,14 @@
  *  - "sell" is the line said at the table. "know" is the short answer to
  *    what guests ask: how to say it, what a word means, raw, spicy.
  *  - Every drink named in "drink" must be in DRINKS (tested).
+ *  - "can" answers the four questions guests ask most (Chloe, 15 and 16 Dec
+ *    2026: front of house kept asking the chefs): vegetarian, vegan, gluten
+ *    free, dairy free. Each is Yes, Can be (and what changes) or No. Her
+ *    rule: staff offer what the menu marks, plus the few changes she has
+ *    said yes to here. Anything else is a No. The menu tags are worked out
+ *    from "can", so the two cannot disagree.
+ *  - "swap" and "noSwap" are the choices and plate swaps. SWAP_RULES are her
+ *    rules for the lot: nothing off menu, sides swap on two plates only.
  */
 
 export type Allergen =
@@ -43,14 +51,42 @@ export const MENU_LABEL: Record<MenuKey, string> = { restaurant: "Restaurant", c
 export type Section = "Starters" | "Brunch" | "Lunch" | "Kids" | "Dessert"
 export const SECTIONS: Section[] = ["Starters", "Brunch", "Lunch", "Kids", "Dessert"]
 
-export type Diet = "V" | "VO" | "GF" | "GFO" | "DF" | "DFO"
+export type Diet = "V" | "VO" | "VE" | "VEO" | "GF" | "GFO" | "DF" | "DFO"
 export const DIET_LABEL: Record<Diet, string> = {
   V: "Vegetarian",
   VO: "Vegetarian option",
+  VE: "Vegan",
+  VEO: "Vegan option",
   GF: "Gluten free",
   GFO: "Gluten free option",
   DF: "Dairy free",
   DFO: "Dairy free option",
+}
+
+/** The four questions guests ask about every dish. */
+export type DietKey = "V" | "VE" | "GF" | "DF"
+export const DIET_KEYS: DietKey[] = ["V", "VE", "GF", "DF"]
+export const DIET_NAME: Record<DietKey, string> = { V: "Vegetarian", VE: "Vegan", GF: "Gluten free", DF: "Dairy free" }
+
+/** Yes as it comes, can be with a change, or no. "how" is what changes, or why not. */
+export interface Can { is: "yes" | "can" | "no"; how?: string }
+export const CAN_WORD: Record<Can["is"], string> = { yes: "Yes", can: "Can be", no: "No" }
+const yes = (how?: string): Can => ({ is: "yes", how })
+const can = (how: string): Can => ({ is: "can", how })
+const no = (how?: string): Can => ({ is: "no", how })
+
+/** The menu tags for a dish, worked out from its four answers. */
+export function dietOf(c: Record<DietKey, Can>): Diet[] {
+  const out: Diet[] = []
+  const tag = (k: DietKey, on: Diet, option: Diet) => {
+    if (c[k].is === "yes") out.push(on)
+    else if (c[k].is === "can") out.push(option)
+  }
+  tag("V", "V", "VO")
+  tag("VE", "VE", "VEO")
+  tag("GF", "GF", "GFO")
+  tag("DF", "DF", "DFO")
+  return out
 }
 
 export interface MenuItem {
@@ -73,10 +109,13 @@ export interface MenuItem {
   origin?: { what: string; where: string }
   /** Short answers to what guests ask: how to say it, what a word means, raw, spicy. */
   know?: string[]
+  /** Vegetarian, vegan, gluten free, dairy free: yes, can be, or no. */
+  can: Record<DietKey, Can>
+  /** The menu tags, worked out from "can". */
   diet: Diet[]
-  /** What a guest can change. */
+  /** A choice the guest makes, or a swap we do. */
   swap?: string
-  /** What cannot change. */
+  /** What we do not change. */
   noSwap?: string
   /** Add-ons to offer, best one first. */
   add: string[]
@@ -150,7 +189,7 @@ export const HOUSE_FACTS: string[] = [
   "Coffee is Parallel Roasters. It is our own Tarte House Blend.",
   "Eggs and chicken are free range.",
   "Prawns are Mooloolaba king prawns. Barramundi is Coral Coast. Spanner crab is Queensland wild caught. Tuna is Australian yellowfin.",
-  "GFO means we can make it gluten free. DFO dairy free. VO vegetarian.",
+  "GFO on the menu means we can make it gluten free. DFO dairy free. VO vegetarian. The card says how.",
   "Bar opens at 10am. Happy hour is 2 to 3pm, cocktails $15.",
   "Afternoon menu is Monday to Friday 2 to 3pm. Weekends 3 to 4pm is snacks only. Desserts until sold out.",
   "Sundays have a 5% surcharge.",
@@ -158,10 +197,24 @@ export const HOUSE_FACTS: string[] = [
   "Coeliac or a serious allergy: one kitchen handles gluten, nuts, sesame, fish and shellfish, so we cannot promise no traces. Say so kindly.",
 ]
 
+/**
+ * Swaps and special diets (Chloe, 15 and 16 Dec 2026). Shown above the
+ * dishes and on the print-out, and asked in the quiz.
+ */
+export const SWAP_RULES: string[] = [
+  "Vegetarian, vegan, gluten free, dairy free: every card says Yes, Can be or No. That is the answer. No need to ask the kitchen.",
+  "If the card says No, it is a no. Offer a dish that says Yes or Can be.",
+  "Steak & Frites: salad instead of fries, no charge.",
+  "Oklahoma Burger: salad instead of fries, +$2.",
+  "Every other plate comes as it is. No swapping crisps, salad or fries. Add a side.",
+  "Not on the menu, like roasted potato, mash or steamed veg? Sorry, no. Offer the sides list.",
+  "Swap the protein on two salads only. Niçoise: sirloin +$3 or halloumi. Wombok salad: halloumi.",
+]
+
 /** How to use a card at the table. Shown above the dishes. */
 export const AT_THE_TABLE = "Every table: say what it is, say the Sell it line like you mean it, then offer one side and one drink."
 
-export const ITEMS: MenuItem[] = [
+const DISHES: Omit<MenuItem, "diet">[] = [
   // ───────── Starters ─────────
   {
     slug: "sourdough-hot-honey", name: "Sourdough & Hot Honey Butter", price: "$15.50", menus: ["restaurant"], section: "Starters", photo: "sourdough", afternoon: true,
@@ -172,7 +225,7 @@ export const ITEMS: MenuItem[] = [
       "Hot honey is honey with chilli and a little vinegar. Sweet first, then a gentle heat.",
       "Everything bagel seasoning is sesame, poppy seeds, garlic, onion, rosemary, salt and pepper.",
     ],
-    diet: [], noSwap: "No gluten free version.",
+    can: { V: yes(), VE: no("Butter and honey."), GF: no("The bread is the dish."), DF: no("The butter is the dish.") },
     add: ["Burrata $10", "Prosciutto $9"],
     drink: { bar: "Prosecco", soft: "Southern Iced Tea" },
     contains: ["GLUTEN", "WHEAT", "MILK", "SESAME"], allergenFrom: "card",
@@ -188,7 +241,7 @@ export const ITEMS: MenuItem[] = [
       "Crispy chilli is our own chilli oil with shallot, garlic, cinnamon and star anise.",
       "It comes without bread. Always offer the sourdough.",
     ],
-    diet: [], noSwap: "The burrata is the dish. No dairy free version.",
+    can: { V: yes(), VE: no("The burrata is the dish."), GF: yes("As it comes. The sourdough is an extra."), DF: no("The burrata is the dish.") },
     add: ["Fresh sourdough $5.50", "Prosciutto $9"],
     drink: { bar: "Rosé", soft: "Watermelon and mint juice" },
     contains: ["MILK", "SOY"], allergenFrom: "card",
@@ -204,7 +257,7 @@ export const ITEMS: MenuItem[] = [
       "Finocchiona (fin-ok-YOH-nah) is an Italian salami with fennel.",
       "Cornichons (KOR-nee-shon) are tiny tart French pickles.",
     ],
-    diet: [], noSwap: "Not gluten free.",
+    can: { V: no(), VE: no(), GF: no("It comes with sourdough. No gluten free version."), DF: no("Not marked dairy free on the menu, so don't promise it.") },
     add: ["Burrata $10", "Fresh sourdough $5.50"],
     drink: { bar: "Aperol Spritz", soft: "Old Fashioned Lemonade" },
     contains: ["GLUTEN", "WHEAT", "SESAME", "SULPHITE"], allergenFrom: "menu",
@@ -219,7 +272,8 @@ export const ITEMS: MenuItem[] = [
       "It is served raw, like a carpaccio. Say so before they order.",
       "No gluten and no dairy as it comes.",
     ],
-    diet: ["GF", "DF"], noSwap: "Served raw. It cannot be cooked.",
+    can: { V: no(), VE: no(), GF: yes(), DF: yes() },
+    noSwap: "Served raw. It cannot be cooked.",
     add: ["S&P crisps $4", "Fresh sourdough $5.50"],
     drink: { bar: "Prosecco", soft: "Watermelon and mint juice" },
     contains: ["FISH"], allergenFrom: "menu",
@@ -235,9 +289,9 @@ export const ITEMS: MenuItem[] = [
     know: [
       "Roti canai (ROH-tee cha-NAI) is a flaky Malaysian flatbread.",
       "The curry is coconut based with lemongrass, ginger and lime leaf.",
-      "Not vegetarian. There is fish sauce in the green curry.",
+      "The green curry has a little fish sauce. Tell a guest with a fish allergy, or one who asks.",
     ],
-    diet: [], noSwap: "No gluten free version. Not vegetarian: fish sauce in the curry.",
+    can: { V: yes(), VE: no("Eggs and dairy."), GF: no("The roti."), DF: no("Cream in the eggs, and the hash.") },
     add: ["Avo $6.50", "Grilled halloumi $8"],
     drink: { bar: "Grande Mimosa", soft: "Fresh orange juice" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "FISH", "SULPHITE"], allergenFrom: "card",
@@ -252,7 +306,8 @@ export const ITEMS: MenuItem[] = [
       "Miso hollandaise is classic hollandaise with white miso. Rich and savoury.",
       "Always ask: bacon or smoked salmon.",
     ],
-    diet: ["GFO"], swap: "Bacon or smoked salmon. Gluten free bread instead of the crumpet.",
+    can: { V: can("No bacon or salmon, same price. Mushrooms or halloumi are a paid side."), VE: no("Eggs and hollandaise."), GF: can("Gluten free bread instead of the crumpet."), DF: no("The hollandaise is butter.") },
+    swap: "Bacon or smoked salmon.",
     add: ["House potato hash $7.50", "Avo $6.50"],
     drink: { bar: "Grande Mimosa", soft: "Tarte House Blend coffee" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "SULPHITE"], optional: [{ allergen: "FISH", when: "with salmon" }], allergenFrom: "card",
@@ -267,7 +322,8 @@ export const ITEMS: MenuItem[] = [
       "Miso is a Japanese fermented soybean paste. It is whisked into the eggs.",
       "Togarashi (toh-gah-RAH-shee) is a Japanese chilli spice sprinkle.",
     ],
-    diet: ["GFO", "V"], swap: "Gluten free bread.", noSwap: "The miso is in the egg mix. It cannot come out.",
+    can: { V: yes(), VE: no("Eggs and cream."), GF: can("Gluten free bread."), DF: no("Cream is in the egg mix.") },
+    noSwap: "The miso is in the egg mix. It cannot come out.",
     add: ["House potato hash $7.50", "Double-smoked bacon $7", "Smoked salmon $9.50"],
     drink: { bar: "Breakfast Mary", soft: "Tarte House Blend coffee" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "SESAME"], allergenFrom: "card",
@@ -279,7 +335,8 @@ export const ITEMS: MenuItem[] = [
     sell: "A little of everything on one board, built your way. The one for the guest who cannot choose.",
     from: "Bagel, hash, pickles and jam all made here.",
     know: ["Always ask which one: hot smoked salmon (+$3), sautéed greens or prosciutto."],
-    diet: ["VO", "GFO"], swap: "Pick one: hot smoked salmon (+$3), sautéed greens or prosciutto. Gluten free bread.",
+    can: { V: can("Pick the sautéed greens."), VE: no("Eggs and goat's cream."), GF: can("Gluten free bread instead of the bagel."), DF: no("Goat's cream and the hash.") },
+    swap: "Pick one: hot smoked salmon (+$3), sautéed greens or prosciutto.",
     add: ["Hot smoked salmon +$3", "Grilled halloumi $8"],
     drink: { bar: "Prosecco", soft: "Fresh orange juice" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "SESAME", "SULPHITE"], optional: [{ allergen: "FISH", when: "with salmon" }], allergenFrom: "card",
@@ -291,7 +348,7 @@ export const ITEMS: MenuItem[] = [
     sell: "The showstopper. Vanilla bean custard torched to order so the top cracks like a crème brûlée. One for the table to share.",
     from: "Custard made here with real vanilla bean.",
     know: ["Say it krem broo-LAY. It means burnt cream."],
-    diet: [], noSwap: "No gluten free or dairy free version.",
+    can: { V: yes(), VE: no(), GF: no("Gluten is in the pancakes and the custard."), DF: no("Dairy is in the pancakes and the custard.") },
     add: ["Double-smoked bacon $7"],
     drink: { bar: "Maca Espresso", soft: "Crème brûlée cold foam coffee" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG"], allergenFrom: "card",
@@ -303,7 +360,8 @@ export const ITEMS: MenuItem[] = [
     sell: "A proper breakfast burrito. Bacon, fried eggs, crispy potato, melted cheese and guac, with as much heat as they like.",
     from: "Double-smoked streaky bacon. Free range eggs.",
     know: ["Ask how hot they like it. Jalapeños and hot sauce can come off."],
-    diet: [], swap: "No jalapeños or hot sauce for a mild one.", noSwap: "No gluten free wrap.",
+    can: { V: can("No bacon. Same price."), VE: no("Eggs and cheese."), GF: no("Flour tortilla. No gluten free wrap."), DF: no("The cheese and the hash.") },
+    swap: "No jalapeños or hot sauce for a mild one.",
     add: ["House potato hash $7.50", "Avo $6.50"],
     drink: { bar: "Balter Cerveza", soft: "Old Fashioned Lemonade" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG"], allergenFrom: "card",
@@ -314,7 +372,7 @@ export const ITEMS: MenuItem[] = [
     say: "Smoked salmon on our own bagel with herbed cream cheese, house pickles, pickled red onion and capers two ways.",
     sell: "A bagel we bake ourselves, piled with smoked salmon, herbed cream cheese and capers both fresh and crispy.",
     from: "Bagel baked by our bakery. Pickles made here.",
-    diet: ["GFO"], swap: "Gluten free bread instead of the bagel.",
+    can: { V: no(), VE: no(), GF: can("Gluten free bread instead of the bagel."), DF: can("No herbed cream cheese.") },
     add: ["Avo $6.50", "Poached or fried egg $4"],
     drink: { bar: "Prosecco", soft: "Fresh orange juice" },
     contains: ["GLUTEN", "WHEAT", "MILK", "SESAME", "FISH"], allergenFrom: "menu",
@@ -326,7 +384,8 @@ export const ITEMS: MenuItem[] = [
     sell: "Simple and done properly. Free range eggs on our own sourdough. Then build it with sides.",
     from: "Free range eggs. Our own sourdough.",
     know: ["Always ask: poached or fried, white or grain."],
-    diet: ["GFO", "V"], swap: "Poached or fried. White or grain. Gluten free bread.",
+    can: { V: yes(), VE: no("Eggs."), GF: can("Gluten free bread."), DF: can("No butter on the toast.") },
+    swap: "Poached or fried. White or grain.",
     add: ["Double-smoked bacon $7", "Avo $6.50", "House potato hash $7.50"],
     drink: { bar: "Grande Mimosa", soft: "Tarte House Blend coffee" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG"], allergenFrom: "card",
@@ -337,12 +396,12 @@ export const ITEMS: MenuItem[] = [
     say: "Avo on grain sourdough with fried shallots, fried garlic, spicy caramelised peanuts, coriander and spring onion.",
     sell: "Not your usual avo toast. Crunchy fried shallots and garlic, spicy caramelised peanuts and fresh herbs on our grain sourdough.",
     from: "Our own grain sourdough.",
-    know: ["It has peanuts. Say so every time."],
-    diet: ["V", "GFO", "DFO"], swap: "Gluten free bread. Dairy free on request.",
+    know: ["It has peanuts. Say so every time.", "Vegan as it comes."],
+    can: { V: yes(), VE: yes("Vegan as it comes."), GF: can("Gluten free bread."), DF: yes() },
     add: ["Poached or fried egg $4", "Miso scrambled eggs $5.50", "Smoked salmon $9.50"],
     drink: { bar: "Sauvignon Blanc", soft: "Green smoothie" },
-    contains: ["GLUTEN", "WHEAT", "MILK", "PEANUT"], allergenFrom: "menu",
-    where: "Gluten is the sourdough. Peanuts are the topping. For a dairy allergy, order it dairy free.",
+    contains: ["GLUTEN", "WHEAT", "PEANUT"], allergenFrom: "menu",
+    where: "Gluten is the sourdough. Peanuts are the topping. No dairy and no egg.",
   },
   {
     slug: "whipped-yoghurt-pear", name: "Whipped Yoghurt & Poached Pear", price: "$23.90", menus: ["restaurant", "cafe"], section: "Brunch",
@@ -350,7 +409,7 @@ export const ITEMS: MenuItem[] = [
     sell: "The light, fresh one. Silky whipped yoghurt, spiced poached pears and our own crunchy granola.",
     from: "Granola made here. Pears poached here.",
     know: ["The granola has nuts. Say so."],
-    diet: [], noSwap: "No dairy free version.",
+    can: { V: yes(), VE: no(), GF: no("The granola has gluten."), DF: no("It is yoghurt and mascarpone.") },
     add: [],
     drink: { bar: "Grande Mimosa", soft: "Fresh mint tea" },
     contains: ["GLUTEN", "MILK", "TREE_NUT", "SULPHITE"], allergenFrom: "card",
@@ -364,7 +423,7 @@ export const ITEMS: MenuItem[] = [
     sell: "A proper chicken sandwich. Juicy poached chicken, miso mayo and shards of crispy chicken skin for crunch, on our own sourdough.",
     from: "Free range chicken, poached here. Our own sourdough.",
     know: ["Dairy free as it comes."],
-    diet: ["DF", "GFO"], swap: "Gluten free bread.",
+    can: { V: no(), VE: no(), GF: can("Gluten free bread."), DF: yes() },
     add: ["Fries $10", "Avo $6.50"],
     drink: { bar: "Chardonnay", soft: "Southern Iced Tea" },
     contains: ["GLUTEN", "WHEAT", "EGG", "SOY", "SULPHITE"], allergenFrom: "card",
@@ -379,7 +438,8 @@ export const ITEMS: MenuItem[] = [
       "Milanese (mil-ah-NAY-zeh) is a thin crumbed cutlet, Milan style.",
       "Amazu (ah-MAH-zoo) is a sweet rice vinegar dressing.",
     ],
-    diet: [], noSwap: "The crumb has gluten. No gluten free version.",
+    can: { V: no(), VE: no(), GF: no("The crumb has gluten."), DF: no("Butter, and milk in the crumbing.") },
+    noSwap: "No fries instead of the salad. Add side fries for $5.",
     add: ["Side fries $5", "Fried egg $4"],
     drink: { bar: "Peroni", soft: "Old Fashioned Lemonade" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SULPHITE"], allergenFrom: "card",
@@ -394,7 +454,7 @@ export const ITEMS: MenuItem[] = [
       "Gurnard is a sweet, firm white fish.",
       "Amazu (ah-MAH-zoo) is a sweet rice vinegar dressing. Ours has green pepper.",
     ],
-    diet: ["DF"], noSwap: "The batter has gluten. No gluten free version.",
+    can: { V: no(), VE: no(), GF: no("Tempura batter. We don't grill it instead."), DF: yes() },
     add: ["Miso mayo $3.50", "Broccolini and asparagus $9.50"],
     drink: { bar: "Stone & Wood Pacific Ale", soft: "Old Fashioned Lemonade" },
     contains: ["GLUTEN", "WHEAT", "FISH"], allergenFrom: "menu",
@@ -406,7 +466,8 @@ export const ITEMS: MenuItem[] = [
     sell: "Our take on a lobster roll, with local king prawns. Generous, buttery, a little spice from the Old Bay. The treat lunch.",
     from: "King prawns from Mooloolaba, Queensland.", origin: { what: "the prawns in the Prawn Roll", where: "Mooloolaba, Queensland" },
     know: ["Old Bay is the classic American seafood spice: celery salt, paprika and pepper."],
-    diet: ["GFO"], swap: "Gluten free bread instead of the brioche.",
+    can: { V: no(), VE: no(), GF: can("Gluten free bread instead of the brioche."), DF: no("Garlic butter and the brioche.") },
+    noSwap: "No fries instead of the crisps. Add fries as a side.",
     add: ["Fries $10", "Fresh green salad $9"],
     drink: { bar: "Sauvignon Blanc", soft: "Arnold Palmer" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SESAME", "CRUSTACEAN"], allergenFrom: "menu",
@@ -422,7 +483,8 @@ export const ITEMS: MenuItem[] = [
       "Aegean is ih-JEE-un, the sea between Greece and Türkiye.",
       "The tuna is seared rare, pink in the middle. Tell the guest.",
     ],
-    diet: [], swap: "Sirloin instead of tuna (+$3), or grilled halloumi. Poached chicken on the afternoon menu.", noSwap: "The dressing has anchovy.",
+    can: { V: can("Halloumi instead of tuna. Tell them the dressing has anchovy. If that is a no, lemon dressing instead."), VE: no(), GF: yes(), DF: yes("With tuna or sirloin. Not with halloumi.") },
+    swap: "Sirloin instead of tuna (+$3), or grilled halloumi. Poached chicken on the afternoon menu. Lemon dressing instead of the anchovy one.",
     add: ["Poached or fried egg $4", "Avo $6.50"],
     drink: { bar: "Rosé", soft: "Watermelon and mint juice" },
     contains: ["SESAME", "FISH", "SULPHITE"], optional: [{ allergen: "MILK", when: "with halloumi" }], allergenFrom: "card",
@@ -437,7 +499,7 @@ export const ITEMS: MenuItem[] = [
       "The broth is coconut based with lemongrass, ginger and lime leaf.",
       "The roti is for the broth. Tell them to dip it.",
     ],
-    diet: ["GFO"], swap: "Gluten free without the roti.",
+    can: { V: no(), VE: no(), GF: can("Without the roti."), DF: no("Not marked dairy free on the menu, so don't promise it.") },
     add: ["Broccolini and asparagus $9.50", "Fries $10"],
     drink: { bar: "Sauvignon Blanc", soft: "Cloudy apple juice" },
     contains: ["GLUTEN", "WHEAT", "SOY", "FISH", "SULPHITE"], allergenFrom: "menu",
@@ -453,7 +515,8 @@ export const ITEMS: MenuItem[] = [
       "L'entrecôte (lon-truh-COAT) is the famous Paris steak sauce: butter, herbs, mustard and capers.",
       "Chimichurri (chim-ee-CHOO-ree) is a fresh parsley, garlic and oil sauce from Argentina.",
     ],
-    diet: ["GFO"], swap: "Sauce on the side. Gluten free without the L'entrecôte sauce and mustard butter. Chimichurri stays.",
+    can: { V: no(), VE: no(), GF: can("No L'entrecôte sauce and no mustard butter. Chimichurri stays."), DF: no("The L'entrecôte sauce and the mustard butter are butter.") },
+    swap: "Salad instead of fries, no charge. Sauce on the side.",
     add: ["Side green salad $5", "Fried egg $4", "Exotic mushrooms $7.50"],
     drink: { bar: "Rosé", soft: "Arnold Palmer" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "FISH", "SULPHITE"], allergenFrom: "card",
@@ -468,7 +531,8 @@ export const ITEMS: MenuItem[] = [
       "Real picked crab, not crab stick.",
       "A little chilli from the oil. Less on request.",
     ],
-    diet: ["DFO"], swap: "Dairy free on request. Less chilli on request.", noSwap: "No gluten free pasta.",
+    can: { V: no(), VE: no(), GF: no("No gluten free pasta."), DF: can("No butter.") },
+    swap: "Less chilli on request.",
     add: ["Fresh sourdough $5.50", "Fresh green salad $9"],
     drink: { bar: "Chardonnay", soft: "Old Fashioned Lemonade" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "CRUSTACEAN", "SULPHITE"], allergenFrom: "card",
@@ -480,11 +544,12 @@ export const ITEMS: MenuItem[] = [
     sell: "Our vegetarian favourite. Golden pea and halloumi fritters, a crunchy salad and a sweet chilli sauce we make ourselves.",
     from: "Fritters and sweet chilli sauce made here.",
     know: ["The sweet chilli sauce is made here and has a little heat."],
-    diet: ["V"], noSwap: "Halloumi is in the fritter, so no dairy free version. Not gluten free.",
+    can: { V: yes(), VE: no("Halloumi and egg are in the fritter."), GF: yes("Gluten free flour in the fritter, tamari in the sweet chilli."), DF: no("Halloumi is in the fritter.") },
+    noSwap: "No fries instead of the salad. Add a side.",
     add: ["Poached or fried egg $4", "Avo $6.50", "Smoked salmon $9.50"],
     drink: { bar: "Sauvignon Blanc", soft: "Watermelon and mint juice" },
-    contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "SULPHITE"], allergenFrom: "card",
-    where: "Dairy and egg are in the fritter. Gluten and soy are the soy sauce in the sweet chilli.",
+    contains: ["MILK", "EGG", "SOY", "SULPHITE"], allergenFrom: "card",
+    where: "Dairy and egg are in the fritter. Soy is the tamari in the sweet chilli. No gluten.",
   },
 
   // ───────── Kids ─────────
@@ -492,7 +557,8 @@ export const ITEMS: MenuItem[] = [
     slug: "kids-lunch-board", name: "Kids Lunch Board", price: "$21", menus: ["restaurant"], section: "Kids", afternoon: true,
     say: "Fish and chips or butter and cheese pasta, with a fresh juice and a mini choc chip cookie.",
     sell: "Juice and a mini choc chip cookie are included. Parents love hearing that.",
-    diet: [], swap: "Fish and chips or pasta.",
+    can: { V: can("Pick the pasta."), VE: no(), GF: no("Batter, pasta and the cookie."), DF: no("The pasta and the cookie.") },
+    swap: "Fish and chips or pasta.",
     add: [],
     drink: { soft: "Cloudy apple juice" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY"], optional: [{ allergen: "FISH", when: "with fish and chips" }], allergenFrom: "menu",
@@ -501,7 +567,8 @@ export const ITEMS: MenuItem[] = [
     slug: "kids-breakfast-board", name: "Kids Breakfast Board", price: "$20", menus: ["restaurant"], section: "Kids",
     say: "Fried or scrambled eggs on toast, with a fresh juice and a mini choc chip cookie.",
     sell: "Eggs their way on toast, with a juice and a mini cookie included.",
-    diet: [], swap: "Fried or scrambled.",
+    can: { V: yes(), VE: no(), GF: no("The toast and the cookie."), DF: no("Butter and the cookie.") },
+    swap: "Fried or scrambled.",
     add: [],
     drink: { soft: "Fresh orange juice" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY"], allergenFrom: "menu",
@@ -514,7 +581,8 @@ export const ITEMS: MenuItem[] = [
     sell: "Baked to order and served warm in the skillet, gooey in the middle. Order it early so it lands with the coffees.",
     from: "Baked to order by us.",
     know: ["It is baked to order, so it takes a little while. Tell the table."],
-    diet: [], swap: "Crème fraîche or ice cream. Make it pistachio for $2.",
+    can: { V: yes(), VE: no(), GF: no("The cookie."), DF: no("The cookie, and the cream or ice cream.") },
+    swap: "Crème fraîche or ice cream. Make it pistachio for $2.",
     add: ["Make it pistachio +$2"],
     drink: { bar: "Maca Espresso", soft: "Parisian Hot Chocolate" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY"], optional: [{ allergen: "TREE_NUT", when: "with pistachio" }], allergenFrom: "card",
@@ -525,11 +593,11 @@ export const ITEMS: MenuItem[] = [
     say: "New York style baked ricotta cheesecake with a torched crème brûlée top.",
     sell: "Baked ricotta cheesecake with a torched crème brûlée top that cracks under the spoon.",
     from: "Made by our pastry team.",
-    diet: [], noSwap: "Not gluten free. The recipe has a biscuit base.",
+    can: { V: yes(), VE: no(), GF: yes(), DF: no("It is cheesecake.") },
     add: [],
     drink: { bar: "Prosecco", soft: "Tarte House Blend coffee" },
-    contains: ["GLUTEN", "WHEAT", "MILK", "EGG"], allergenFrom: "card",
-    where: "Gluten is the biscuit base. Dairy and egg are the filling.",
+    contains: ["MILK", "EGG"], allergenFrom: "menu",
+    where: "Dairy and egg are the filling. No gluten.",
   },
   {
     slug: "key-lime-pie", name: "Key Lime Pie", price: "$12.90", menus: ["restaurant"], section: "Dessert", afternoon: true,
@@ -537,7 +605,7 @@ export const ITEMS: MenuItem[] = [
     sell: "Sharp, fresh and creamy. The one to offer after a big lunch.",
     from: "Made by our pastry team.",
     know: ["Key lime pie is an American classic from Florida. Tart lime curd on a biscuit base."],
-    diet: [],
+    can: { V: yes(), VE: no(), GF: no("Biscuit base."), DF: no("Cream and curd.") },
     add: [],
     drink: { bar: "Margarita", soft: "Southern Iced Tea" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG"], allergenFrom: "menu",
@@ -551,7 +619,8 @@ export const ITEMS: MenuItem[] = [
     sell: "Sweet, salty and a little spicy. Maple bacon and hot honey on our own everything bagel.",
     from: "Bagel baked by our bakery. Hot honey made here.",
     know: ["Hot honey is honey with chilli. Sweet first, then a gentle heat."],
-    diet: ["GFO"], swap: "Gluten free bread instead of the bagel, and no mustard butter.",
+    can: { V: no(), VE: no(), GF: can("Gluten free bread instead of the bagel, and no mustard butter."), DF: no("Cream cheese, and cream in the egg.") },
+    noSwap: "No fries instead of the crisps. Add a side.",
     add: ["House potato hash $7.50", "Avo $6.50"],
     drink: { bar: "Breakfast Mary", soft: "Tarte House Blend coffee" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "SESAME"], allergenFrom: "card",
@@ -563,11 +632,12 @@ export const ITEMS: MenuItem[] = [
     sell: "The classic bacon, egg and cheese, done our way with gochujang mayo and our own BBQ sauce. Hungry? Make it a double.",
     from: "Bagel, pickles and BBQ sauce all made here.",
     know: ["Gochujang (GO-choo-jang) is a Korean chilli paste. It gives the mayo a gentle heat."],
-    diet: ["GFO"], swap: "Gluten free bread instead of the bagel, and no BBQ sauce.",
+    can: { V: no(), VE: no(), GF: can("Gluten free bread instead of the bagel."), DF: no("The cheese.") },
+    noSwap: "No fries instead of the crisps. Add a side.",
     add: ["Make it a double $8", "House potato hash $7.50"],
     drink: { bar: "Breakfast Mary", soft: "Tarte House Blend coffee" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "SESAME", "FISH", "SULPHITE"], allergenFrom: "card",
-    where: "Gluten and sesame are the bagel. Our BBQ sauce has soy sauce (gluten) and Worcestershire (fish).",
+    where: "Gluten and sesame are the bagel. Dairy is the cheese. Our BBQ sauce has Worcestershire (fish) and tamari (soy).",
   },
   {
     slug: "guzzy-burrito", name: "Guzzy Burrito", price: "$23.50", menus: ["cafe"], section: "Brunch", photo: "guzzy-burrito",
@@ -578,7 +648,7 @@ export const ITEMS: MenuItem[] = [
       "It has a kick: jalapeño salsa and spicy BBQ sauce.",
       "Pico de gallo (PEE-ko de GUY-oh) is fresh chopped tomato salsa.",
     ],
-    diet: [], noSwap: "No gluten free wrap.",
+    can: { V: no(), VE: no(), GF: no("Flour tortilla. No gluten free wrap."), DF: no("Cheese, eggs and hash.") },
     add: ["House potato hash $7.50", "Avo $6.50"],
     drink: { bar: "Balter Cerveza", soft: "Old Fashioned Lemonade" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "FISH", "SULPHITE"], allergenFrom: "card",
@@ -590,7 +660,8 @@ export const ITEMS: MenuItem[] = [
     sell: "The New York classic on a bagel we bake ourselves. Smoked salmon, herb cream cheese, capers and pickled onion.",
     from: "Bagel baked by our bakery.",
     know: ["Lox is the New York word for cured salmon."],
-    diet: ["GFO"], swap: "Gluten free bread instead of the bagel.",
+    can: { V: no(), VE: no(), GF: can("Gluten free bread instead of the bagel."), DF: can("No herb cream cheese.") },
+    noSwap: "No fries instead of the crisps. Add a side.",
     add: ["Avo $6.50", "Poached or fried egg $4"],
     drink: { bar: "Prosecco", soft: "Fresh orange juice" },
     contains: ["GLUTEN", "WHEAT", "MILK", "SESAME", "FISH"], allergenFrom: "menu",
@@ -602,11 +673,11 @@ export const ITEMS: MenuItem[] = [
     sell: "The grab and go hero. Bacon, fried egg and red cheddar on a soft milk bun with our own BBQ sauce. Add a coffee.",
     from: "Double-smoked streaky bacon. Free range egg.",
     know: ["Gochujang (GO-choo-jang) is a Korean chilli paste. It gives the mayo a gentle heat."],
-    diet: ["GFO"], swap: "Gluten free bread instead of the bun, and no BBQ sauce.",
+    can: { V: no(), VE: no(), GF: can("Gluten free bread instead of the bun."), DF: no("The cheddar and the milk bun.") },
     add: ["Make it a double $8", "House potato hash $7.50"],
     drink: { soft: "Tarte House Blend coffee" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "FISH", "SULPHITE"], allergenFrom: "card",
-    where: "Gluten, dairy and egg are in the milk bun. Our BBQ sauce has soy sauce (gluten) and Worcestershire (fish).",
+    where: "Gluten, dairy and egg are in the milk bun. Our BBQ sauce has Worcestershire (fish) and tamari (soy).",
   },
   {
     slug: "chilli-benny", name: "Chilli Benny", price: "$24.90 bacon · $26.90 salmon", menus: ["cafe"], section: "Brunch",
@@ -617,7 +688,8 @@ export const ITEMS: MenuItem[] = [
       "Crispy chilli is our own chilli oil with shallot and garlic.",
       "Always ask: bacon or smoked salmon.",
     ],
-    diet: ["GFO"], swap: "Bacon or smoked salmon. Gluten free bread.",
+    can: { V: can("No bacon or salmon, same price. Mushrooms or halloumi are a paid side."), VE: no("Eggs and hollandaise."), GF: can("Gluten free bread."), DF: no("The hollandaise is butter.") },
+    swap: "Bacon or smoked salmon.",
     add: ["House potato hash $7.50", "Avo $6.50"],
     drink: { bar: "Grande Mimosa", soft: "Tarte House Blend coffee" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "SULPHITE"], optional: [{ allergen: "FISH", when: "with salmon" }], allergenFrom: "card",
@@ -631,8 +703,9 @@ export const ITEMS: MenuItem[] = [
     know: [
       "Say it ah-sigh-EE.",
       "It has nuts in the praline and the granola. Say so.",
+      "Vegan without the meringue.",
     ],
-    diet: ["V", "GFO"], swap: "Gluten free without the granola.",
+    can: { V: yes(), VE: can("No meringue."), GF: no("The granola has gluten."), DF: yes() },
     add: ["Peanut butter $2", "Nutella $3"],
     drink: { soft: "Fresh mint tea" },
     contains: ["GLUTEN", "EGG", "TREE_NUT", "SULPHITE"], optional: [{ allergen: "PEANUT", when: "with peanut butter" }], allergenFrom: "card",
@@ -643,7 +716,7 @@ export const ITEMS: MenuItem[] = [
     say: "Poached free range chicken, cranberry sauce, potato hash, pickles, miso mayo and watercress on soft scotch loaf.",
     sell: "Christmas lunch in a sandwich. Poached chicken, cranberry, crispy hash and miso mayo on soft scotch loaf. Only here for the season.",
     from: "Chicken poached here. Hash and pickles made here.",
-    diet: ["GFO"], swap: "Gluten free bread.",
+    can: { V: no(), VE: no(), GF: can("Gluten free bread."), DF: no("Dairy is in the hash.") },
     add: ["Fries $10", "Avo $6.50"],
     drink: { bar: "Prosecco", soft: "Arnold Palmer" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "SULPHITE"], allergenFrom: "menu",
@@ -658,7 +731,8 @@ export const ITEMS: MenuItem[] = [
       "Oklahoma style means the onions are smashed into the patty as it cooks.",
       "The jam has jalapeño. A little heat.",
     ],
-    diet: [], noSwap: "No gluten free bun.",
+    can: { V: no(), VE: no(), GF: can("Gluten free bread instead of the bun."), DF: no("The cheddar, and butter in the jam.") },
+    swap: "Salad instead of fries, +$2.",
     add: ["Make it a double $8", "Miso mayo $3.50"],
     drink: { bar: "Stone & Wood Pacific Ale", soft: "Custard shake" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "SESAME", "SULPHITE"], allergenFrom: "card",
@@ -669,11 +743,11 @@ export const ITEMS: MenuItem[] = [
     say: "Double-smoked bacon, tomato, baby gem, miso mayo and our bacon, onion and jalapeño jam on fresh sourdough.",
     sell: "A BLT with more going on. Double-smoked bacon, miso mayo and our bacon and jalapeño jam on fresh sourdough.",
     from: "Double-smoked streaky bacon. Our own sourdough.",
-    diet: ["GFO"], swap: "Gluten free bread.",
+    can: { V: no(), VE: no(), GF: can("Gluten free bread."), DF: can("No butter and no bacon jam.") },
     add: ["Avo $4.50", "Double bacon $7"],
     drink: { bar: "Great Northern Super Crisp", soft: "Southern Iced Tea" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "SULPHITE"], allergenFrom: "card",
-    where: "Gluten is the sourdough. Egg and soy are the miso mayo. Dairy is the butter.",
+    where: "Gluten is the sourdough. Egg and soy are the miso mayo. Dairy is the butter on the bread and in the bacon jam.",
   },
   {
     slug: "wombok-chicken-salad", name: "Chopped Wombok Chicken Salad", price: "$22.90", menus: ["cafe"], section: "Lunch", photo: "wombok-salad",
@@ -681,20 +755,34 @@ export const ITEMS: MenuItem[] = [
     sell: "Fresh, crunchy and full of herbs. Miso poached chicken, crispy wonton and a sesame citrus dressing. The light lunch that still fills you up.",
     from: "Free range chicken, poached here. Dressing made here.",
     know: ["Wombok is Chinese cabbage. Light and crunchy."],
-    diet: ["DF"], noSwap: "Not gluten free: crispy wonton, and soy sauce in the dressing.",
+    can: { V: can("Halloumi instead of the chicken."), VE: no(), GF: can("No crispy wonton."), DF: yes("With the chicken. Not with halloumi.") },
+    swap: "Halloumi instead of the chicken. That is the only swap downstairs.",
     add: ["Avo $6.50", "Grilled halloumi $8"],
     drink: { bar: "Sauvignon Blanc", soft: "Watermelon and mint juice" },
-    contains: ["GLUTEN", "WHEAT", "SOY", "SESAME", "SULPHITE"], allergenFrom: "card",
-    where: "Gluten is the wonton and the soy sauce in the dressing. Sesame is the dressing.",
+    contains: ["GLUTEN", "WHEAT", "SOY", "SESAME", "SULPHITE"], optional: [{ allergen: "MILK", when: "with halloumi" }], allergenFrom: "card",
+    where: "Gluten is the crispy wonton. Soy is the tamari and miso in the dressing. Sesame is the dressing.",
   },
 ]
 
+export const ITEMS: MenuItem[] = DISHES.map((i) => ({ ...i, diet: dietOf(i.can) }))
+
 /**
- * Dishes where the printed menu's gluten free tag and the recipe card
- * disagree (14 Dec 2026). The guide follows the card. The quiz leaves these
- * out of its gluten free question until Chloe settles the menu wording.
+ * Dishes the printed menu calls gluten free as they come, where the guide
+ * says only with a change (16 Dec 2026). Steak & Frites: Chloe was not sure
+ * which BBQ sauce goes in the L'entrecôte sauce, and the mustard butter card
+ * lists flour, so both come off. Wombok salad: the crispy wonton comes off.
+ * The quiz leaves these out of its gluten free question. Pea Fritters and
+ * the cheesecake were on this list until Chloe settled them: gluten free
+ * flour and tamari in the fritters, and the cheesecake is gluten free.
  */
-export const MENU_TAG_DISPUTED: string[] = ["pea-fritters", "steak-frites", "creme-brulee-cheesecake", "wombok-chicken-salad"]
+export const MENU_TAG_DISPUTED: string[] = ["steak-frites", "wombok-chicken-salad"]
+
+/**
+ * Marked V on the printed menu although the recipe card has fish sauce in
+ * the green curry. Chloe, 16 Dec 2026: "Just leave it V". The fish stays on
+ * the allergy line, and the card tells staff to say so to anyone who asks.
+ */
+export const V_AS_PRINTED: string[] = ["roti-canai"]
 
 export function itemsFor(menu: MenuKey): MenuItem[] {
   return ITEMS.filter((i) => i.menus.includes(menu))
