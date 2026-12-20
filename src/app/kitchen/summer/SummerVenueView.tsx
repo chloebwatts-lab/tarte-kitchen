@@ -1,5 +1,6 @@
 import { db } from "@/lib/db"
 import { KitchenBreadcrumb } from "@/components/kitchen/KitchenBreadcrumb"
+import { SpendCapPanel } from "./SpendCapPanel"
 import { parseSummerPlan, sectionsFor, SUMMER_PAGE_TITLE, SUMMER_PLAN_SETTING_KEY, type Block, type Cell, type RowTone, type SummerAccess, type SummerPage } from "@/lib/summer/plan"
 
 /**
@@ -25,6 +26,10 @@ export async function SummerVenueView({ page, access }: { page: SummerPage; acce
         </h1>
         {!many && sections[0]?.sub ? <p className="mt-2 text-[18px] text-[var(--tk-ink-soft)]">{sections[0].sub}</p> : null}
       </div>
+
+      {/* Currumbin's spend caps with the live count beside them: Jose's kitchen page and Jess's pastry page. */}
+      {page === "BEACH_HOUSE" ? <SpendCapPanel section="KITCHEN" /> : null}
+      {page === "PASTRY" ? <SpendCapPanel section="PASTRY" /> : null}
 
       {sections.length === 0 ? (
         <p className="rounded-[14px] border border-[var(--tk-line)] bg-[var(--tk-card)] p-4 text-[17px] text-[var(--tk-ink-soft)]">No plan here yet.</p>
