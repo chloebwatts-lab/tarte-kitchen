@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { capRows, dollars, parseSpendCaps, sectionOfSupplier, todayAest, weekSpan } from "./spend-caps"
+import { capRows, capSectionsFor, dollars, parseSpendCaps, sectionOfSupplier, todayAest, weekSpan } from "./spend-caps"
 
 const raw = JSON.stringify({
   weeks: [
@@ -72,4 +72,11 @@ test("weekSpan and dollars read plainly", () => {
   assert.equal(weekSpan("2026-12-30"), "Wed 30 Dec to Tue 5 Jan")
   assert.equal(dollars(24200), "$24,200")
   assert.equal(dollars(-149.6), "$150")
+})
+
+test("capSectionsFor: owners both, Jose kitchen, Jess pastry, anyone else nothing", () => {
+  assert.deepEqual(capSectionsFor({ owner: true, currumbin: true, pastry: true }), ["KITCHEN", "PASTRY"])
+  assert.deepEqual(capSectionsFor({ owner: false, currumbin: true, pastry: false }), ["KITCHEN"])
+  assert.deepEqual(capSectionsFor({ owner: false, currumbin: false, pastry: true }), ["PASTRY"])
+  assert.deepEqual(capSectionsFor({ owner: false, currumbin: false }), [])
 })

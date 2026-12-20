@@ -21,6 +21,24 @@ export const SPEND_CAPS_SETTING_KEY = "summerSpendCaps"
 
 export type CapSection = "KITCHEN" | "PASTRY"
 
+/**
+ * Their own Staff tools tile (Chloe, 21 Dec 2026: "maybe create them a COGS
+ * tile"): one tap to the caps and the live count, without the summer plan
+ * around them.
+ */
+export const COGS_TILE_HREF = "/kitchen/summer/cogs"
+export const COGS_TILE_TITLE = "Currumbin COGS"
+export const COGS_TILE_SUB = "What we can spend each week, spent so far and what is left"
+
+/** Which sections this person sees on the COGS page: owners both, Jose the kitchen, Jess pastry. Nobody else any. */
+export function capSectionsFor(a: { owner: boolean; currumbin: boolean; pastry?: boolean }): CapSection[] {
+  if (a.owner) return ["KITCHEN", "PASTRY"]
+  const out: CapSection[] = []
+  if (a.currumbin) out.push("KITCHEN")
+  if (a.pastry === true) out.push("PASTRY")
+  return out
+}
+
 export interface CapWeek {
   /** The Wednesday the week starts, yyyy-mm-dd. */
   weekStartWed: string

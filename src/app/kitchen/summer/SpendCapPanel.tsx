@@ -10,7 +10,7 @@ import { capRows, dollars, parseSpendCaps, SPEND_CAPS_SETTING_KEY, todayAest, we
  * nothing when AppSetting `summerSpendCaps` is missing. See
  * src/lib/summer/spend-caps.ts.
  */
-export async function SpendCapPanel({ section }: { section: CapSection }) {
+export async function SpendCapPanel({ section, title }: { section: CapSection; title?: string }) {
   const row = await db.appSetting.findUnique({ where: { key: SPEND_CAPS_SETTING_KEY } })
   const caps = parseSpendCaps(row?.value)
   if (!caps) return null
@@ -41,7 +41,7 @@ export async function SpendCapPanel({ section }: { section: CapSection }) {
   return (
     <div className="space-y-3 rounded-[16px] border-2 border-[var(--tk-charcoal)] bg-[var(--tk-card)] p-4 md:p-5">
       <div>
-        <h2 className="text-[24px] font-bold leading-tight text-[var(--tk-ink)]">{section === "PASTRY" ? "Currumbin pastry: what we can spend" : "What we can spend"}</h2>
+        <h2 className="text-[24px] font-bold leading-tight text-[var(--tk-ink)]">{title ?? (section === "PASTRY" ? "Currumbin pastry: what we can spend" : "What we can spend")}</h2>
         <p className="mt-1 text-[16px] text-[var(--tk-ink-soft)]">The most to order each week, before GST. Spent so far is the invoices in.</p>
       </div>
       <div className="space-y-3">

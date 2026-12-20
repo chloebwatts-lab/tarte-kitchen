@@ -7,9 +7,10 @@ import { getTier, isCopyQuiet } from "@/lib/tier-auth"
 import { toolsForTier } from "@/lib/access/tiers"
 import { copyVisibleTools } from "@/lib/manager-quiet"
 import { forgetThisDevice, trustThisDevice } from "@/app/staff-login/actions"
-import { BarChart3, Sun } from "lucide-react"
+import { BarChart3, Sun, Wallet } from "lucide-react"
 import { summerAccess } from "@/lib/summer/summer-auth"
 import { summerTiles } from "@/lib/summer/plan"
+import { capSectionsFor, COGS_TILE_HREF, COGS_TILE_SUB, COGS_TILE_TITLE } from "@/lib/summer/spend-caps"
 import { mayOpenBurleighSales } from "@/lib/sales/burleigh-sales-auth"
 import { BURLEIGH_SALES_HREF } from "@/lib/sales/burleigh-sales-access"
 import { countNewSuggestions } from "@/lib/actions/pastry-suggestions"
@@ -46,8 +47,13 @@ export default async function StaffAccessPage() {
   }
   // Named grant: the Christmas to mid January plan, per venue (Chloe, 7 Dec 2026).
   // Burleigh and Currumbin each get their own tile (Chloe, 7 Dec 2026).
-  for (const t of summerTiles(await summerAccess())) {
+  const summer = await summerAccess()
+  for (const t of summerTiles(summer)) {
     tiles.push({ title: t.title, sub: t.sub, href: t.href, icon: Sun, locked: false })
+  }
+  // Named grant: Currumbin's spend caps and live count, for Jose and Jess (Chloe, 21 Dec 2026).
+  if (capSectionsFor(summer).length > 0) {
+    tiles.push({ title: COGS_TILE_TITLE, sub: COGS_TILE_SUB, href: COGS_TILE_HREF, icon: Wallet, locked: false })
   }
   return (
     <div className="relative min-h-screen overflow-hidden" style={{ background: "var(--tk-sage)" }}>
