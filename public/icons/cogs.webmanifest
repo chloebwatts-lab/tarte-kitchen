@@ -1,0 +1,17 @@
+{
+  "name": "Tarte COGS",
+  "short_name": "COGS",
+  "description": "Currumbin spend caps and what is left",
+  "id": "/kitchen/summer/cogs",
+  "start_url": "/kitchen/summer/cogs",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f5f2",
+  "theme_color": "#3c3e3f",
+  "icons": [
+    { "src": "/icons/cogs-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/cogs-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/cogs-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/cogs-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
