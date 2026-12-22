@@ -23,6 +23,7 @@ import {
   type PastryLine,
   type VenueFilter,
 } from "./shared"
+import type { ItemMerge } from "./item-names"
 
 export const PRINT_KINDS = [
   { key: "prep", title: "Daily prep list", sub: "Item totals per venue for the day, biggest first, then the orders by pickup time." },
@@ -104,9 +105,9 @@ export interface PrepPrint {
   orders: PastryCard[]
 }
 
-export function prepPrint(cards: PastryCard[], day: string, venue: VenueFilter): PrepPrint {
+export function prepPrint(cards: PastryCard[], day: string, venue: VenueFilter, merges: readonly ItemMerge[] = []): PrepPrint {
   const orders = dayOrders(cards, day, venue)
-  return { columns: toMake(orders, venue), orders }
+  return { columns: toMake(orders, venue, merges), orders }
 }
 
 /** A size in a cake item: "6in", "8 inch", 10", tiered "6+8 inch", "6 & 8 inch", "6 and 8 inch". */

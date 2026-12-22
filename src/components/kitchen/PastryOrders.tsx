@@ -5,8 +5,11 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
   addManualOrder,
+  getPastryItemNames,
   getScanConnection,
   markPickedUp,
+  mergePastryItemNames,
+  unmergePastryItemName,
   resolveFlag,
   saveChangeNote,
   setOutcome,
@@ -44,6 +47,7 @@ import {
   type VenueFilter,
 } from "@/lib/pastry-orders/shared"
 import { PRINT_KINDS, printHref, type PrintKind } from "@/lib/pastry-orders/print"
+import type { ItemMerge, NameGroup } from "@/lib/pastry-orders/item-names"
 import { listSuggestions, suggestChange, updateSuggestion, type SuggestionDto } from "@/lib/actions/pastry-suggestions"
 import {
   REPLY_MAX,
@@ -184,7 +188,7 @@ const stamp = (iso: string) => {
   return new Intl.DateTimeFormat("en-AU", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Australia/Brisbane" }).format(new Date(t))
 }
 
-type Panel = null | "menu" | "bell" | "add" | "log" | "full" | "scan" | "alerts" | "print" | "suggest" | "requests"
+type Panel = null | "menu" | "bell" | "add" | "log" | "full" | "scan" | "alerts" | "print" | "suggest" | "requests" | "names"
 type Ask = null | { key: string; kind: "notcollected" | "cancelled" | "refunded" | "changed" | "resolve" | "more" }
 
 /** The Show picker's words, for the screen a suggestion was sent from. */
@@ -263,7 +267,7 @@ export function PastryOrders({
   const multiDay = searching || !(show === "today" || show === "tomorrow" || show.startsWith("day:"))
   const makeDay = show === "today" ? today : show === "tomorrow" ? addDays(today, 1) : show.startsWith("day:") ? show.slice(4) : null
   const makeCards = show === "next7" ? showCards(cards, "next7", today) : makeDay !== null ? cards.filter((c) => c.date === makeDay) : null
-  const makeCols = makeCards ? toMake(makeCards, venue) : null
+  const makeCols = makeCards ? toMake(makeCards, venue, board.itemMerges) : null
 
   function pickVenue(v: VenueFilter) {
     setVenue(v)
@@ -510,6 +514,7 @@ export function PastryOrders({
                   {newSuggestions ? `Change requests${freshSuggestions ? ` (${freshSuggestions} new)` : ""}` : "My suggestions"}
                 </button>
               )}
+              {board.me.owner && <button onClick={() => setPanel("names")}>Item names</button>}
               {board.me.owner && <button onClick={() => setPanel("scan")}>Scan connection</button>}
             </div>
           )}
@@ -739,6 +744,7 @@ export function PastryOrders({
       {panel === "alerts" && <AlertsSheet board={board} onClose={() => setPanel(null)} />}
       {panel === "print" && <PrintSheet today={today} venue={venue} onClose={() => setPanel(null)} onOpen={(href) => (setPanel(null), router.push(href))} />}
       {panel === "scan" && <ScanSheet onClose={() => setPanel(null)} />}
+      {panel === "names" && board.me.owner && <ItemNamesSheet onClose={() => setPanel(null)} onChanged={() => router.refresh()} />}
       {canSuggest && panel === "suggest" && (
         <SuggestSheet
           name={board.me.name}
@@ -1105,6 +1111,130 @@ function ScanSheet({ onClose }: { onClose: () => void }) {
             >
               {copied ? "Copied" : "Copy the wording"}
             </button>
+          </div>
+        </>
+      )}
+    </Sheet>
+  )
+}
+
+/**
+ * Item names (Shawna, 22 Dec 2026), owners only: the names the To make
+ * totals count as one line, and a hand merge for two names the rules keep
+ * apart. Merges are saved on the server (AppSetting), not on this device.
+ */
+function ItemNamesSheet({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
+  const [data, setData] = useState<{ groups: NameGroup[]; merges: ItemMerge[] } | null>(null)
+  const [error, setError] = useState("")
+  const [from, setFrom] = useState("")
+  const [to, setTo] = useState("")
+  const [find, setFind] = useState("")
+  const [pending, start] = useTransition()
+
+  function load() {
+    return getPastryItemNames().then((r) => (r.ok ? setData({ groups: r.groups, merges: r.merges }) : setError(r.error)))
+  }
+  useEffect(() => {
+    getPastryItemNames().then((r) => (r.ok ? setData({ groups: r.groups, merges: r.merges }) : setError(r.error)))
+  }, [])
+
+  function act(fn: () => Promise<{ ok: true } | { ok: false; error: string }>) {
+    setError("")
+    start(async () => {
+      const r = await fn()
+      if (!r.ok) {
+        setError(r.error)
+        return
+      }
+      setFrom("")
+      setTo("")
+      await load()
+      onChanged()
+    })
+  }
+
+  const names = data ? [...new Set(data.groups.flatMap((g) => g.names))].sort((a, b) => a.localeCompare(b)) : []
+  const needle = find.trim().toLowerCase()
+  const shown = (data?.groups ?? []).filter((g) => !needle || g.names.some((n) => n.toLowerCase().includes(needle)))
+  return (
+    <Sheet title="Item names" onClose={onClose}>
+      <p style={{ marginTop: 0 }}>
+        Owners only. Each box below is one line in the To make totals and on the prep list. Names that are the same item count together on their own. If two names are the same item but sit apart, merge them here.
+      </p>
+      {error && <div className="po-err">{error}</div>}
+      {!data && !error && <div className="po-note">Loading...</div>}
+      {data && (
+        <>
+          <div style={{ display: "grid", gap: 8 }}>
+            <div>
+              <label className="po-label">Count this name</label>
+              <select className="po-select" value={from} onChange={(e) => setFrom(e.target.value)}>
+                <option value="">Pick a name</option>
+                {names.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="po-label">on the same line as</label>
+              <select className="po-select" value={to} onChange={(e) => setTo(e.target.value)}>
+                <option value="">Pick a name</option>
+                {names
+                  .filter((n) => n !== from)
+                  .map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
+          <div className="po-actions">
+            <button className="po-btn" disabled={pending || !from || !to} onClick={() => act(() => mergePastryItemNames(from, to))}>
+              Merge
+            </button>
+          </div>
+
+          {data.merges.length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <div className="po-caps">Merged by hand</div>
+              {data.merges.map((m) => (
+                <div key={m.from} className="po-logrow">
+                  <b>{m.from}</b> counts as <b>{m.to}</b>
+                  <div className="po-ordno">
+                    {m.by ? `By ${m.by}` : ""}
+                    {m.at ? `, ${stamp(m.at)}` : ""}{" "}
+                    <button className="po-link" disabled={pending} onClick={() => act(() => unmergePastryItemName(m.from))}>
+                      Undo merge
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div style={{ marginTop: 16 }}>
+            <div className="po-caps">Lines in the totals</div>
+            <input className="po-input" style={{ marginTop: 6 }} placeholder="Find a name" value={find} onChange={(e) => setFind(e.target.value)} />
+            {shown.map((g) => (
+              <div key={g.key} className="po-logrow">
+                <b className="po-serif">{g.name}</b>
+                {g.names.length > 1 && (
+                  <div style={{ fontSize: 13.5 }}>
+                    Also counts:{" "}
+                    {g.names.slice(1).map((n) => (
+                      <span key={n} className="po-chip">
+                        {n}
+                        {g.merged.includes(n) ? " (merged by hand)" : ""}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+            {shown.length === 0 && <div className="po-note">No name matches that.</div>}
           </div>
         </>
       )}

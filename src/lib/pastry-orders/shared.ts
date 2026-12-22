@@ -8,6 +8,8 @@
  * pickup day. Nothing is ever deleted: cancel and refund are staffStatus.
  */
 
+import { groupTotals, type ItemMerge } from "./item-names"
+
 export interface PastryLine {
   id: string
   order: string
@@ -182,9 +184,19 @@ export function isHiddenItem(item: string): boolean {
   return /\bgift\s*(card|voucher)|\bvoucher\b|\brefund\b|\be-?gift\b/i.test(item)
 }
 
-/** Open = pickup today or later, or no date yet. Customer-cancelled rows and hidden items drop out. */
+/**
+ * A line staff marked as a second copy of another line of the same order
+ * (staffStatus "duplicate", 22 Dec 2026). Unlike cancel and refund, which
+ * grey the whole order, it takes out only that line: it is never on a card,
+ * a total, a printout, a push or the Shifts feed. The scan never writes
+ * staffStatus, so it cannot bring the line back. Undo: clear staffStatus.
+ */
+export const DUPLICATE = "duplicate"
+export const isDuplicateLine = (l: Pick<PastryLine, "staffStatus">): boolean => l.staffStatus === DUPLICATE
+
+/** Open = pickup today or later, or no date yet. Customer-cancelled rows, duplicate lines and hidden items drop out. */
 export function openLines(lines: PastryLine[], today: string): PastryLine[] {
-  return lines.filter((l) => l.status !== "cancelled" && !isHiddenItem(l.item) && (!l.date || l.date >= today))
+  return lines.filter((l) => l.status !== "cancelled" && !isDuplicateLine(l) && !isHiddenItem(l.item) && (!l.date || l.date >= today))
 }
 
 export type CardState = "cancelled" | "refunded" | "pickedup" | "notcollected" | "attention" | "confirmed"
@@ -249,6 +261,7 @@ export function sourceLine(l: Pick<PastryLine, "source" | "channel" | "payment" 
 export function groupCards(lines: PastryLine[]): PastryCard[] {
   const map = new Map<string, PastryLine[]>()
   for (const l of lines) {
+    if (isDuplicateLine(l)) continue
     const key = `${l.order}|${l.date}`
     map.set(key, [...(map.get(key) ?? []), l])
   }
@@ -362,20 +375,14 @@ export interface MakeColumn {
 /**
  * The To make box: item totals by venue, biggest first. Cancelled and
  * refunded orders are out; not collected stays in (it was still made).
+ * The same item written differently is one line (Shawna, 22 Dec 2026):
+ * rules in ./item-names.ts, plus the owner's merges from the Item names list.
  */
-export function toMake(cards: PastryCard[], venue: VenueFilter = "Both"): MakeColumn[] {
+export function toMake(cards: PastryCard[], venue: VenueFilter = "Both", merges: readonly ItemMerge[] = []): MakeColumn[] {
   const venues = venue === "Both" ? [...PASTRY_VENUES] : [venue]
   return venues.map((v) => {
-    const totals = new Map<string, number>()
-    for (const c of cards) {
-      if (c.dead || c.venue !== v) continue
-      for (const l of c.lines) {
-        const name = plain(l.item, 200)
-        if (!name) continue
-        totals.set(name, (totals.get(name) ?? 0) + (Number(l.qty) || 0))
-      }
-    }
-    const items = [...totals.entries()].map(([item, qty]) => ({ item, qty })).sort((a, b) => b.qty - a.qty || a.item.localeCompare(b.item))
+    const lines = cards.filter((c) => !c.dead && c.venue === v).flatMap((c) => c.lines)
+    const items = groupTotals(lines, merges, (s) => plain(s, 200))
     return { venue: v, total: items.reduce((s, i) => s + i.qty, 0), items }
   })
 }

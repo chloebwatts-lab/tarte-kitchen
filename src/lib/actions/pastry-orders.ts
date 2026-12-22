@@ -9,6 +9,7 @@ import { pastryScanToken } from "@/lib/pastry-orders/intake"
 import { PASTRY_ORDERS_PATH } from "@/lib/pastry-orders/push"
 import {
   CHANNELS,
+  DUPLICATE,
   PAYMENTS,
   brisbaneDay,
   brisbaneIso,
@@ -26,6 +27,8 @@ import {
   type PastryLogEntry,
 } from "@/lib/pastry-orders/shared"
 import { sendPastryPush } from "@/lib/pastry-orders/push"
+import { addMerge, nameGroups, removeMerge, type ItemMerge, type NameGroup } from "@/lib/pastry-orders/item-names"
+import { loadItemMerges, saveItemMerges } from "@/lib/pastry-orders/item-names-store"
 
 /**
  * Pastry Orders (Shawna, 28 Nov 2026): what staff do on the screen.
@@ -61,6 +64,8 @@ export interface PastryBoard {
   suggestions: string[]
   pushKey: string | null
   pushDevices: number
+  /** The owner's hand merges for the To make totals (Item names list). */
+  itemMerges: ItemMerge[]
 }
 
 type Result = { ok: true } | { ok: false; error: string }
@@ -92,12 +97,13 @@ export async function getPastryBoard(): Promise<PastryBoard> {
   const me = await who()
   if (!me) throw new Error("Sign in first")
   const today = brisbaneDay()
-  const [rows, log, scan, past, devices] = await Promise.all([
+  const [rows, log, scan, past, devices, itemMerges] = await Promise.all([
     db.pastryOrder.findMany({ where: { OR: [{ date: "" }, { date: { gte: today } }] } }),
     db.pastryLog.findMany({ orderBy: { id: "asc" }, take: 600 }),
     db.pastryScan.findUnique({ where: { id: "latest" } }),
     db.pastryOrder.findMany({ select: { item: true }, distinct: ["item"], take: 300, orderBy: { createdAt: "desc" } }),
     db.cakePushSub.count(),
+    loadItemMerges(),
   ])
   const lines = openLines(rows.map(asLine), today)
   const suggestions = [...new Set([...CAKE_OPTIONS, ...past.map((p) => plain(p.item, 200)).filter(Boolean)])].sort((a, b) => a.localeCompare(b))
@@ -110,6 +116,7 @@ export async function getPastryBoard(): Promise<PastryBoard> {
     suggestions,
     pushKey: pushPublicKey(),
     pushDevices: devices,
+    itemMerges,
   }
 }
 
@@ -139,10 +146,13 @@ export async function getPastryPrintLines(from: string, to: string): Promise<{ t
   return { today, lines: rows.map((r) => ({ ...asLine(r), contact: "" })), me: me.name }
 }
 
+/** A card's lines in a query: the order on that day, never a line marked duplicate. */
+const onCard = (order: string, date: string) => ({ order, date, NOT: { staffStatus: DUPLICATE } })
+
 /** The lines of one card: an order number on a pickup day. */
 async function cardLines(order: string, date: string) {
   if (typeof order !== "string" || !order || typeof date !== "string") return []
-  return db.pastryOrder.findMany({ where: { order, date } })
+  return db.pastryOrder.findMany({ where: onCard(order, date) })
 }
 
 async function writeLog(tx: Pick<typeof db, "pastryLog">, me: Who, entry: { order: string; customer: string; action: string; detail: string }) {
@@ -167,7 +177,7 @@ export async function markPickedUp(order: string, date: string, undo = false): P
   const now = brisbaneIso()
   await db.$transaction(async (tx) => {
     await tx.pastryOrder.updateMany({
-      where: { order, date },
+      where: onCard(order, date),
       data: undo ? { pickedUp: false, pickedUpBy: "", pickedUpAt: "" } : { pickedUp: true, pickedUpBy: me.name, pickedUpAt: now },
     })
     await writeLog(tx, me, { order, customer: lines[0].customer, action: undo ? "Pickup undone" : "Picked up", detail: itemsOf(lines) })
@@ -197,7 +207,7 @@ export async function setOutcome(order: string, date: string, outcome: string, n
   const now = brisbaneIso()
   await db.$transaction(async (tx) => {
     await tx.pastryOrder.updateMany({
-      where: { order, date },
+      where: onCard(order, date),
       data: undo
         ? { staffStatus: "", staffStatusBy: "", staffStatusAt: "", staffStatusNote: "" }
         : { staffStatus: kind, staffStatusBy: me.name, staffStatusAt: now, staffStatusNote: text },
@@ -222,7 +232,7 @@ export async function saveChangeNote(order: string, date: string, note: string):
   const lines = await cardLines(order, date)
   if (!lines.length) return { ok: false, error: "That order is not there any more." }
   await db.$transaction(async (tx) => {
-    await tx.pastryOrder.updateMany({ where: { order, date }, data: { changeNote: `${text} (${me.name})` } })
+    await tx.pastryOrder.updateMany({ where: onCard(order, date), data: { changeNote: `${text} (${me.name})` } })
     await writeLog(tx, me, { order, customer: lines[0].customer, action: "Changed", detail: text })
   })
   refresh()
@@ -366,4 +376,62 @@ export async function getPastryOrdersSummary(): Promise<{ today: number; attenti
     attention: cards.filter((c) => c.state === "attention").length,
     cakes: cards.filter((c) => c.lines.some((l) => isCake(l.item))).length,
   }
+}
+
+/** Item names (Shawna, 22 Dec 2026): owners only. */
+async function owner(): Promise<Who | null> {
+  const me = await who()
+  return me?.owner ? me : null
+}
+
+/**
+ * The Item names list: every item name in orders from 60 days back on,
+ * grouped the way the To make totals group them, and the owner's merges.
+ */
+export async function getPastryItemNames(): Promise<{ ok: true; groups: NameGroup[]; merges: ItemMerge[] } | { ok: false; error: string }> {
+  if (!(await owner())) return { ok: false, error: "Owners only." }
+  const since = brisbaneDay(new Date(), -60)
+  const [rows, merges] = await Promise.all([
+    db.pastryOrder.groupBy({
+      by: ["item", "source"],
+      where: { OR: [{ date: "" }, { date: { gte: since } }] },
+      _count: { _all: true },
+    }),
+    loadItemMerges(),
+  ])
+  const seen = new Map<string, { name: string; lines: number; online: number }>()
+  for (const r of rows) {
+    const name = plain(r.item, 200)
+    if (!name) continue
+    const s = seen.get(name) ?? { name, lines: 0, online: 0 }
+    s.lines += r._count._all
+    if (r.source === "Squarespace") s.online += r._count._all
+    seen.set(name, s)
+  }
+  // A name an owner merged stays on the list after its orders have gone.
+  for (const m of merges) for (const name of [m.from, m.to]) if (!seen.has(name)) seen.set(name, { name, lines: 0, online: 0 })
+  return { ok: true, groups: nameGroups([...seen.values()], merges), merges }
+}
+
+/** Count every order line named `from` on the line for `to`. */
+export async function mergePastryItemNames(from: string, to: string): Promise<Result> {
+  const me = await owner()
+  if (!me) return { ok: false, error: "Owners only." }
+  const r = addMerge(await loadItemMerges(), plain(from, 200), plain(to, 200), me.name, brisbaneIso())
+  if (!r.ok) return r
+  await saveItemMerges(r.merges)
+  refresh()
+  return { ok: true }
+}
+
+/** Undo a merge: `from` goes back to its own line. */
+export async function unmergePastryItemName(from: string): Promise<Result> {
+  const me = await owner()
+  if (!me) return { ok: false, error: "Owners only." }
+  const before = await loadItemMerges()
+  const after = removeMerge(before, typeof from === "string" ? from : "")
+  if (after.length === before.length) return { ok: false, error: "That merge is not there any more." }
+  await saveItemMerges(after)
+  refresh()
+  return { ok: true }
 }

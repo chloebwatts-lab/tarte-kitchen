@@ -5,6 +5,7 @@ import { PRINT_CSS, PastryPrintBody, printTitle } from "@/components/kitchen/Pas
 import { getPastryPrintLines } from "@/lib/actions/pastry-orders"
 import { parsePrintRequest, printDays } from "@/lib/pastry-orders/print"
 import { brisbaneDay } from "@/lib/pastry-orders/shared"
+import { loadItemMerges } from "@/lib/pastry-orders/item-names-store"
 
 /**
  * Pastry Orders printouts (Shawna, 2 Dec 2026): a clean A4 page with only
@@ -20,12 +21,12 @@ export default async function PastryPrintPage({
 }) {
   const req = parsePrintRequest(await searchParams, brisbaneDay())
   const { from, to } = printDays(req)
-  const data = await getPastryPrintLines(from, to)
+  const [data, merges] = await Promise.all([getPastryPrintLines(from, to), loadItemMerges()])
   return (
     <div className="pp">
       <style dangerouslySetInnerHTML={{ __html: PRINT_CSS }} />
       <PrintNow backHref="/kitchen/pastry/orders" title={printTitle(req)} />
-      <PastryPrintBody req={req} lines={data.lines} now={new Date()} />
+      <PastryPrintBody req={req} lines={data.lines} now={new Date()} merges={merges} />
     </div>
   )
 }

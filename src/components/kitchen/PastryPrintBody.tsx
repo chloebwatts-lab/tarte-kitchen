@@ -12,6 +12,7 @@ import {
   type CakeRow,
   type PrintRequest,
 } from "@/lib/pastry-orders/print"
+import type { ItemMerge } from "@/lib/pastry-orders/item-names"
 import { PASTRY_VENUES, longDay, niceTime, plain, shortDay, type PastryCard, type PastryLine } from "@/lib/pastry-orders/shared"
 
 /**
@@ -156,7 +157,7 @@ export function printTitle(req: PrintRequest): string {
 }
 
 /** The printout itself, from the order lines the page loaded. */
-export function PastryPrintBody({ req, lines, now }: { req: PrintRequest; lines: PastryLine[]; now: Date }) {
+export function PastryPrintBody({ req, lines, now, merges = [] }: { req: PrintRequest; lines: PastryLine[]; now: Date; merges?: readonly ItemMerge[] }) {
   const cards = liveCards(lines)
   const { from, to } = printDays(req)
   const kind = PRINT_KINDS.find((k) => k.key === req.kind)!
@@ -166,7 +167,7 @@ export function PastryPrintBody({ req, lines, now }: { req: PrintRequest; lines:
 
   let body: React.ReactNode
   if (req.kind === "prep") {
-    const p = prepPrint(cards, req.day, req.venue)
+    const p = prepPrint(cards, req.day, req.venue, merges)
     body = (
       <>
         <Head title={kind.title} sub={`${dayWords}, ${where}`} printedFor={printedFor} />
