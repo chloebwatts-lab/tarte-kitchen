@@ -14,8 +14,9 @@
  *    word is Baked ("Cherry Pie" = "Cherry Pie Baked"). Par-baked and
  *    unbaked are always written out, so they never join the Baked line;
  *  - every other word counts, so Mini stays apart from regular, and each
- *    celebration cake size and flavour is its own line. A word the rules do
- *    not know keeps a name apart: when in doubt, two lines, never one.
+ *    celebration cake size and flavour is its own line (a cake's own word
+ *    order counts, so swapped flavour parts stay apart). A word the rules
+ *    do not know keeps a name apart: when in doubt, two lines, never one.
  * Owners can merge two names by hand on the Item names list (AppSetting
  * `pastryItemNames`, never this repo).
  */
@@ -71,7 +72,11 @@ export function itemParts(name: string): { words: string[]; state: BakeState } {
     else if (raw === "baked") state = state ?? "baked"
     else if (!FILLER.has(raw)) words.push(SAME_WORD[raw] ?? singular(raw))
   }
-  return { words: [...new Set(words)].sort(), state: state ?? "baked" }
+  // A celebration cake keeps its word order and its repeats: "chocolate
+  // sponge, vanilla cream" is not "vanilla sponge, chocolate cream", and a
+  // tiered "8in + 8in" is not one 8in. Everything else is a bag of words.
+  const cake = words[0] === "celebration" && words[1] === "cake"
+  return { words: cake ? words : [...words].sort(), state: state ?? "baked" }
 }
 
 /** Same key = same item. "" for a name with no words at all. */
