@@ -3,8 +3,9 @@
  * pick from the Print menu. Pure rules only, unit tested in print.test.ts;
  * the page is src/app/kitchen/pastry/orders/print/page.tsx.
  *
- * Every printout leaves out cancelled and refunded orders (staff marked) and
- * lines the customer cancelled by email. Not collected stays in: it was
+ * Every printout leaves out cancelled and refunded orders (staff marked),
+ * pending orders nobody has confirmed, and lines the customer cancelled by
+ * email. Not collected stays in: it was
  * still made.
  */
 
@@ -12,6 +13,7 @@ import {
   PASTRY_VENUES,
   addDays,
   cakeLabel,
+  counted,
   groupCards,
   isCake,
   isHiddenItem,
@@ -73,9 +75,9 @@ export function printDays(req: PrintRequest): { from: string; to: string } {
   return { from: req.day, to: req.kind === "cakes" && req.week ? addDays(req.day, 6) : req.day }
 }
 
-/** Live order cards only: no cancelled or refunded orders, no customer-cancelled lines, no gift cards. */
+/** Live order cards only: no cancelled, refunded or pending (not confirmed) orders, no customer-cancelled lines, no gift cards. */
 export function liveCards(lines: PastryLine[]): PastryCard[] {
-  return groupCards(lines.filter((l) => l.status !== "cancelled" && !isHiddenItem(l.item))).filter((c) => !c.dead)
+  return groupCards(lines.filter((l) => l.status !== "cancelled" && !isHiddenItem(l.item))).filter(counted)
 }
 
 const venueOk = (c: PastryCard, venue: VenueFilter) => venue === "Both" || c.venue === venue

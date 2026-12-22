@@ -71,7 +71,9 @@ function line(p: Partial<PastryLine> & { id: string }): PastryLine {
 }
 
 // The shape of the tracker on the evening of 28 Nov 2026 (three cards today), with made-up names and numbers.
-const SAM = line({ id: "NBI-10000001-1", order: "NBI-10000001", customer: "Sam Example", venue: "Currumbin", time: "11:30", item: "Celebration cake request (Black Forest style, not confirmed)", flag: "Cake asked for in a Now Book It booking note.", flagKind: "check", source: "Email or form" })
+// SAM came by email; since 22 Dec 2026 an email order counts only once confirmed, so it is marked confirmed here
+// to keep these tests about counts and flags (pending orders have their own tests in pending.test.ts).
+const SAM = line({ id: "NBI-10000001-1", order: "NBI-10000001", customer: "Sam Example", venue: "Currumbin", time: "11:30", item: "Celebration cake request (Black Forest style, not confirmed)", flag: "Cake asked for in a Now Book It booking note.", flagKind: "check", source: "Email or form", confirmed: true })
 const ALEX = [
   line({ id: "90036-1", customer: "Alex Sample", item: "Cruller Dulce de Leche" }),
   line({ id: "90036-2", customer: "Alex Sample", item: "Strawberry Muffin Top" }),

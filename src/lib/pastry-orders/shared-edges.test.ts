@@ -65,6 +65,9 @@ function line(p: Partial<PastryLine> & { id: string }): PastryLine {
     resolvedBy: "",
     resolvedAt: "",
     resolvedNote: "",
+    confirmed: null,
+    confirmedBy: "",
+    confirmedAt: "",
     updatedAt: "",
     ...p,
   }

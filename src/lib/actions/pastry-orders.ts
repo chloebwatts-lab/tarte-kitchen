@@ -13,6 +13,7 @@ import {
   PAYMENTS,
   brisbaneDay,
   brisbaneIso,
+  counted,
   groupCards,
   isCake,
   logId,
@@ -223,6 +224,33 @@ export async function setOutcome(order: string, date: string, outcome: string, n
   return { ok: true }
 }
 
+/**
+ * Confirm order (Shawna, 22 Dec 2026): managers, supervisors and owners only.
+ * Sets confirmed, confirmedBy and confirmedAt on every line of the card and
+ * logs "Confirmed"; from then on the hourly scan never changes it. Undo
+ * clears all three, so the order reads as the scan says again.
+ */
+export async function confirmOrder(order: string, date: string, undo = false): Promise<Result> {
+  const me = await who()
+  if (!me) return { ok: false, error: SIGN_IN }
+  if (!me.manager) return { ok: false, error: MANAGERS_ONLY }
+  const lines = await cardLines(order, date)
+  if (!lines.length) return { ok: false, error: "That order is not there any more." }
+  if (undo && !lines.some((l) => l.confirmedAt)) return { ok: false, error: "Nobody confirmed that order here." }
+  if (!undo && lines.some((l) => l.staffStatus === "cancelled" || l.staffStatus === "refunded")) return { ok: false, error: "That order was cancelled or refunded." }
+  if (!undo && lines.every((l) => l.confirmedAt)) return { ok: false, error: "That order is already confirmed." }
+  const now = brisbaneIso()
+  await db.$transaction(async (tx) => {
+    await tx.pastryOrder.updateMany({
+      where: onCard(order, date),
+      data: undo ? { confirmed: null, confirmedBy: "", confirmedAt: "" } : { confirmed: true, confirmedBy: me.name, confirmedAt: now },
+    })
+    await writeLog(tx, me, { order, customer: lines[0].customer, action: undo ? "Confirm undone" : "Confirmed", detail: undo ? "Back to pending until confirmed" : itemsOf(lines) })
+  })
+  refresh()
+  return { ok: true }
+}
+
 /** Changed or swapped: the note is required and carries the name. */
 export async function saveChangeNote(order: string, date: string, note: string): Promise<Result> {
   const me = await who()
@@ -370,7 +398,7 @@ export async function getPastryOrdersSummary(): Promise<{ today: number; attenti
   if (!(await who())) throw new Error("Sign in first")
   const today = brisbaneDay()
   const rows = await db.pastryOrder.findMany({ where: { OR: [{ date: "" }, { date: { gte: today } }] } })
-  const cards = groupCards(openLines(rows.map(asLine), today)).filter((c) => !c.dead)
+  const cards = groupCards(openLines(rows.map(asLine), today)).filter(counted)
   return {
     today: cards.filter((c) => c.date === today).length,
     attention: cards.filter((c) => c.state === "attention").length,

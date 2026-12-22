@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
   addManualOrder,
+  confirmOrder,
   getPastryItemNames,
   getScanConnection,
   markPickedUp,
@@ -29,6 +30,7 @@ import {
   cakeStrips,
   cardTag,
   countCards,
+  counted,
   dayHeading,
   groupCards,
   inNext7,
@@ -105,6 +107,9 @@ const CSS = `
 @media(min-width:768px){.po-card{border-radius:28px;padding:20px 22px}}
 .po-card.cake{border-left:6px solid var(--po-gold)}
 .po-card.dead{opacity:.55}
+.po-card.pending{background:#EEF0EE;border:2px dashed #8E9793;box-shadow:none}
+.po-status.pending{color:var(--po-mute);border-style:dashed}
+.po-pendingbar{display:block;width:100%;text-align:center;background:#EEF0EE;border:2px dashed #8E9793;border-radius:14px;padding:9px 12px;margin:0 0 12px;font-size:14px;color:var(--po-ink);cursor:pointer;font-family:inherit}
 .po-caps{font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--po-mute)}
 .po-caps.gold{color:var(--po-goldink)}
 .po-cakerow{display:flex;gap:12px;background:var(--po-goldfill);border-radius:14px;padding:10px 12px;margin-top:8px}
@@ -199,6 +204,7 @@ const SHOW_WORDS: Record<string, string> = {
   cakes: "Celebration cakes",
   attention: "Needs attention",
   all: "All upcoming",
+  pending: "Pending (not confirmed)",
 }
 
 export function PastryOrders({
@@ -260,7 +266,7 @@ export function PastryOrders({
   const counts = useMemo(() => countCards(cards, today), [cards, today])
   const unseen = useMemo(() => (nowMs ? unseenEntries(board.log, seenAt, nowMs) : []), [board.log, seenAt, nowMs])
   const strips = useMemo(() => cakeStrips(cards, today), [cards, today])
-  const weekCakes = useMemo(() => cards.filter((c) => c.cake && !c.dead && inNext7(c.date, today)), [cards, today])
+  const weekCakes = useMemo(() => cards.filter((c) => c.cake && counted(c) && inNext7(c.date, today)), [cards, today])
 
   const searching = q.trim().length > 0
   const listed = searching ? searchCards(cards, q) : showCards(cards, show, today)
@@ -312,7 +318,7 @@ export function PastryOrders({
     const outcome = c.lines.find((l) => l.staffStatus)
     const picked = c.lines.find((l) => l.pickedUp)
     return (
-      <div key={c.key} className={`po-card${c.cake ? " cake" : ""}${c.dead ? " dead" : ""}`}>
+      <div key={c.key} className={`po-card${c.cake ? " cake" : ""}${c.dead ? " dead" : ""}${c.pending && !c.dead ? " pending" : ""}`}>
         <div className="po-order">
           <div className="po-time">{niceTime(c.time) || "No time"}</div>
           <div>
@@ -321,7 +327,7 @@ export function PastryOrders({
               <span className="po-name">{c.customer || "No name"}</span>
               {c.venue && <span className={`po-pill ${c.venue}`}>{c.venue}</span>}
               {c.cake && <span className="po-status cakeb">Celebration cake</span>}
-              <span className={`po-status ${c.state}`}>{STATE_LABEL[c.state]}</span>
+              {c.pending && !c.dead ? <span className="po-status pending">Not confirmed</span> : <span className={`po-status ${c.state}`}>{STATE_LABEL[c.state]}</span>}
               <span className="po-ordno">#{c.order}</span>
             </div>
             <ul className="po-lines">
@@ -332,11 +338,18 @@ export function PastryOrders({
                 </li>
               ))}
             </ul>
+            {c.pending && !c.dead && <div className="po-note" style={{ fontWeight: 700 }}>Not counted in prep totals</div>}
             {c.flags.map((f) => (
               <div key={f} className="po-flag">
                 {f}
               </div>
             ))}
+            {c.confirmedBy && !c.pending && (
+              <div className="po-note green">
+                Confirmed by {c.confirmedBy.by}
+                {c.confirmedBy.at ? `, ${stamp(c.confirmedBy.at)}` : ""}
+              </div>
+            )}
             {c.resolved && c.flags.length === 0 && (
               <div className="po-note green">
                 Flag resolved by {c.resolved.by}
@@ -365,6 +378,17 @@ export function PastryOrders({
               </div>
             )}
 
+            {c.pending && !c.dead && (
+              <div className="po-actions">
+                {board.me.manager ? (
+                  <button className="po-btn gold" disabled={pending} onClick={() => run(() => confirmOrder(c.order, c.date))}>
+                    Confirm order
+                  </button>
+                ) : (
+                  <span className="po-note">A manager or supervisor confirms it.</span>
+                )}
+              </div>
+            )}
             <div className="po-actions">
               {c.state === "pickedup" ? (
                 <button className="po-link" disabled={pending} onClick={() => run(() => markPickedUp(c.order, c.date, true))}>
@@ -394,6 +418,11 @@ export function PastryOrders({
               {c.resolved && c.flags.length === 0 && board.me.manager && (
                 <button className="po-link" disabled={pending} onClick={() => run(() => resolveFlag(c.order, c.date, "", true))}>
                   Undo flag resolve
+                </button>
+              )}
+              {c.confirmedBy && !c.dead && board.me.manager && (
+                <button className="po-link" disabled={pending} onClick={() => run(() => confirmOrder(c.order, c.date, true))}>
+                  Undo confirm
                 </button>
               )}
               {c.changeNote && !outcome && c.state !== "pickedup" && (
@@ -546,6 +575,11 @@ export function PastryOrders({
             <small>Need attention</small>
           </button>
         </div>
+        {counts.pending > 0 && (
+          <button className="po-pendingbar po-noprint" onClick={() => (setQ(""), setShow("pending"))}>
+            {counts.pending} not confirmed, not counted in prep totals. <u>See them</u>
+          </button>
+        )}
         <p className="po-checked po-noprint">{board.scanLabel ? `Inbox last checked ${board.scanLabel}` : "Inbox scan has not reported here yet"}</p>
 
         <div className="po-card cake po-noprint">
@@ -604,6 +638,7 @@ export function PastryOrders({
               <option value="cakes">Celebration cakes ({counts.cakes})</option>
               <option value="attention">Needs attention ({counts.attention})</option>
               <option value="all">All upcoming ({counts.all})</option>
+              <option value="pending">Pending (not confirmed) ({counts.pending})</option>
               <optgroup label="Pick a day">
                 {pickDays.map((d) => (
                   <option key={d.day} value={`day:${d.day}`}>
@@ -727,6 +762,7 @@ export function PastryOrders({
                       {niceTime(c.time) || "No time"} {c.customer}
                     </b>{" "}
                     {c.venue && <span className={`po-pill ${c.venue}`}>{c.venue}</span>} <span className="po-ordno">#{c.order}</span>
+                    {c.pending && <span className="po-status pending">Not confirmed</span>}
                     <div>
                       {c.lines.map((l) => (
                         <span key={l.id} className="po-chip">

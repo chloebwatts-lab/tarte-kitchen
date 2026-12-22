@@ -46,6 +46,14 @@ export interface PastryLine {
   resolvedBy: string
   resolvedAt: string
   resolvedNote: string
+  /**
+   * Confirmed or pending, as the scan sends it (Shawna, 22 Dec 2026). Null or
+   * missing = not said: Squarespace and Manual are confirmed, the rest pending.
+   */
+  confirmed?: boolean | null
+  /** Who tapped Confirm order in Staff tools. While set the scan never changes `confirmed`. */
+  confirmedBy?: string
+  confirmedAt?: string
   updatedAt: string
 }
 
@@ -67,7 +75,7 @@ export const PAYMENTS = ["Paid", "Deposit paid", "Pay on pickup"] as const
 export const CHANNELS = ["In store", "Phone", "Custom request"] as const
 
 /** What the inbox scan may write on a row that already exists. */
-export const SCAN_FIELDS = ["order", "customer", "venue", "date", "time", "item", "qty", "price", "contact", "notes", "flag", "flagKind", "status", "source", "updatedAt"] as const
+export const SCAN_FIELDS = ["order", "customer", "venue", "date", "time", "item", "qty", "price", "contact", "notes", "flag", "flagKind", "status", "source", "confirmed", "updatedAt"] as const
 /** Written only by staff in the app. The scan never changes these on an existing row. */
 export const STAFF_FIELDS = [
   "channel",
@@ -85,6 +93,8 @@ export const STAFF_FIELDS = [
   "resolvedBy",
   "resolvedAt",
   "resolvedNote",
+  "confirmedBy",
+  "confirmedAt",
 ] as const
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -168,6 +178,21 @@ export function dayHeading(day: string, today: string): string {
   return shortDay(day)
 }
 
+/**
+ * Pending (Shawna, 22 Dec 2026): every order the scan sends says confirmed
+ * true or false. When it does not say, Squarespace and Manual orders are
+ * confirmed and everything else (email, form, Now Book It) is pending. A
+ * pending order is listed apart and is out of every total, count, cake list,
+ * alert, push, printout and the Shifts feed until a manager confirms it.
+ */
+export function isConfirmedLine(l: Pick<PastryLine, "source" | "confirmed">): boolean {
+  if (l.confirmed === true || l.confirmed === false) return l.confirmed
+  return l.source === "Squarespace" || l.source === "Manual"
+}
+
+/** Staff confirmed it in Staff tools (the scan may not change it then). */
+export const staffConfirmed = (l: Pick<PastryLine, "confirmedAt">): boolean => !!l.confirmedAt
+
 /** Items starting "Celebration cake" are cake orders. Baked ricotta cheesecake is a pastry item. */
 export function isCake(item: string): boolean {
   return /^\s*celebration cake/i.test(item)
@@ -223,6 +248,14 @@ export interface PastryCard {
   state: CardState
   /** Cancelled or refunded: greyed out, out of counts, prep totals and the cake panel. */
   dead: boolean
+  /**
+   * Not confirmed yet: no line of the order is confirmed. Listed only under
+   * Pending, and out of every total, count, cake list, alert and printout.
+   * An order with any confirmed line counts (the stock matters most).
+   */
+  pending: boolean
+  /** Confirm order in Staff tools: who and when, or null. */
+  confirmedBy: { by: string; at: string } | null
   /** Open flags (not resolved), one sentence each. */
   flags: string[]
   /** Any flag at all, resolved or not (for "Undo flag resolve"). */
@@ -295,6 +328,11 @@ export function groupCards(lines: PastryLine[]): PastryCard[] {
       cake: ls.some((l) => isCake(l.item)),
       state,
       dead: state === "cancelled" || state === "refunded",
+      pending: !ls.some(isConfirmedLine),
+      confirmedBy: (() => {
+        const c = ls.find(staffConfirmed)
+        return c ? { by: c.confirmedBy ?? "", at: c.confirmedAt ?? "" } : null
+      })(),
       flags,
       resolved: res ? { by: res.resolvedBy, at: res.resolvedAt, note: res.resolvedNote } : null,
       notes: [...new Set(ls.map((l) => plain(l.notes)).filter(Boolean))],
@@ -319,15 +357,20 @@ export function byVenue(cards: PastryCard[], venue: VenueFilter): PastryCard[] {
   return venue === "Both" ? cards : cards.filter((c) => c.venue === venue)
 }
 
-export type ShowKey = "today" | "tomorrow" | "next7" | "cakes" | "attention" | "all" | `day:${string}`
+export type ShowKey = "today" | "tomorrow" | "next7" | "cakes" | "attention" | "all" | "pending" | `day:${string}`
 
 /** Next 7 days = today and the six days after. */
 export function inNext7(day: string, today: string): boolean {
   return !!day && day >= today && day <= addDays(today, 6)
 }
 
-/** The cards one Show choice lists (dead ones stay, greyed). */
-export function showCards(cards: PastryCard[], show: ShowKey, today: string): PastryCard[] {
+/** Counted = not cancelled or refunded, and confirmed. */
+export const counted = (c: PastryCard): boolean => !c.dead && !c.pending
+
+/** The cards one Show choice lists (dead ones stay, greyed). Pending orders list only under Pending. */
+export function showCards(all: PastryCard[], show: ShowKey, today: string): PastryCard[] {
+  if (show === "pending") return all.filter((c) => c.pending && !c.dead)
+  const cards = all.filter((c) => !c.pending)
   if (show === "today") return cards.filter((c) => c.date === today)
   if (show === "tomorrow") return cards.filter((c) => c.date === addDays(today, 1))
   if (show === "next7") return cards.filter((c) => inNext7(c.date, today))
@@ -345,13 +388,15 @@ export interface PastryCounts {
   cakes: number
   attention: number
   all: number
+  /** Not confirmed yet (not in any other count). */
+  pending: number
   /** Every day with orders, and how many. "" is "no date yet". */
   days: { day: string; count: number }[]
 }
 
-/** Counts leave out cancelled and refunded orders. */
+/** Counts leave out cancelled, refunded and pending orders. */
 export function countCards(cards: PastryCard[], today: string): PastryCounts {
-  const live = cards.filter((c) => !c.dead)
+  const live = cards.filter(counted)
   const days = new Map<string, number>()
   for (const c of live) days.set(c.date, (days.get(c.date) ?? 0) + 1)
   const n = (show: ShowKey) => showCards(live, show, today).length
@@ -362,6 +407,7 @@ export function countCards(cards: PastryCard[], today: string): PastryCounts {
     cakes: n("cakes"),
     attention: n("attention"),
     all: live.length,
+    pending: cards.filter((c) => c.pending && !c.dead).length,
     days: [...days.entries()].map(([day, count]) => ({ day, count })).sort((a, b) => a.day.localeCompare(b.day)),
   }
 }
@@ -381,7 +427,7 @@ export interface MakeColumn {
 export function toMake(cards: PastryCard[], venue: VenueFilter = "Both", merges: readonly ItemMerge[] = []): MakeColumn[] {
   const venues = venue === "Both" ? [...PASTRY_VENUES] : [venue]
   return venues.map((v) => {
-    const lines = cards.filter((c) => !c.dead && c.venue === v).flatMap((c) => c.lines)
+    const lines = cards.filter((c) => counted(c) && c.venue === v).flatMap((c) => c.lines)
     const items = groupTotals(lines, merges, (s) => plain(s, 200))
     return { venue: v, total: items.reduce((s, i) => s + i.qty, 0), items }
   })
@@ -391,7 +437,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /** "Today, Saturday 28 November: 9 items to make, 3 pickups, 1 cake" */
 export function todayLine(cards: PastryCard[], today: string): string {
-  const live = cards.filter((c) => c.date === today && !c.dead)
+  const live = cards.filter((c) => c.date === today && counted(c))
   const items = toMake(live).reduce((s, c) => s + c.total, 0)
   const cakes = live.filter((c) => c.cake).length
   return `Today, ${longDay(today)}: ${plural(items, "item")} to make, ${plural(live.length, "pickup")}, ${plural(cakes, "cake")}`
@@ -410,7 +456,7 @@ export function cakeStrips(cards: PastryCard[], today: string): CakeStrip[] {
   for (let i = 0; i < 3; i++) {
     const day = addDays(today, i)
     for (const c of cards) {
-      if (c.dead || !c.cake || c.date !== day || c.state === "pickedup") continue
+      if (!counted(c) || !c.cake || c.date !== day || c.state === "pickedup") continue
       const what = c.lines.filter((l) => isCake(l.item)).map((l) => cakeLabel(plain(l.item, 200))).join(", ")
       const bits = [c.customer, what.charAt(0).toLowerCase() + what.slice(1), niceTime(c.time), c.venue].filter(Boolean)
       out.push({ key: c.key, when: labels[i], text: `${bits.join(", ")}${c.state === "attention" ? " (needs attention)" : ""}` })
@@ -478,12 +524,14 @@ export const LOG_ACTIONS = [
   "Flag reopened",
   "PIN changed",
   "On file",
+  "Confirmed",
+  "Confirm undone",
 ] as const
 
 /** Colour of the action word in the activity log. */
 export function actionTone(action: string): "green" | "amber" | "red" | "ink" {
-  if (action === "Picked up" || action === "Flag resolved" || action === "Added" || action === "Restored") return "green"
-  if (action === "Flagged" || action === "Changed" || action === "Flag reopened" || action === "Pickup undone") return "amber"
+  if (action === "Picked up" || action === "Flag resolved" || action === "Added" || action === "Restored" || action === "Confirmed") return "green"
+  if (action === "Flagged" || action === "Changed" || action === "Flag reopened" || action === "Pickup undone" || action === "Confirm undone") return "amber"
   if (action === "Cancelled" || action === "Refunded" || action === "Not collected") return "red"
   return "ink"
 }
@@ -548,8 +596,19 @@ export function cleanLine(raw: unknown): PastryLine | null {
     resolvedBy: str(r.resolvedBy, 80),
     resolvedAt: str(r.resolvedAt, 40),
     resolvedNote: str(r.resolvedNote, 600),
+    confirmed: scanConfirmed(r.confirmed),
+    // Who confirmed in Staff tools is never taken from a post.
+    confirmedBy: "",
+    confirmedAt: "",
     updatedAt: str(r.updatedAt, 40),
   }
+}
+
+/** The scan's confirmed field: true, false, or null when it did not say. */
+export function scanConfirmed(v: unknown): boolean | null {
+  if (v === true || v === "true") return true
+  if (v === false || v === "false") return false
+  return null
 }
 
 export function cleanLog(raw: unknown): PastryLogEntry | null {
@@ -579,9 +638,13 @@ export function scanPatch(existing: PastryLine, incoming: PastryLine): Partial<P
   if (existing.source === "Manual") return null
   const patch: Record<string, unknown> = {}
   for (const k of SCAN_FIELDS) {
-    if (k === "updatedAt") continue
+    if (k === "updatedAt" || k === "confirmed") continue
     if (existing[k] !== incoming[k]) patch[k] = incoming[k]
   }
+  // Confirmed: the scan's own say, unless staff confirmed it in Staff tools
+  // (never overwritten), and a post that does not say leaves it as it is.
+  const said = incoming.confirmed
+  if (!staffConfirmed(existing) && (said === true || said === false) && said !== (existing.confirmed ?? null)) patch.confirmed = said
   if (!Object.keys(patch).length) return null
   patch.updatedAt = incoming.updatedAt || existing.updatedAt
   return patch as Partial<PastryLine>
@@ -625,7 +688,7 @@ export function flagPush(card: PastryCard, detail: string, today: string): PushT
 
 /** Afternoon before: every celebration cake due tomorrow. Null when there are none. */
 export function cakesTomorrowPush(cards: PastryCard[], today: string): PushText | null {
-  const due = cards.filter((c) => !c.dead && c.cake && c.date === addDays(today, 1) && c.state !== "pickedup" && c.lines.every(isPaidInFull))
+  const due = cards.filter((c) => counted(c) && c.cake && c.date === addDays(today, 1) && c.state !== "pickedup" && c.lines.every(isPaidInFull))
   if (!due.length) return null
   const lines = due.slice(0, 4).map((c) => {
     const what = c.lines.filter((l) => isCake(l.item)).map((l) => cakeLabel(plain(l.item, 80))).join(", ")
@@ -640,11 +703,11 @@ export function cakesTomorrowPush(cards: PastryCard[], today: string): PushText 
 /** About 6:30am: what to make today, by venue. Null when nothing is on. */
 export function morningPush(cards: PastryCard[], today: string): PushText | null {
   // Pickups to make are paid orders only; unpaid requests show as needing attention.
-  const live = cards.filter((c) => !c.dead && c.date === today && c.lines.every(isPaidInFull))
+  const live = cards.filter((c) => counted(c) && c.date === today && c.lines.every(isPaidInFull))
   if (!live.length) return null
   const cols = toMake(live).filter((c) => c.total > 0)
   const cakes = live.filter((c) => c.cake).length
-  const attention = cards.filter((c) => !c.dead && c.state === "attention" && inNext7(c.date, today)).length
+  const attention = cards.filter((c) => counted(c) && c.state === "attention" && inNext7(c.date, today)).length
   const body = [
     ...cols.map((c) => `${c.venue}: ${plural(c.total, "item")}`),
     cakes ? plural(cakes, "cake") : null,
@@ -687,7 +750,7 @@ export function pastryFeedRows(lines: PastryLine[], from: string, to: string): P
   const cards = groupCards(lines.filter((l) => l.status !== "cancelled" && !isHiddenItem(l.item) && l.date >= from && l.date <= to && !!l.date))
   const out: PastryFeedRow[] = []
   for (const c of cards) {
-    if (c.dead || c.state === "pickedup" || c.state === "notcollected") continue
+    if (!counted(c) || c.state === "pickedup" || c.state === "notcollected") continue
     // Only paid orders reach the kiosk, the pushes and Tarte Shifts. Requests
     // and deposits stay on the Pastry Orders screen for the team to follow up.
     if (!c.lines.every(isPaidInFull)) continue

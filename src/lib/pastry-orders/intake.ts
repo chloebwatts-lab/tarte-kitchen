@@ -9,7 +9,8 @@
  *  - a new id is created with everything posted (the one-off import brings
  *    pickups and outcomes across from the tracker);
  *  - on a row that exists, only the scan's own fields change. Staff-owned
- *    fields and Manual rows are never touched;
+ *    fields and Manual rows are never touched, and neither is `confirmed`
+ *    once a manager confirmed the order in Staff tools;
  *  - log entries are added once and never edited.
  * New orders and new flags the scan logs in the last three hours go to the
  * pastry devices as a push; older ones (the import, a catch-up) arrive quietly.
@@ -21,6 +22,7 @@ import {
   brisbaneDay,
   cleanLine,
   cleanLog,
+  counted,
   flagPush,
   groupCards,
   newOrderPush,
@@ -55,8 +57,8 @@ export interface IntakeReport {
 }
 
 function toRow(o: { [K in keyof PastryLine]: PastryLine[K] }): PastryLine {
-  const { id, order, customer, venue, date, time, item, qty, price, contact, notes, flag, flagKind, status, source, channel, payment, takenBy, staffStatus, staffStatusBy, staffStatusAt, staffStatusNote, changeNote, pickedUp, pickedUpBy, pickedUpAt, flagResolved, resolvedBy, resolvedAt, resolvedNote, updatedAt } = o
-  return { id, order, customer, venue, date, time, item, qty, price, contact, notes, flag, flagKind, status, source, channel, payment, takenBy, staffStatus, staffStatusBy, staffStatusAt, staffStatusNote, changeNote, pickedUp, pickedUpBy, pickedUpAt, flagResolved, resolvedBy, resolvedAt, resolvedNote, updatedAt }
+  const { id, order, customer, venue, date, time, item, qty, price, contact, notes, flag, flagKind, status, source, channel, payment, takenBy, staffStatus, staffStatusBy, staffStatusAt, staffStatusNote, changeNote, pickedUp, pickedUpBy, pickedUpAt, flagResolved, resolvedBy, resolvedAt, resolvedNote, confirmed, confirmedBy, confirmedAt, updatedAt } = o
+  return { id, order, customer, venue, date, time, item, qty, price, contact, notes, flag, flagKind, status, source, channel, payment, takenBy, staffStatus, staffStatusBy, staffStatusAt, staffStatusNote, changeNote, pickedUp, pickedUpBy, pickedUpAt, flagResolved, resolvedBy, resolvedAt, resolvedNote, confirmed, confirmedBy, confirmedAt, updatedAt }
 }
 
 export async function takeScanPost(body: unknown, opts: { now?: Date; quiet?: boolean } = {}): Promise<IntakeReport> {
@@ -139,7 +141,8 @@ async function alertFresh(fresh: PastryLogEntry[], now: Date): Promise<number> {
   for (const e of [...byOrder.values()].slice(0, 6)) {
     const rows = (await db.pastryOrder.findMany({ where: { order: e.order } })).map(toRow)
     const card = groupCards(rows.filter((r) => r.status !== "cancelled" && (!r.date || r.date >= today)))[0]
-    if (!card || card.dead) continue
+    // Pending orders send no alert (Shawna, 22 Dec 2026): they show under Pending until a manager confirms.
+    if (!card || !counted(card)) continue
     const text = e.action === "Flagged" ? flagPush(card, e.detail, today) : newOrderPush(card, today)
     const r = await sendPastryPush(text.title, text.body, `${PASTRY_ORDERS_PATH}?q=${encodeURIComponent(e.order)}`).catch(() => ({ sent: 0 }))
     if (r.sent) sent++

@@ -4005,6 +4005,14 @@ model PastryOrder {
   resolvedBy      String   @default("")
   resolvedAt      String   @default("")
   resolvedNote    String   @default("")
+  /// Confirmed order or not yet (Shawna, 22 Dec 2026). The scan sends it;
+  /// null = not said, then Squarespace and Manual count as confirmed and
+  /// everything else is pending. Pending lines are out of every total.
+  confirmed       Boolean?
+  /// Set only by Confirm order in Staff tools. While set, the scan never
+  /// changes `confirmed`.
+  confirmedBy     String   @default("")
+  confirmedAt     String   @default("")
   /// ISO 8601 with +10:00, as the tracker writes it
   updatedAt       String   @default("")
   createdAt       DateTime @default(now())
