@@ -102,8 +102,13 @@ export async function takeScanPost(body: unknown, opts: { now?: Date; quiet?: bo
     await db.pastryOrder.update({ where: { id: l.id }, data: patch })
     report.orders.updated++
   }
-  // Tracker cancels reach rows already here (marked, never deleted).
-  for (const c of scanCancels([...existing.values()], [...lines.values()], brisbaneIso(now))) {
+  // Tracker cancels reach rows already here (marked, never deleted). Every
+  // row of the posted orders is read fresh (after the patches above, so dates
+  // are current), including lines this post left out: scanCancels then never
+  // greys an order the post carried only part of.
+  const postedOrders = [...new Set([...lines.values()].map((l) => l.order))]
+  const ordersHere = postedOrders.length ? (await db.pastryOrder.findMany({ where: { order: { in: postedOrders } } })).map(toRow) : []
+  for (const c of scanCancels(ordersHere, [...lines.values()], brisbaneIso(now))) {
     const { id, ...data } = c
     const r = await db.pastryOrder.updateMany({ where: { id, staffStatus: "", NOT: { source: "Manual" } }, data })
     report.orders.cancelled += r.count

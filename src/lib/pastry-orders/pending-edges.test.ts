@@ -452,3 +452,14 @@ test("a pending order later cancelled still lists, greyed, so Undo is reachable"
   assert.equal(showCards(c, "pending", "2026-12-23").length, 0)
   assert.equal(toMake(c, "Both").reduce((n, col) => n + col.total, 0), 0)
 })
+
+test("intake hands scanCancels every row of the posted orders, not only the posted ids", () => {
+  // takeScanPost needs the database, so this pins the wiring in its source:
+  // a part post must be judged against the lines it left out.
+  const src = readFileSync(join(process.cwd(), "src/lib/pastry-orders/intake.ts"), "utf8")
+  const call = src.indexOf("scanCancels(")
+  const load = src.indexOf("where: { order: { in: postedOrders } }")
+  assert.ok(load > 0 && call > load, "every row of the posted orders is loaded before scanCancels")
+  assert.ok(src.indexOf("scanPatch(was, l)") < load, "loaded after the patches, so dates are current")
+  assert.match(src.slice(call, call + 40), /^scanCancels\(ordersHere,/)
+})
