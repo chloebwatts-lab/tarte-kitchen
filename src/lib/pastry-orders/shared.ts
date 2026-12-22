@@ -650,6 +650,79 @@ export function scanPatch(existing: PastryLine, incoming: PastryLine): Partial<P
   return patch as Partial<PastryLine>
 }
 
+/**
+ * Tracker cancels (23 Dec 2026). Shawna's tracker sends every order with its
+ * own staff status. A cancel or refund it sends for an order already here
+ * now reaches the app: the rows are marked cancelled (or refunded), never
+ * deleted, and Undo in Staff tools still works. Only when every line of
+ * that order in the post is cancelled the same way, so a line-only cancel in
+ * the tracker never greys a whole order here. Never on a Manual row, never
+ * over a status staff already set here (duplicate included), and never when
+ * staff put the order back in Staff tools after the tracker's cancel.
+ */
+export interface CancelPatch {
+  id: string
+  staffStatus: string
+  staffStatusBy: string
+  staffStatusAt: string
+  staffStatusNote: string
+}
+
+const TRACKER_OUTCOMES = new Set(["cancelled", "refunded"])
+
+export function scanCancels(existing: readonly PastryLine[], incoming: readonly PastryLine[], nowIso: string): CancelPatch[] {
+  const have = new Map(existing.map((l) => [l.id, l]))
+  const cards = new Map<string, PastryLine[]>()
+  for (const l of incoming) cards.set(`${l.order}|${l.date}`, [...(cards.get(`${l.order}|${l.date}`) ?? []), l])
+  const out: CancelPatch[] = []
+  for (const lines of cards.values()) {
+    const kind = lines[0].staffStatus
+    if (!TRACKER_OUTCOMES.has(kind) || !lines.every((l) => l.staffStatus === kind)) continue
+    for (const l of lines) {
+      const was = have.get(l.id)
+      if (!was || was.source === "Manual" || was.staffStatus) continue
+      // Put back in Staff tools after the tracker's cancel: the app's call stands.
+      if (was.staffStatusAt && !(l.staffStatusAt && l.staffStatusAt > was.staffStatusAt)) continue
+      out.push({
+        id: l.id,
+        staffStatus: kind,
+        staffStatusBy: l.staffStatusBy || "Tracker",
+        staffStatusAt: l.staffStatusAt || nowIso,
+        staffStatusNote: l.staffStatusNote,
+      })
+    }
+  }
+  return out
+}
+
+/**
+ * The one-off backfill of `confirmed` (23 Dec 2026), mirrored in SQL in the
+ * migration 20261222090000_pastry_confirmed. A line is confirmed, by
+ * "backfill", when the activity log says its order (or the line) was
+ * Confirmed, at the latest such entry; or when it is a paid website order,
+ * at its Added entry or else its last update. Everything else is left as it
+ * is (Manual lines count anyway; the rest stay pending).
+ */
+export function backfillConfirmed(
+  lines: readonly Pick<PastryLine, "id" | "order" | "source" | "payment" | "updatedAt" | "confirmedAt">[],
+  log: readonly Pick<PastryLogEntry, "order" | "action" | "at">[],
+  nowIso: string
+): Map<string, string> {
+  const latest = (action: string, l: { id: string; order: string }) =>
+    log
+      .filter((e) => e.action === action && e.at && (e.order === l.order || e.order === l.id))
+      .map((e) => e.at)
+      .sort()
+      .pop() ?? ""
+  const out = new Map<string, string>()
+  for (const l of lines) {
+    const confirmed = latest("Confirmed", l)
+    if (confirmed) out.set(l.id, confirmed)
+    else if (!l.confirmedAt && l.source === "Squarespace" && (l.payment === "" || l.payment === "Paid")) out.set(l.id, latest("Added", l) || l.updatedAt || nowIso)
+  }
+  return out
+}
+
 // ---------------------------------------------------------------------------
 // Alerts (phone pushes to pastry devices).
 

@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
+  backfillConfirmed,
   cakeStrips,
   cakesTomorrowPush,
   cleanLine,
@@ -9,6 +10,7 @@ import {
   isConfirmedLine,
   morningPush,
   pastryFeedRows,
+  scanCancels,
   scanPatch,
   showCards,
   toMake,
@@ -180,4 +182,78 @@ test("before a staff confirm the scan's say goes in; a post that does not say le
   assert.deepEqual(scanPatch(undone, { ...ASK, confirmed: false, updatedAt: "u" }), { confirmed: false, updatedAt: "u" })
   // Manual rows are never touched by the scan at all.
   assert.equal(scanPatch(SHOP, { ...SHOP, confirmed: false }), null)
+})
+
+const NOW = "2026-12-23T09:30:00+10:00"
+const CANCEL = { staffStatus: "cancelled", staffStatusBy: "Tracker Person", staffStatusAt: "2026-12-22T16:41:00+10:00", staffStatusNote: "Replaced by another order." }
+
+test("tracker cancels: a whole order cancelled in the tracker is marked cancelled here, never deleted", () => {
+  const here = [line({ id: "7001-1", date: "2026-12-25" }), line({ id: "7001-2", date: "2026-12-25", item: "Cherry Pie Baked" })]
+  const sent = here.map((l) => ({ ...l, ...CANCEL }))
+  assert.deepEqual(scanCancels(here, sent, NOW), [
+    { id: "7001-1", ...CANCEL },
+    { id: "7001-2", ...CANCEL },
+  ])
+  // Refunds too, and a cancel with no who or when still lands.
+  const refund = scanCancels([here[0]], [{ ...here[0], staffStatus: "refunded", staffStatusBy: "", staffStatusAt: "" }], NOW)
+  assert.deepEqual(refund, [{ id: "7001-1", staffStatus: "refunded", staffStatusBy: "Tracker", staffStatusAt: NOW, staffStatusNote: "" }])
+  // After the patch the order is out of every total.
+  const cards = groupCards(here.map((l) => ({ ...l, ...CANCEL })))
+  assert.equal(cards[0].dead, true)
+  assert.equal(toMake(cards, "Burleigh")[0].total, 0)
+})
+
+test("tracker cancels: a line-only cancel never greys the whole order here", () => {
+  const cake = [line({ id: "7101-1", order: "7101", item: "Celebration cake 8in vanilla" }), line({ id: "Dup-1", order: "7101", item: "Celebration cake 8in vanilla" })]
+  const sent = [cake[0], { ...cake[1], ...CANCEL }]
+  assert.deepEqual(scanCancels(cake, sent, NOW), [])
+})
+
+test("tracker cancels: never over a status staff set here, never on Manual rows, never after staff put it back", () => {
+  const dup = line({ id: "7201-1", staffStatus: "duplicate" })
+  assert.deepEqual(scanCancels([dup], [{ ...dup, ...CANCEL }], NOW), [])
+  const shop = line({ id: "MBBBBBB-1", source: "Manual" })
+  assert.deepEqual(scanCancels([shop], [{ ...shop, ...CANCEL }], NOW), [])
+  // Staff tapped Undo after the tracker's cancel (the restore time is kept): no re-cancel.
+  const restored = line({ id: "7301-1", staffStatusAt: "2026-12-22T17:00:00+10:00" })
+  assert.deepEqual(scanCancels([restored], [{ ...restored, ...CANCEL }], NOW), [])
+  // A newer cancel in the tracker after that restore does land.
+  const newer = { ...CANCEL, staffStatusAt: "2026-12-22T18:00:00+10:00" }
+  assert.equal(scanCancels([restored], [{ ...restored, ...newer }], NOW).length, 1)
+  // A row not here yet is not patched (the create takes the tracker's status).
+  assert.deepEqual(scanCancels([], [{ ...line({ id: "7401-1" }), ...CANCEL }], NOW), [])
+  // Not cancelled in the tracker: nothing.
+  assert.deepEqual(scanCancels([line({ id: "7501-1" })], [line({ id: "7501-1" })], NOW), [])
+})
+
+test("backfill: logged Confirmed and paid website orders are confirmed; nothing else is", () => {
+  const rows = [
+    { id: "Ask-1", order: "Ask", source: "Email or form", payment: "", updatedAt: "2026-12-11T11:13:13+10:00", confirmedAt: "" },
+    { id: "Web-1", order: "09142", source: "Email or form", payment: "", updatedAt: "2026-12-22T17:23:00+10:00", confirmedAt: "" },
+    { id: "Enq-1", order: "Enq", source: "Email or form", payment: "", updatedAt: "2026-12-22T17:14:00+10:00", confirmedAt: "" },
+    { id: "9301-1", order: "9301", source: "Squarespace", payment: "", updatedAt: "2026-12-10T18:13:08+10:00", confirmedAt: "" },
+    { id: "9302-1", order: "9302", source: "Squarespace", payment: "Paid", updatedAt: "", confirmedAt: "" },
+    { id: "9303-1", order: "9303", source: "Squarespace", payment: "Deposit paid", updatedAt: "x", confirmedAt: "" },
+    { id: "MCCCCCC-1", order: "MCCCCCC", source: "Manual", payment: "Pay on pickup", updatedAt: "x", confirmedAt: "" },
+    { id: "NBI-1", order: "NBI", source: "Now Book It", payment: "", updatedAt: "x", confirmedAt: "" },
+  ]
+  const log = [
+    { order: "Ask", action: "Added", at: "2026-12-02T14:13:23+10:00" },
+    { order: "Ask", action: "Confirmed", at: "2026-12-22T16:41:00+10:00" },
+    { order: "09142", action: "Confirmed", at: "2026-12-22T10:13:00+10:00" },
+    { order: "Enq", action: "Changed", at: "2026-12-22T17:14:00+10:00" },
+    { order: "9301", action: "Added", at: "2026-12-10T16:12:57+10:00" },
+  ]
+  const b = backfillConfirmed(rows, log, NOW)
+  assert.deepEqual([...b.entries()].sort(), [
+    ["9301-1", "2026-12-10T16:12:57+10:00"],
+    ["9302-1", NOW],
+    ["Ask-1", "2026-12-22T16:41:00+10:00"],
+    ["Web-1", "2026-12-22T10:13:00+10:00"],
+  ])
+  // After the backfill only the enquiry and the booking wait; the scan can no longer unset the others.
+  const after = rows.map((r) => ({ ...line({ id: r.id, order: r.order, source: r.source, payment: r.payment }), ...(b.has(r.id) ? { confirmed: true, confirmedBy: "backfill", confirmedAt: b.get(r.id) } : {}) }))
+  assert.deepEqual(groupCards(after).filter((c) => c.pending).map((c) => c.order).sort(), ["Enq", "NBI"])
+  const asked = after.find((r) => r.id === "Ask-1")!
+  assert.equal(scanPatch(asked, { ...asked, confirmed: false, confirmedBy: "", confirmedAt: "" }), null)
 })

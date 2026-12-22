@@ -344,7 +344,7 @@ export function PastryOrders({
                 {f}
               </div>
             ))}
-            {c.confirmedBy && !c.pending && (
+            {c.confirmedBy && c.confirmedBy.by !== "backfill" && !c.pending && (
               <div className="po-note green">
                 Confirmed by {c.confirmedBy.by}
                 {c.confirmedBy.at ? `, ${stamp(c.confirmedBy.at)}` : ""}
@@ -420,7 +420,7 @@ export function PastryOrders({
                   Undo flag resolve
                 </button>
               )}
-              {c.confirmedBy && !c.dead && board.me.manager && (
+              {c.confirmedBy && !c.dead && board.me.manager && c.lines.some((l) => l.source !== "Squarespace" && l.source !== "Manual") && (
                 <button className="po-link" disabled={pending} onClick={() => run(() => confirmOrder(c.order, c.date, true))}>
                   Undo confirm
                 </button>

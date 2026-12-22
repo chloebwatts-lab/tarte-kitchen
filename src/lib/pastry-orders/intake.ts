@@ -11,6 +11,8 @@
  *  - on a row that exists, only the scan's own fields change. Staff-owned
  *    fields and Manual rows are never touched, and neither is `confirmed`
  *    once a manager confirmed the order in Staff tools;
+ *  - a cancel or refund the tracker sends for a whole order already here
+ *    marks its rows cancelled or refunded (scanCancels in ./shared.ts);
  *  - log entries are added once and never edited.
  * New orders and new flags the scan logs in the last three hours go to the
  * pastry devices as a push; older ones (the import, a catch-up) arrive quietly.
@@ -20,6 +22,7 @@ import { createHmac } from "node:crypto"
 import { db } from "@/lib/db"
 import {
   brisbaneDay,
+  brisbaneIso,
   cleanLine,
   cleanLog,
   counted,
@@ -27,6 +30,7 @@ import {
   groupCards,
   newOrderPush,
   plain,
+  scanCancels,
   scanPatch,
   type PastryLine,
   type PastryLogEntry,
@@ -50,7 +54,7 @@ export function pastryScanToken(): string | null {
 
 export interface IntakeReport {
   ok: true
-  orders: { received: number; created: number; updated: number; unchanged: number; skipped: number }
+  orders: { received: number; created: number; updated: number; unchanged: number; skipped: number; cancelled: number }
   log: { received: number; created: number; skipped: number }
   scan: string | null
   alerts: number
@@ -68,7 +72,7 @@ export async function takeScanPost(body: unknown, opts: { now?: Date; quiet?: bo
   const rawLog = Array.isArray(b.log) ? b.log.slice(0, MAX_ROWS) : []
   const report: IntakeReport = {
     ok: true,
-    orders: { received: rawOrders.length, created: 0, updated: 0, unchanged: 0, skipped: 0 },
+    orders: { received: rawOrders.length, created: 0, updated: 0, unchanged: 0, skipped: 0, cancelled: 0 },
     log: { received: rawLog.length, created: 0, skipped: 0 },
     scan: null,
     alerts: 0,
@@ -97,6 +101,12 @@ export async function takeScanPost(body: unknown, opts: { now?: Date; quiet?: bo
     }
     await db.pastryOrder.update({ where: { id: l.id }, data: patch })
     report.orders.updated++
+  }
+  // Tracker cancels reach rows already here (marked, never deleted).
+  for (const c of scanCancels([...existing.values()], [...lines.values()], brisbaneIso(now))) {
+    const { id, ...data } = c
+    const r = await db.pastryOrder.updateMany({ where: { id, staffStatus: "", NOT: { source: "Manual" } }, data })
+    report.orders.cancelled += r.count
   }
 
   const entries = new Map<string, PastryLogEntry>()

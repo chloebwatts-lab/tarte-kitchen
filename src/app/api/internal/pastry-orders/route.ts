@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
     const quiet = ["1", "true", "yes"].includes((req.nextUrl.searchParams.get("quiet") ?? "").toLowerCase())
     const report = await takeScanPost(body, { quiet })
     console.log(
-      `[pastry-orders] scan post: orders ${report.orders.received} in, ${report.orders.created} new, ${report.orders.updated} changed; log ${report.log.created} new; alerts ${report.alerts}`
+      `[pastry-orders] scan post: orders ${report.orders.received} in, ${report.orders.created} new, ${report.orders.updated} changed, ${report.orders.cancelled} cancelled by the tracker; log ${report.log.created} new; alerts ${report.alerts}`
     )
     return Response.json(report)
   } catch (err) {

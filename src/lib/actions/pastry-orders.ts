@@ -210,7 +210,8 @@ export async function setOutcome(order: string, date: string, outcome: string, n
     await tx.pastryOrder.updateMany({
       where: onCard(order, date),
       data: undo
-        ? { staffStatus: "", staffStatusBy: "", staffStatusAt: "", staffStatusNote: "" }
+        ? // The restore time stays, so an older cancel from the tracker never re-applies.
+          { staffStatus: "", staffStatusBy: "", staffStatusAt: now, staffStatusNote: "" }
         : { staffStatus: kind, staffStatusBy: me.name, staffStatusAt: now, staffStatusNote: text },
     })
     await writeLog(tx, me, {
