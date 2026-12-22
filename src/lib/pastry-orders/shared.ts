@@ -367,10 +367,11 @@ export function inNext7(day: string, today: string): boolean {
 /** Counted = not cancelled or refunded, and confirmed. */
 export const counted = (c: PastryCard): boolean => !c.dead && !c.pending
 
-/** The cards one Show choice lists (dead ones stay, greyed). Pending orders list only under Pending. */
+/** The cards one Show choice lists (dead ones stay, greyed). Live pending orders list only under Pending. */
 export function showCards(all: PastryCard[], show: ShowKey, today: string): PastryCard[] {
   if (show === "pending") return all.filter((c) => c.pending && !c.dead)
-  const cards = all.filter((c) => !c.pending)
+  // A pending order later cancelled lists greyed with the other dead ones, so Undo stays reachable.
+  const cards = all.filter((c) => !c.pending || c.dead)
   if (show === "today") return cards.filter((c) => c.date === today)
   if (show === "tomorrow") return cards.filter((c) => c.date === addDays(today, 1))
   if (show === "next7") return cards.filter((c) => inNext7(c.date, today))
@@ -672,12 +673,17 @@ const TRACKER_OUTCOMES = new Set(["cancelled", "refunded"])
 
 export function scanCancels(existing: readonly PastryLine[], incoming: readonly PastryLine[], nowIso: string): CancelPatch[] {
   const have = new Map(existing.map((l) => [l.id, l]))
+  const sent = new Map(incoming.map((l) => [l.id, l]))
   const cards = new Map<string, PastryLine[]>()
   for (const l of incoming) cards.set(`${l.order}|${l.date}`, [...(cards.get(`${l.order}|${l.date}`) ?? []), l])
   const out: CancelPatch[] = []
-  for (const lines of cards.values()) {
+  for (const [key, lines] of cards) {
     const kind = lines[0].staffStatus
     if (!TRACKER_OUTCOMES.has(kind) || !lines.every((l) => l.staffStatus === kind)) continue
+    // Every live scan line of that order here must be in the post, cancelled
+    // the same way: a post that carries part of an order never greys the rest.
+    const live = existing.filter((l) => `${l.order}|${l.date}` === key && l.source !== "Manual" && !l.staffStatus)
+    if (!live.every((l) => sent.get(l.id)?.staffStatus === kind)) continue
     for (const l of lines) {
       const was = have.get(l.id)
       if (!was || was.source === "Manual" || was.staffStatus) continue

@@ -429,16 +429,26 @@ test("duplicate lines stay out of To make, printouts and the feed, through the b
 })
 
 // ---------------------------------------------------------------------------
-// Known gap, left as a todo for the build session to decide.
+// A post that carries part of an order (or MAX_ROWS cuts one).
 
-test(
-  "tracker cancels: a post that carries only some lines of an order never greys the lines it did not carry",
-  { todo: "scanCancels checks only the lines in the post; if a post can carry part of an order (or MAX_ROWS cuts one), a one-line cancel greys the whole card here" },
-  () => {
-    const here = [line({ id: "8701-1", item: "Celebration cake 8in vanilla" }), line({ id: "8701-2", item: "Croissant Baked", qty: 12 })]
-    // This hour's post carries only line 1, cancelled in the tracker.
-    const out = scanCancels(here, [{ ...here[0], ...CANCEL }], NOW)
-    const card = groupCards(applied(here, out))[0]
-    assert.equal(card.dead, false)
-  }
-)
+test("tracker cancels: a post that carries only some lines of an order never greys the lines it did not carry", () => {
+  const here = [line({ id: "8701-1", item: "Celebration cake 8in vanilla" }), line({ id: "8701-2", item: "Croissant Baked", qty: 12 })]
+  // This hour's post carries only line 1, cancelled in the tracker.
+  const out = scanCancels(here, [{ ...here[0], ...CANCEL }], NOW)
+  assert.deepEqual(out, [])
+  assert.equal(groupCards(applied(here, out))[0].dead, false)
+  // Next hour the whole order comes, cancelled: it lands.
+  assert.equal(scanCancels(here, here.map((l) => ({ ...l, ...CANCEL })), NOW).length, 2)
+  // A Manual line or a duplicate on the same card does not have to be in the post.
+  const withShop = [...here, line({ id: "MDDDDDD-1", order: "8701", source: "Manual" }), line({ id: "Dup-2", order: "8701", staffStatus: "duplicate" })]
+  assert.equal(scanCancels(withShop, here.map((l) => ({ ...l, ...CANCEL })), NOW).length, 2)
+})
+
+test("a pending order later cancelled still lists, greyed, so Undo is reachable", () => {
+  const c = groupCards([line({ id: "Enq2-1", order: "Enq2", source: "Email or form", date: "2026-12-24", ...CANCEL })])
+  assert.equal(c[0].pending, true)
+  assert.equal(c[0].dead, true)
+  assert.equal(showCards(c, "day:2026-12-24", "2026-12-23").length, 1)
+  assert.equal(showCards(c, "pending", "2026-12-23").length, 0)
+  assert.equal(toMake(c, "Both").reduce((n, col) => n + col.total, 0), 0)
+})
