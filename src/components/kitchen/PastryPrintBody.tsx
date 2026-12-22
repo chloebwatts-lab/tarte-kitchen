@@ -13,7 +13,7 @@ import {
   type PrintRequest,
 } from "@/lib/pastry-orders/print"
 import type { ItemMerge } from "@/lib/pastry-orders/item-names"
-import { PASTRY_VENUES, longDay, niceTime, plain, shortDay, type PastryCard, type PastryLine } from "@/lib/pastry-orders/shared"
+import { PASTRY_VENUES, everyVenue, longDay, niceTime, plain, shortDay, splitWords, type PastryCard, type PastryLine } from "@/lib/pastry-orders/shared"
 
 /**
  * Pastry Orders printouts (Shawna, 2 Dec 2026): what goes on the A4 page.
@@ -38,6 +38,7 @@ export const PRINT_CSS = `
 .pp-mark{font-family:Georgia,"Times New Roman",serif;font-weight:700;font-size:22px}
 .pp-cols{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}
 .pp-cols.one{grid-template-columns:1fr}
+.pp-split{display:block;font-size:10.5px;color:#555;font-weight:400;margin-top:1px}
 .pp-make{list-style:none;margin:0;padding:0}
 .pp-make li{display:flex;gap:10px;padding:3px 0;border-bottom:1px solid #ccc;font-size:13.5px}
 .pp-make b{min-width:34px;text-align:right}
@@ -189,7 +190,10 @@ export function PastryPrintBody({ req, lines, now, merges = [] }: { req: PrintRe
                       {col.items.map((i) => (
                         <li key={i.item}>
                           <b>{qtyText(i.qty)}</b>
-                          <span>{i.item}</span>
+                          <span>
+                            {i.item}
+                            {col.joined && i.split && i.split.length > 0 && <small className="pp-split">{splitWords(i.split)}</small>}
+                          </span>
                         </li>
                       ))}
                     </ul>
@@ -203,7 +207,7 @@ export function PastryPrintBody({ req, lines, now, merges = [] }: { req: PrintRe
                 <tr>
                   <th style={{ width: "11%" }}>Time</th>
                   <th style={{ width: "24%" }}>Customer</th>
-                  {req.venue === "Both" && <th style={{ width: "12%" }}>Venue</th>}
+                  {everyVenue(req.venue) && <th style={{ width: "12%" }}>Venue</th>}
                   <th>Items</th>
                 </tr>
               </thead>
@@ -215,7 +219,7 @@ export function PastryPrintBody({ req, lines, now, merges = [] }: { req: PrintRe
                       <div className="pp-name">{c.customer || "No name"}</div>
                       <div className="pp-small">#{c.order}</div>
                     </td>
-                    {req.venue === "Both" && <td>{c.venue || "Not set"}</td>}
+                    {everyVenue(req.venue) && <td>{c.venue || "Not set"}</td>}
                     <td>
                       <Items card={c} />
                       {c.notes.map((n) => (
@@ -298,7 +302,7 @@ export function PastryPrintBody({ req, lines, now, merges = [] }: { req: PrintRe
     // One page per venue. With both venues, orders whose pickup place is not
     // known get a page of their own; with one venue they print on it.
     const sections: { key: string; label: string; orders: PastryCard[] }[] =
-      req.venue === "Both"
+      everyVenue(req.venue)
         ? [
             ...PASTRY_VENUES.map((v) => ({ key: v, label: v, orders: dayOrders(cards, req.day, v, false) })),
             { key: "unset", label: "Venue not set", orders: dayOrders(cards, req.day, "Both").filter(isVenueUnset) },

@@ -152,27 +152,42 @@ export interface NameLine {
   item: string
   qty: number
   source?: string
+  venue?: string
+}
+
+/** One venue's share of a joined line ("Burleigh 51"). */
+export interface VenueQty {
+  venue: string
+  qty: number
 }
 
 export interface ItemTotal {
   item: string
   qty: number
+  /** With `splitBy`: each venue's share, in that order, venues with none left out. */
+  split?: VenueQty[]
 }
 
 /**
  * Item totals with the same item on one line, biggest first. `clean` turns a
  * raw item into the name to show (the caller's own tidy-up).
  */
-export function groupTotals(lines: readonly NameLine[], merges: readonly ItemMerge[] = [], clean: (s: string) => string = (s) => s.trim()): ItemTotal[] {
+export function groupTotals(
+  lines: readonly NameLine[],
+  merges: readonly ItemMerge[] = [],
+  clean: (s: string) => string = (s) => s.trim(),
+  splitBy?: readonly string[]
+): ItemTotal[] {
   const map = mergeMap(merges)
-  const groups = new Map<string, { qty: number; names: Map<string, NameSeen> }>()
+  const groups = new Map<string, { qty: number; names: Map<string, NameSeen>; venues: Map<string, number> }>()
   for (const l of lines) {
     const name = clean(l.item)
     if (!name) continue
     const own = itemKey(name) || `raw:${name}`
     const key = resolveKey(own, map)
-    const g = groups.get(key) ?? { qty: 0, names: new Map<string, NameSeen>() }
+    const g = groups.get(key) ?? { qty: 0, names: new Map<string, NameSeen>(), venues: new Map<string, number>() }
     g.qty += Number(l.qty) || 0
+    g.venues.set(l.venue ?? "", (g.venues.get(l.venue ?? "") ?? 0) + (Number(l.qty) || 0))
     const seen = g.names.get(name) ?? { name, lines: 0, online: 0, native: own === key }
     seen.lines++
     if (l.source === "Squarespace") seen.online++
@@ -180,7 +195,11 @@ export function groupTotals(lines: readonly NameLine[], merges: readonly ItemMer
     groups.set(key, g)
   }
   return [...groups.values()]
-    .map((g) => ({ item: bestName([...g.names.values()]), qty: g.qty }))
+    .map((g) => ({
+      item: bestName([...g.names.values()]),
+      qty: g.qty,
+      ...(splitBy ? { split: splitBy.map((venue) => ({ venue, qty: g.venues.get(venue) ?? 0 })).filter((v) => v.qty !== 0) } : {}),
+    }))
     .sort((a, b) => b.qty - a.qty || a.item.localeCompare(b.item))
 }
 

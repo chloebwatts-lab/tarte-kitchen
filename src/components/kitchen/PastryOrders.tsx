@@ -46,6 +46,8 @@ import {
   type PastryCard,
   type PastryLogEntry,
   type ShowKey,
+  everyVenue,
+  splitWords,
   type VenueFilter,
 } from "@/lib/pastry-orders/shared"
 import { PRINT_KINDS, printHref, type PrintKind } from "@/lib/pastry-orders/print"
@@ -134,6 +136,7 @@ const CSS = `
 .po-make li:last-child{border-bottom:0}
 .po-make li b{min-width:30px;text-align:right}
 .po-make ul{list-style:none;margin:6px 0 0;padding:0}
+.po-split{display:block;font-size:12.5px;color:var(--po-mute);margin-top:2px}
 .po-order{display:grid;grid-template-columns:1fr;gap:6px}
 @media(min-width:560px){.po-order{grid-template-columns:86px 1fr;gap:0 14px}}
 .po-time{font-family:Georgia,'Times New Roman',serif;font-weight:700;font-size:22px}
@@ -243,7 +246,7 @@ export function PastryOrders({
       const s = Number(localStorage.getItem(SEEN_KEY))
       setSeenAt(s > 0 ? s : null)
       const v = localStorage.getItem(VENUE_KEY)
-      if (v === "Burleigh" || v === "Currumbin") setVenue(v)
+      if (v === "Burleigh" || v === "Currumbin" || v === "All") setVenue(v)
     } catch {}
     setNowMs(Date.now())
     const t = setInterval(() => router.refresh(), 60_000)
@@ -655,6 +658,7 @@ export function PastryOrders({
               {PASTRY_VENUES.map((v) => (
                 <option key={v}>{v}</option>
               ))}
+              <option value="All">All venues</option>
             </select>
           </div>
         </div>
@@ -665,7 +669,7 @@ export function PastryOrders({
               Cakes booked
             </div>
             <div className="po-make">
-              {(venue === "Both" ? [...PASTRY_VENUES] : [venue]).map((v) => (
+              {(everyVenue(venue) ? [...PASTRY_VENUES] : [venue]).map((v) => (
                 <div key={v}>
                   <div className="po-caps">
                     {v} ({listed.filter((c) => c.venue === v && !c.dead).length} cakes)
@@ -690,7 +694,10 @@ export function PastryOrders({
                     {col.items.map((i) => (
                       <li key={i.item}>
                         <b>{i.qty}</b>
-                        <span>{i.item}</span>
+                        <span>
+                          {i.item}
+                          {col.joined && i.split && i.split.length > 0 && <small className="po-split">{splitWords(i.split)}</small>}
+                        </span>
                       </li>
                     ))}
                     {col.items.length === 0 && <li style={{ color: "var(--po-mute)" }}>Nothing to make</li>}
@@ -914,9 +921,9 @@ function PrintSheet({
         Venue
       </label>
       <div className="po-actions" style={{ marginTop: 0 }}>
-        {(["Both", ...PASTRY_VENUES] as VenueFilter[]).map((v) => (
+        {(["Both", ...PASTRY_VENUES, "All"] as VenueFilter[]).map((v) => (
           <button key={v} type="button" className={chip(where === v)} onClick={() => setWhere(v)}>
-            {v === "Both" ? "Both venues" : v}
+            {v === "Both" ? "Both venues" : v === "All" ? "All venues, one total" : v}
           </button>
         ))}
       </div>
@@ -965,7 +972,7 @@ function AddSheet({ board, venue, onClose, onSaved }: { board: PastryBoard; venu
   const [d, setD] = useState<ManualOrderInput>({
     customer: "",
     contact: "",
-    venue: venue === "Both" ? "" : venue,
+    venue: everyVenue(venue) ? "" : venue,
     channel: "In store",
     date: "",
     time: "",

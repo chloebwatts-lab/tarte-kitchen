@@ -23,6 +23,7 @@ import {
   type MakeColumn,
   type PastryCard,
   type PastryLine,
+  everyVenue,
   type VenueFilter,
 } from "./shared"
 import type { ItemMerge } from "./item-names"
@@ -58,7 +59,7 @@ export function parsePrintRequest(sp: Record<string, string | string[] | undefin
   return {
     kind: isPrintKind(kind) ? kind : "prep",
     day: validDay(one(sp.day)) || today,
-    venue: venue === "Burleigh" || venue === "Currumbin" ? venue : "Both",
+    venue: venue === "Burleigh" || venue === "Currumbin" || venue === "All" ? venue : "Both",
     week: one(sp.range) !== "day",
   }
 }
@@ -80,7 +81,7 @@ export function liveCards(lines: PastryLine[]): PastryCard[] {
   return groupCards(lines.filter((l) => l.status !== "cancelled" && !isHiddenItem(l.item))).filter(counted)
 }
 
-const venueOk = (c: PastryCard, venue: VenueFilter) => venue === "Both" || c.venue === venue
+const venueOk = (c: PastryCard, venue: VenueFilter) => everyVenue(venue) || c.venue === venue
 
 /** An order whose pickup place the scan could not read. It shows on every venue's printout so nobody misses it. */
 export const isVenueUnset = (c: PastryCard) => !PASTRY_VENUES.includes(c.venue as (typeof PASTRY_VENUES)[number])
@@ -246,7 +247,7 @@ export function cardCakeMessages(c: PastryCard): string[] {
   return [...new Set(c.lines.filter((l) => isCake(l.item)).map((l) => cakeMessage(plain(l.notes) || joinNotes(c.notes))).filter(Boolean))]
 }
 
-/** "Burleigh and Currumbin" or the one venue. */
+/** "Burleigh and Currumbin", "All venues, one total" or the one venue. */
 export function venueWords(venue: VenueFilter): string {
-  return venue === "Both" ? PASTRY_VENUES.join(" and ") : venue
+  return venue === "All" ? "All venues, one total" : venue === "Both" ? PASTRY_VENUES.join(" and ") : venue
 }

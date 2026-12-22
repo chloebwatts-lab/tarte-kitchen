@@ -351,10 +351,18 @@ export function sortCards(cards: PastryCard[]): PastryCard[] {
   )
 }
 
-export type VenueFilter = "Both" | PastryVenue
+/**
+ * "Both" lists each venue on its own, side by side. "All" (All venues, 23 Dec
+ * 2026) lists the same orders but makes one joined To make: the same item
+ * across every venue on one line, with each venue's share under it.
+ */
+export type VenueFilter = "Both" | "All" | PastryVenue
+
+/** Both and All venues read every venue's orders. */
+export const everyVenue = (venue: VenueFilter | string): boolean => venue === "Both" || venue === "All"
 
 export function byVenue(cards: PastryCard[], venue: VenueFilter): PastryCard[] {
-  return venue === "Both" ? cards : cards.filter((c) => c.venue === venue)
+  return everyVenue(venue) ? cards : cards.filter((c) => c.venue === venue)
 }
 
 export type ShowKey = "today" | "tomorrow" | "next7" | "cakes" | "attention" | "all" | "pending" | `day:${string}`
@@ -416,8 +424,15 @@ export function countCards(cards: PastryCard[], today: string): PastryCounts {
 export interface MakeColumn {
   venue: string
   total: number
-  items: { item: string; qty: number }[]
+  items: { item: string; qty: number; split?: { venue: string; qty: number }[] }[]
+  /** All venues: one joined column, each line with its venue split. */
+  joined?: boolean
 }
+
+export const ALL_VENUES_LABEL = "All venues"
+
+/** "Burleigh 51 · Currumbin 12" under a joined To make line. */
+export const splitWords = (split: readonly { venue: string; qty: number }[] = []): string => split.map((s) => `${s.venue} ${s.qty}`).join(" · ")
 
 /**
  * The To make box: item totals by venue, biggest first. Cancelled and
@@ -426,6 +441,12 @@ export interface MakeColumn {
  * rules in ./item-names.ts, plus the owner's merges from the Item names list.
  */
 export function toMake(cards: PastryCard[], venue: VenueFilter = "Both", merges: readonly ItemMerge[] = []): MakeColumn[] {
+  if (venue === "All") {
+    // The same lines the venue columns count, added up: every counted card with a known venue.
+    const lines = cards.filter((c) => counted(c) && (PASTRY_VENUES as readonly string[]).includes(c.venue)).flatMap((c) => c.lines.map((l) => ({ ...l, venue: c.venue })))
+    const items = groupTotals(lines, merges, (s) => plain(s, 200), PASTRY_VENUES)
+    return [{ venue: ALL_VENUES_LABEL, total: items.reduce((s, i) => s + i.qty, 0), items, joined: true }]
+  }
   const venues = venue === "Both" ? [...PASTRY_VENUES] : [venue]
   return venues.map((v) => {
     const lines = cards.filter((c) => counted(c) && c.venue === v).flatMap((c) => c.lines)

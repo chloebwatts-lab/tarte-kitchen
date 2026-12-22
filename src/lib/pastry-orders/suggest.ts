@@ -107,7 +107,7 @@ export function cleanReply(v: unknown): string | null {
  * name, and this line goes into Shawna's email and the export for Claude.
  */
 export function screenLabel(view: string, venue: string, search = ""): string {
-  const where = venue === "Burleigh" || venue === "Currumbin" ? venue : "both venues"
+  const where = venue === "Burleigh" || venue === "Currumbin" ? venue : venue === "All" ? "all venues, one total" : "both venues"
   return search.trim() ? `Pastry Orders: a search, ${where}` : `Pastry Orders: ${view || "Today"}, ${where}`
 }
 
