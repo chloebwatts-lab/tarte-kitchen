@@ -289,13 +289,13 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     know: [
       "Roti canai (ROH-tee cha-NAI) is a flaky Malaysian flatbread.",
       "The curry is coconut based with lemongrass, ginger and lime leaf.",
-      "The green curry has a little fish sauce. Tell a guest with a fish allergy, or one who asks.",
+      "The green curry has a little fish sauce and shrimp paste. Tell a guest with a fish allergy or a shellfish allergy, or one who asks.",
     ],
     can: { V: yes(), VE: no("Eggs and dairy."), GF: no("The roti."), DF: no("Cream in the eggs, and the hash.") },
     add: ["Avo $6.50", "Grilled halloumi $8"],
     drink: { bar: "Grande Mimosa", soft: "Fresh orange juice" },
-    contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "FISH", "SULPHITE"], allergenFrom: "card",
-    where: "Gluten and soy are the roti. Fish is the fish sauce in the curry. Dairy is in the eggs and the hash.",
+    contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "FISH", "CRUSTACEAN", "SULPHITE"], allergenFrom: "card",
+    where: "Gluten and soy are the roti. Fish is the fish sauce in the curry, and shellfish is the shrimp paste in the curry paste. Dairy is in the eggs and the hash.",
   },
   {
     slug: "crumpet-benny", name: "Crumpet Benny", price: "$26.90 bacon · $28.90 salmon", menus: ["restaurant"], section: "Brunch",
@@ -498,12 +498,13 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     know: [
       "The broth is coconut based with lemongrass, ginger and lime leaf.",
       "The roti is for the broth. Tell them to dip it.",
+      "The broth has fish sauce and shrimp paste. Tell a guest with a fish or shellfish allergy.",
     ],
     can: { V: no(), VE: no(), GF: can("Without the roti."), DF: no("Not marked dairy free on the menu, so don't promise it.") },
     add: ["Broccolini and asparagus $9.50", "Fries $10"],
     drink: { bar: "Sauvignon Blanc", soft: "Cloudy apple juice" },
-    contains: ["GLUTEN", "WHEAT", "SOY", "FISH", "SULPHITE"], allergenFrom: "menu",
-    where: "Gluten and soy are the roti. There is fish sauce in the broth.",
+    contains: ["GLUTEN", "WHEAT", "SOY", "FISH", "CRUSTACEAN", "SULPHITE"], allergenFrom: "menu",
+    where: "Gluten and soy are the roti. There is fish sauce in the broth, and shrimp paste (shellfish) in the curry paste.",
   },
   {
     slug: "steak-frites", name: "Steak & Frites", price: "$41.90", menus: ["restaurant"], section: "Lunch", photo: "steak-frites",
@@ -512,8 +513,8 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     from: "Sauces and mustard butter made here.",
     know: [
       "Always ask how they would like it cooked.",
-      "L'entrecôte (lon-truh-COAT) is the famous Paris steak sauce. Ours is butter, herbs, mustard, capers, walnuts and Worcestershire.",
-      "Nut or fish allergy: no L'entrecôte sauce. The walnuts and the Worcestershire (anchovy) are in it.",
+      "L'entrecôte (lon-truh-COAT) is the famous Paris steak sauce. Ours is butter, herbs, mustard, capers, walnuts, anchovies and Worcestershire.",
+      "Nut or fish allergy: no L'entrecôte sauce. It has walnuts, anchovies and Worcestershire.",
       "Mustard butter is butter, Dijon, red chilli, golden shallot and parsley.",
       "Chimichurri (chim-ee-CHOO-ree) is a fresh parsley, garlic and oil sauce from Argentina.",
     ],
@@ -522,7 +523,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     add: ["Side green salad $5", "Fried egg $4", "Exotic mushrooms $7.50"],
     drink: { bar: "Rosé", soft: "Arnold Palmer" },
     contains: ["MILK", "EGG", "TREE_NUT", "FISH", "SULPHITE"], allergenFrom: "card",
-    where: "Walnut, fish, egg and dairy are in the L'entrecôte sauce. Dairy is the mustard butter too. Steak, fries and chimichurri have none. No gluten.",
+    where: "Walnut, fish (anchovies and Worcestershire), egg and dairy are in the L'entrecôte sauce. Dairy is the mustard butter too. Steak, fries and chimichurri have none. No gluten.",
   },
   {
     slug: "crab-linguine", name: "Crab Linguine", price: "$39.90", menus: ["restaurant"], section: "Lunch", afternoon: true,
@@ -780,9 +781,10 @@ export const ITEMS: MenuItem[] = DISHES.map((i) => ({ ...i, diet: dietOf(i.can) 
 export const MENU_TAG_DISPUTED: string[] = ["wombok-chicken-salad"]
 
 /**
- * Marked V on the printed menu although the recipe card has fish sauce in
- * the green curry. Chloe, 16 Dec 2026: "Just leave it V". The fish stays on
- * the allergy line, and the card tells staff to say so to anyone who asks.
+ * Marked V on the printed menu although the green curry has fish sauce, and
+ * (found 23 Dec 2026) shrimp paste in the Mae Ploy curry paste. Chloe, 16 Dec
+ * 2026: "Just leave it V". Fish and shellfish stay on the allergy line, and
+ * the card tells staff to say so to anyone who asks.
  */
 export const V_AS_PRINTED: string[] = ["roti-canai"]
 
