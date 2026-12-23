@@ -289,7 +289,7 @@ describe("menu quiz: one right answer", () => {
       CRUSTACEAN: /shellfish|prawn|crab/i,
       FISH: /\bfish\b|anchov|salmon|tuna/i,
       SESAME: /sesame/i,
-      TREE_NUT: /\bnuts?\b|pistachio|praline|macadamia|almond|hazelnut/i,
+      TREE_NUT: /\bnuts?\b|walnut|pistachio|praline|macadamia|almond|hazelnut/i,
     }
     const odd = new Set<string>()
     eachQuestion("allergen", (q, [a]) => {
@@ -455,7 +455,7 @@ describe("menu guide, second pass: the card's words, its tags and the quiz agree
       CRUSTACEAN: /shellfish|prawn|crab|lobster/i,
       FISH: /\bfish\b|anchov|salmon|tuna|worcestershire/i,
       SESAME: /sesame|togarashi|everything bagel/i,
-      TREE_NUT: /\bnuts?\b|pistachio|praline|macadamia|almond|hazelnut/i,
+      TREE_NUT: /\bnuts?\b|walnut|pistachio|praline|macadamia|almond|hazelnut/i,
     }
     const odd: string[] = []
     for (const i of ITEMS) {
@@ -508,10 +508,12 @@ describe("menu guide, second pass: the card's words, its tags and the quiz agree
     // Gluten free flour and tamari in the fritters, and the cheesecake.
     assert.equal(is("pea-fritters", "GF"), "yes")
     assert.equal(is("creme-brulee-cheesecake", "GF"), "yes")
-    // Not settled, so only with the change: sauces off the steak, wonton off the salad.
-    assert.equal(is("steak-frites", "GF"), "can")
+    // Steak settled with Jose 23 Dec 2026: no BBQ sauce in the L'entrecôte, no flour in the mustard butter.
+    assert.equal(is("steak-frites", "GF"), "yes")
+    assert.ok(bySlug.get("steak-frites")!.contains.includes("TREE_NUT"), "walnuts in the L'entrecôte sauce")
+    // Not settled, so only with the change: wonton off the salad.
     assert.equal(is("wombok-chicken-salad", "GF"), "can")
-    assert.deepEqual([...MENU_TAG_DISPUTED].sort(), ["steak-frites", "wombok-chicken-salad"])
+    assert.deepEqual([...MENU_TAG_DISPUTED].sort(), ["wombok-chicken-salad"])
     // Vegetarian and vegan.
     assert.equal(is("crumpet-benny", "V"), "can")
     assert.equal(is("chilli-benny", "V"), "can")
@@ -795,7 +797,7 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
   const DAIRY = ["cream cheese", "butter", "buttermilk", "cream", "cheese", "cheddar", "parmesan", "halloumi", "burrata", "yoghurt", "mascarpone", "hollandaise", "ricotta", "custard", "milk", "brioche", "crème fraîche"]
   const DAIRY_PARTS = [...DAIRY, "jam", "hash", "bun", "crumbing", "cookie", "curd", "filling", "pancakes"]
   const BREAD = ["sourdough", "bagel", "bun", "brioche", "crumpet", "bread", "toast"]
-  const GLUTEN_PARTS = [...BREAD, "roti", "tortilla", "wonton", "tempura", "batter", "crumb", "crumbed", "pasta", "linguine", "granola", "biscuit", "cookie", "pancakes", "soy sauce", "BBQ sauce", "L'entrecôte sauce", "mustard butter"]
+  const GLUTEN_PARTS = [...BREAD, "roti", "tortilla", "wonton", "tempura", "batter", "crumb", "crumbed", "pasta", "linguine", "granola", "biscuit", "cookie", "pancakes", "soy sauce", "BBQ sauce"]
   const EGG = ["eggs?", "meringue", "mayo", "hollandaise", "custard", "honey"]
   const EGG_PARTS = ["meringue", "mayo", "hollandaise", "custard", "pasta", "bun", "cookie", "filling", "fritter"]
 
@@ -892,8 +894,7 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
     assert.deepEqual(odd, [])
     // The ones a slip would hurt most, by name.
     const how = (slug: string, k: DietKey) => bySlug.get(slug)!.can[k].how ?? ""
-    assert.match(how("steak-frites", "GF"), /No L'entrecôte sauce and no mustard butter/)
-    assert.match(how("maple-bacon-bagel", "GF"), /no mustard butter/)
+    assert.match(how("maple-bacon-bagel", "GF"), /Gluten free bread instead of the bagel/)
     assert.match(how("blt", "DF"), /No butter and no bacon jam/)
     assert.match(how("wombok-chicken-salad", "GF"), /No crispy wonton/)
     assert.match(how("grilled-barramundi", "GF"), /Without the roti/)

@@ -188,7 +188,7 @@ export const HOUSE_FACTS: string[] = [
   "Our own bakery makes the sourdough, bagels, crumpets and pastries.",
   "Coffee is Parallel Roasters. It is our own Tarte House Blend.",
   "Eggs and chicken are free range.",
-  "Prawns are Mooloolaba king prawns. Barramundi is Coral Coast. Spanner crab is Queensland wild caught. Tuna is Australian yellowfin.",
+  "Prawns are Mooloolaba king prawns. Barramundi is Coral Coast. Spanner crab is Queensland wild caught. Tuna is yellowfin from Mooloolaba, Queensland. Gurnard is from New Zealand. Smoked salmon is sustainable smoked salmon from Norway.",
   "GFO on the menu means we can make it gluten free. DFO dairy free. VO vegetarian. The card says how.",
   "Bar opens at 10am. Happy hour is 2 to 3pm, cocktails $15.",
   "Afternoon menu is Monday to Friday 2 to 3pm. Weekends 3 to 4pm is snacks only. Desserts until sold out.",
@@ -267,7 +267,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     slug: "pressed-tuna", name: "Pressed Tuna & Green Tomato", price: "$28", menus: ["restaurant"], section: "Starters", photo: "pressed-tuna", afternoon: true,
     say: "Raw yellowfin tuna, pressed thin, with salted green tomato, fried capers, shallot, chive and Joseph's First Run olive oil.",
     sell: "Our lightest plate. Paper thin raw tuna, salty capers and beautiful olive oil. Perfect with a glass of Prosecco.",
-    from: "Australian yellowfin tuna, sashimi grade.",
+    from: "Yellowfin tuna from Mooloolaba, Queensland, sashimi grade.",
     know: [
       "It is served raw, like a carpaccio. Say so before they order.",
       "No gluten and no dairy as it comes.",
@@ -371,7 +371,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     slug: "twice-salmon-bagel", name: "Twice Salmon Bagel", price: "$28.90", menus: ["restaurant"], section: "Brunch", photo: "twice-salmon-bagel", afternoon: true,
     say: "Smoked salmon on our own bagel with herbed cream cheese, house pickles, pickled red onion and capers two ways.",
     sell: "A bagel we bake ourselves, piled with smoked salmon, herbed cream cheese and capers both fresh and crispy.",
-    from: "Bagel baked by our bakery. Pickles made here.",
+    from: "Sustainable smoked salmon from Norway. Bagel baked by our bakery. Pickles made here.",
     can: { V: no(), VE: no(), GF: can("Gluten free bread instead of the bagel."), DF: can("No herbed cream cheese.") },
     add: ["Avo $6.50", "Poached or fried egg $4"],
     drink: { bar: "Prosecco", soft: "Fresh orange juice" },
@@ -449,7 +449,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     slug: "fish-and-chips", name: "Fish & Chips", price: "$31.90", menus: ["restaurant", "cafe"], section: "Lunch", afternoon: true,
     say: "Tempura gurnard with shoestring fries, a fresh green salad with lemon dressing and green pepper amazu.",
     sell: "Fish and chips done light. Crisp tempura, sweet white fish, and a sharp green pepper amazu instead of heavy tartare.",
-    from: "Gurnard, usually from New Zealand.",
+    from: "New Zealand gurnard.",
     know: [
       "Gurnard is a sweet, firm white fish.",
       "Amazu (ah-MAH-zoo) is a sweet rice vinegar dressing. Ours has green pepper.",
@@ -477,7 +477,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     slug: "tuna-nicoise", name: "Aegean Tuna Niçoise", price: "$33.90", menus: ["restaurant"], section: "Lunch", photo: "nicoise", afternoon: true,
     say: "Sesame crusted seared tuna with asparagus, heirloom tomatoes, cucumber, crispy herb potatoes, capers and a lemon anchovy dressing.",
     sell: "Summer on a plate. Rare seared tuna in a sesame crust, crispy herb potatoes and a bright lemon dressing. Fresh but filling.",
-    from: "Australian yellowfin tuna, sashimi grade.",
+    from: "Yellowfin tuna from Mooloolaba, Queensland, sashimi grade.",
     know: [
       "Say it nee-SWAHZ. A classic salad from Nice, France.",
       "Aegean is ih-JEE-un, the sea between Greece and Türkiye.",
@@ -512,15 +512,17 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     from: "Sauces and mustard butter made here.",
     know: [
       "Always ask how they would like it cooked.",
-      "L'entrecôte (lon-truh-COAT) is the famous Paris steak sauce: butter, herbs, mustard and capers.",
+      "L'entrecôte (lon-truh-COAT) is the famous Paris steak sauce. Ours is butter, herbs, mustard, capers, walnuts and Worcestershire.",
+      "Nut or fish allergy: no L'entrecôte sauce. The walnuts and the Worcestershire (anchovy) are in it.",
+      "Mustard butter is butter, Dijon, red chilli, golden shallot and parsley.",
       "Chimichurri (chim-ee-CHOO-ree) is a fresh parsley, garlic and oil sauce from Argentina.",
     ],
-    can: { V: no(), VE: no(), GF: can("No L'entrecôte sauce and no mustard butter. Chimichurri stays."), DF: no("The L'entrecôte sauce and the mustard butter are butter.") },
+    can: { V: no(), VE: no(), GF: yes(), DF: no("The L'entrecôte sauce and the mustard butter are butter.") },
     swap: "Salad instead of fries, no charge. Sauce on the side.",
     add: ["Side green salad $5", "Fried egg $4", "Exotic mushrooms $7.50"],
     drink: { bar: "Rosé", soft: "Arnold Palmer" },
-    contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "FISH", "SULPHITE"], allergenFrom: "card",
-    where: "Every allergen is in the L'entrecôte sauce and the mustard butter. Steak, fries and chimichurri have none on the recipe card.",
+    contains: ["MILK", "EGG", "TREE_NUT", "FISH", "SULPHITE"], allergenFrom: "card",
+    where: "Walnut, fish, egg and dairy are in the L'entrecôte sauce. Dairy is the mustard butter too. Steak, fries and chimichurri have none. No gluten.",
   },
   {
     slug: "crab-linguine", name: "Crab Linguine", price: "$39.90", menus: ["restaurant"], section: "Lunch", afternoon: true,
@@ -619,12 +621,12 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     sell: "Sweet, salty and a little spicy. Maple bacon and hot honey on our own everything bagel.",
     from: "Bagel baked by our bakery. Hot honey made here.",
     know: ["Hot honey is honey with chilli. Sweet first, then a gentle heat."],
-    can: { V: no(), VE: no(), GF: can("Gluten free bread instead of the bagel, and no mustard butter."), DF: no("Cream cheese, and cream in the egg.") },
+    can: { V: no(), VE: no(), GF: can("Gluten free bread instead of the bagel."), DF: no("Cream cheese, and cream in the egg.") },
     noSwap: "No fries instead of the crisps. Add a side.",
     add: ["House potato hash $7.50", "Avo $6.50"],
     drink: { bar: "Breakfast Mary", soft: "Tarte House Blend coffee" },
     contains: ["GLUTEN", "WHEAT", "MILK", "EGG", "SOY", "SESAME"], allergenFrom: "card",
-    where: "Gluten and sesame are the bagel. Dairy is the cream cheese. Soy is the miso in the egg. The recipe card also has a mustard butter with flour in it.",
+    where: "Gluten and sesame are the bagel. Dairy is the cream cheese. Soy is the miso in the egg.",
   },
   {
     slug: "bec-bagel", name: "BEC Bagel", price: "$22.90", menus: ["cafe"], section: "Brunch", photo: "bec-bagel",
@@ -658,7 +660,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     slug: "lox-bagel", name: "Lox Bagel", price: "$24.90", menus: ["cafe"], section: "Brunch", photo: "lox-bagel",
     say: "Smoked salmon, herb cream cheese, pickled onion, crispy capers and watercress on our own bagel, with house crisps.",
     sell: "The New York classic on a bagel we bake ourselves. Smoked salmon, herb cream cheese, capers and pickled onion.",
-    from: "Bagel baked by our bakery.",
+    from: "Sustainable smoked salmon from Norway. Bagel baked by our bakery.",
     know: ["Lox is the New York word for cured salmon."],
     can: { V: no(), VE: no(), GF: can("Gluten free bread instead of the bagel."), DF: can("No herb cream cheese.") },
     noSwap: "No fries instead of the crisps. Add a side.",
@@ -768,14 +770,14 @@ export const ITEMS: MenuItem[] = DISHES.map((i) => ({ ...i, diet: dietOf(i.can) 
 
 /**
  * Dishes the printed menu calls gluten free as they come, where the guide
- * says only with a change (16 Dec 2026). Steak & Frites: Chloe was not sure
- * which BBQ sauce goes in the L'entrecôte sauce, and the mustard butter card
- * lists flour, so both come off. Wombok salad: the crispy wonton comes off.
- * The quiz leaves these out of its gluten free question. Pea Fritters and
- * the cheesecake were on this list until Chloe settled them: gluten free
- * flour and tamari in the fritters, and the cheesecake is gluten free.
+ * says only with a change (16 Dec 2026). Wombok salad: the crispy wonton
+ * comes off. The quiz leaves these out of its gluten free question. Pea
+ * Fritters, the cheesecake and Steak & Frites were on this list until Chloe
+ * settled them: gluten free flour and tamari in the fritters, a gluten free
+ * biscuit base, and (23 Dec 2026, with Jose) no BBQ sauce in the L'entrecôte
+ * sauce and no flour in the mustard butter.
  */
-export const MENU_TAG_DISPUTED: string[] = ["steak-frites", "wombok-chicken-salad"]
+export const MENU_TAG_DISPUTED: string[] = ["wombok-chicken-salad"]
 
 /**
  * Marked V on the printed menu although the recipe card has fish sauce in
