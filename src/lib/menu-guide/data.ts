@@ -298,7 +298,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     where: "Gluten and soy are the roti. Fish is the fish sauce in the curry, and shellfish is the shrimp paste in the curry paste. Dairy is in the eggs and the hash.",
   },
   {
-    slug: "crumpet-benny", name: "Crumpet Benny", price: "$26.90 bacon · $28.90 salmon", menus: ["restaurant"], section: "Brunch",
+    slug: "crumpet-benny", name: "Crumpet Benny", price: "$26.90 bacon · $28.90 salmon", menus: ["restaurant"], section: "Brunch", photo: "crumpet-benny",
     say: "Free range poached eggs and miso hollandaise on our own wholemeal crumpet, with bacon or smoked salmon.",
     sell: "Our benny sits on a crumpet we make ourselves, so the miso hollandaise soaks right in.",
     from: "Crumpet made by our bakery. Hollandaise made here.",
@@ -330,7 +330,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     where: "Gluten is the sourdough. Soy is the miso. Dairy is the cream in the eggs and the parmesan. Sesame is the togarashi, which can be left off.",
   },
   {
-    slug: "brunch-edit", name: "The Tarte Brunch Edit", price: "$25.90", menus: ["restaurant"], section: "Brunch",
+    slug: "brunch-edit", name: "The Tarte Brunch Edit", price: "$25.90", menus: ["restaurant"], section: "Brunch", photo: "brunch-edit",
     say: "A brunch board. Boiled eggs, everything bagel, hash, avo, goat's cream, pickles and raspberry jam, with your pick of salmon, greens or prosciutto.",
     sell: "A little of everything on one board, built your way. The one for the guest who cannot choose.",
     from: "Bagel, hash, pickles and jam all made here.",
@@ -355,7 +355,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     where: "Gluten, dairy and egg are in both the pancakes and the custard.",
   },
   {
-    slug: "og-burrito", name: "OG Burrito", price: "$25.90", menus: ["restaurant"], section: "Brunch",
+    slug: "og-burrito", name: "OG Burrito", price: "$25.90", menus: ["restaurant"], section: "Brunch", photo: "og-burrito",
     say: "Bacon, fried potato, onion, peppers, cheese, guacamole and fried eggs, with jalapeños and hot sauce.",
     sell: "A proper breakfast burrito. Bacon, fried eggs, crispy potato, melted cheese and guac, with as much heat as they like.",
     from: "Double-smoked streaky bacon. Free range eggs.",
@@ -392,7 +392,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     where: "Gluten is the sourdough. Dairy is the butter on the toast.",
   },
   {
-    slug: "avo-toast", name: "Avo Toast", price: "$21.90", menus: ["restaurant", "cafe"], section: "Brunch",
+    slug: "avo-toast", name: "Avo Toast", price: "$21.90", menus: ["restaurant", "cafe"], section: "Brunch", photo: "avo-toast",
     say: "Avo on grain sourdough with fried shallots, fried garlic, spicy caramelised peanuts, coriander and spring onion.",
     sell: "Not your usual avo toast. Crunchy fried shallots and garlic, spicy caramelised peanuts and fresh herbs on our grain sourdough.",
     from: "Our own grain sourdough.",
@@ -491,7 +491,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     where: "Fish is the tuna and the anchovy in the dressing. Sesame is the crust. No gluten or dairy with the tuna.",
   },
   {
-    slug: "grilled-barramundi", name: "Grilled Barramundi", price: "$39.90", menus: ["restaurant"], section: "Lunch",
+    slug: "grilled-barramundi", name: "Grilled Barramundi", price: "$39.90", menus: ["restaurant"], section: "Lunch", photo: "barramundi",
     say: "Grilled barramundi in our green curry broth with charred broccolini, pickled green tomato, coriander and warm roti.",
     sell: "Grilled barramundi in a fragrant coconut green curry broth, with warm roti to soak it all up. Light, but full of flavour.",
     from: "Coral Coast barramundi, Australian.", origin: { what: "the barramundi", where: "Coral Coast, Australia" },
@@ -526,7 +526,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     where: "Walnut, fish (anchovies and Worcestershire), egg and dairy are in the L'entrecôte sauce. Dairy is the mustard butter too. Steak, fries and chimichurri have none. No gluten.",
   },
   {
-    slug: "crab-linguine", name: "Crab Linguine", price: "$39.90", menus: ["restaurant"], section: "Lunch", afternoon: true,
+    slug: "crab-linguine", name: "Crab Linguine", price: "$39.90", menus: ["restaurant"], section: "Lunch", photo: "crab-linguine", afternoon: true,
     say: "Spanner crab through linguine with herb confit tomato, garlic, chilli oil, white wine and parsley.",
     sell: "Real picked spanner crab tossed through linguine with confit tomato, garlic and a little chilli. Simple, generous and a bit special.",
     from: "Queensland wild caught spanner crab.",
@@ -592,7 +592,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     where: "Gluten, dairy, egg and soy are all in the cookie. Pistachio adds tree nuts.",
   },
   {
-    slug: "creme-brulee-cheesecake", name: "Crème Brûlée Cheesecake", price: "$13.90", menus: ["restaurant"], section: "Dessert", afternoon: true,
+    slug: "creme-brulee-cheesecake", name: "Crème Brûlée Cheesecake", price: "$13.90", menus: ["restaurant"], section: "Dessert", photo: "cheesecake", afternoon: true,
     say: "New York style baked ricotta cheesecake with a torched crème brûlée top.",
     sell: "Baked ricotta cheesecake with a torched crème brûlée top that cracks under the spoon.",
     from: "Made by our pastry team.",
@@ -603,7 +603,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     where: "Dairy and egg are the filling. No gluten.",
   },
   {
-    slug: "key-lime-pie", name: "Key Lime Pie", price: "$12.90", menus: ["restaurant"], section: "Dessert", afternoon: true,
+    slug: "key-lime-pie", name: "Key Lime Pie", price: "$12.90", menus: ["restaurant"], section: "Dessert", photo: "key-lime-pie", afternoon: true,
     say: "Caramelised biscuit base, key lime curd, whipped cream and lime zest.",
     sell: "Sharp, fresh and creamy. The one to offer after a big lunch.",
     from: "Made by our pastry team.",
@@ -715,7 +715,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     where: "Tree nuts are the praline and the granola. Gluten is the granola. Egg is the meringue.",
   },
   {
-    slug: "christmas-sandwich", name: "Christmas Sandwich", price: "$25.90", menus: ["cafe"], section: "Lunch",
+    slug: "christmas-sandwich", name: "Christmas Sandwich", price: "$25.90", menus: ["cafe"], section: "Lunch", photo: "christmas-sandwich",
     say: "Poached free range chicken, cranberry sauce, potato hash, pickles, miso mayo and watercress on soft scotch loaf.",
     sell: "Christmas lunch in a sandwich. Poached chicken, cranberry, crispy hash and miso mayo on soft scotch loaf. Only here for the season.",
     from: "Chicken poached here. Hash and pickles made here.",
