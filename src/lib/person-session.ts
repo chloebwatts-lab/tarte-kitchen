@@ -8,6 +8,7 @@ import {
   PERSON_COOKIE,
   decodeOwnerDevice,
   decodePerson,
+  idleMinutesFor,
   encodePerson,
   isManagerRole,
   personCookieOptions,
@@ -17,7 +18,7 @@ import type { AccessEventKind } from "@/generated/prisma/client"
 
 /** Server-side view of who is signed in to the staff area, or null. */
 export async function getPerson(): Promise<PersonSession | null> {
-  return decodePerson((await cookies()).get(PERSON_COOKIE)?.value)
+  return decodePerson((await cookies()).get(PERSON_COOKIE)?.value, Date.now(), idleMinutesFor((await headers()).get("user-agent")))
 }
 
 /** True on a device the owner marked as her own phone (see person-auth). */

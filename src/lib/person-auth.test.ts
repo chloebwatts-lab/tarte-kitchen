@@ -7,6 +7,8 @@ process.env.NEXTAUTH_SECRET = "test-only-secret-not-real-0000000000"
 import {
   ABSOLUTE_HOURS,
   IDLE_MINUTES,
+  SHARED_IDLE_MINUTES,
+  idleMinutesFor,
   SETUP_MINUTES,
   OWNER_DEVICE_DAYS,
   decodeOwnerDevice,
@@ -121,6 +123,24 @@ describe("person session cookie", () => {
     assert.ok(await decodePerson(await encodePerson(fresh), NOW))
     const stale = session({ iat: NOW - 24 * HOUR - 1, seen: NOW })
     assert.equal(await decodePerson(await encodePerson(stale), NOW), null)
+  })
+
+  test("shared iPads and computers sign out after 30 minutes idle; phones keep 6 hours (Chloe, 24 Dec 2026)", async () => {
+    const ipad = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15"
+    const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15"
+    const android = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+    const tablet = "Mozilla/5.0 (Linux; Android 15; SM-X710) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
+    assert.equal(SHARED_IDLE_MINUTES, 30)
+    assert.equal(idleMinutesFor(ipad), 30)
+    assert.equal(idleMinutesFor(tablet), 30)
+    assert.equal(idleMinutesFor(null), 30)
+    assert.equal(idleMinutesFor(iphone), 360)
+    assert.equal(idleMinutesFor(android), 360)
+    const used = session({ iat: NOW - 5 * HOUR, seen: NOW - 29 * MIN })
+    assert.ok(await decodePerson(await encodePerson(used), NOW, idleMinutesFor(ipad)))
+    const left = session({ iat: NOW - 5 * HOUR, seen: NOW - 30 * MIN - 1 })
+    assert.equal(await decodePerson(await encodePerson(left), NOW, idleMinutesFor(ipad)), null)
+    assert.ok(await decodePerson(await encodePerson(left), NOW, idleMinutesFor(iphone)))
   })
 
   test("idle expiry is 6 hours since last seen", async () => {

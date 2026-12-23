@@ -8,6 +8,7 @@ import {
   decodePerson,
   encodeOwnerDevice,
   encodePerson,
+  idleMinutesFor,
   ownerDeviceCookieOptions,
   personCookieOptions,
   personFromOwnerDevice,
@@ -33,7 +34,7 @@ export default async function middleware(req: NextRequest) {
 
   if (isStaffPath(pathname)) {
     if (token) return NextResponse.next()
-    let person = await decodePerson(req.cookies.get(PERSON_COOKIE)?.value)
+    let person = await decodePerson(req.cookies.get(PERSON_COOKIE)?.value, Date.now(), idleMinutesFor(req.headers.get("user-agent")))
     // The owner's own phone: no session, or an expired one, signs her
     // straight back in. The page being rendered must see the new session
     // too, so it goes on the forwarded request as well as the response.

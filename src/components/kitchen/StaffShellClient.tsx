@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { usePathname, useSearchParams } from "next/navigation"
 import { signOut } from "@/app/staff-login/actions"
 
-function beacon(kind: "view" | "capture", path: string) {
+function beacon(kind: "view" | "capture" | "alive", path: string) {
   try {
     const body = JSON.stringify({ kind, path })
     if (!navigator.sendBeacon?.("/kitchen/beacon", new Blob([body], { type: "application/json" }))) {
@@ -43,8 +43,16 @@ export function StaffShellClient({ name, idleMinutes, stay = false }: { name: st
     const touch = () => { lastActive.current = Date.now() }
     const events = ["pointerdown", "keydown", "scroll", "touchstart"] as const
     events.forEach((e) => window.addEventListener(e, touch, { passive: true }))
+    // Someone still using one page (a recipe open on the bench) tells the
+    // server every few minutes, so the short shared-iPad timer counts from
+    // their last touch and not from the last page they opened.
+    let lastPing = Date.now()
     const t = setInterval(() => {
-      if (Date.now() - lastActive.current > idleMinutes * 60_000) void signOut()
+      if (Date.now() - lastActive.current > idleMinutes * 60_000) { void signOut(); return }
+      if (lastActive.current > lastPing && Date.now() - lastPing > 4 * 60_000) {
+        lastPing = Date.now()
+        beacon("alive", location.pathname)
+      }
     }, 20_000)
     return () => {
       events.forEach((e) => window.removeEventListener(e, touch))

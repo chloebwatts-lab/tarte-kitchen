@@ -12,6 +12,9 @@ export async function POST(req: Request) {
   } catch {
     return new Response(null, { status: 204 })
   }
+  // Keep-alive from a page still in use: the staff gate has already moved the
+  // idle timer on, and there is nothing to add to the trail.
+  if (body.kind === "alive") return new Response(null, { status: 204 })
   const path = String(body.path ?? "").slice(0, 300)
   if (!path.startsWith("/")) return new Response(null, { status: 204 })
   await logAccess(body.kind === "capture" ? "CAPTURE_ATTEMPT" : "VIEW", { staffId: person.id, staffName: person.name, path })

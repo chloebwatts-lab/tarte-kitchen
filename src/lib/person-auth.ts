@@ -18,6 +18,20 @@ export const PERSON_COOKIE = "tk_person"
 export const DEVICE_COOKIE = "tk_device"
 
 export const IDLE_MINUTES = 360
+/**
+ * Chloe, 24 Dec 2026: shared iPads sign out after 30 minutes of not being
+ * used. Anything that is not a phone counts as shared (an iPad reports
+ * itself as a Mac, so iPads and computers are treated the same); a person's
+ * own phone keeps the 6 hours.
+ */
+export const SHARED_IDLE_MINUTES = 30
+export function isPhoneAgent(userAgent: string | null | undefined): boolean {
+  const ua = userAgent ?? ""
+  return /iPhone/i.test(ua) || /Android.*Mobile/i.test(ua)
+}
+export function idleMinutesFor(userAgent: string | null | undefined): number {
+  return isPhoneAgent(userAgent) ? IDLE_MINUTES : SHARED_IDLE_MINUTES
+}
 export const ABSOLUTE_HOURS = 24
 
 export type PersonRole = "OWNER" | "MANAGER" | "SUPERVISOR" | "STAFF"
@@ -86,7 +100,7 @@ export async function encodePerson(p: PersonSession): Promise<string> {
 }
 
 /** A valid, unexpired, not-idle session, or null. */
-export async function decodePerson(raw: string | undefined | null, now = Date.now()): Promise<PersonSession | null> {
+export async function decodePerson(raw: string | undefined | null, now = Date.now(), idleMinutes = IDLE_MINUTES): Promise<PersonSession | null> {
   if (!raw) return null
   const idx = raw.lastIndexOf(".")
   if (idx < 0) return null
@@ -96,7 +110,7 @@ export async function decodePerson(raw: string | undefined | null, now = Date.no
     const p = JSON.parse(fromB64Url(body)) as PersonSession
     if (!p?.id || !p.name || !p.iat || !p.seen) return null
     if (now - p.iat > ABSOLUTE_HOURS * 3_600_000) return null
-    if (now - p.seen > IDLE_MINUTES * 60_000) return null
+    if (now - p.seen > idleMinutes * 60_000) return null
     return p
   } catch {
     return null

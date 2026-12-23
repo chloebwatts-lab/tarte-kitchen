@@ -1,5 +1,6 @@
 import { getPerson, isOwnerDevice } from "@/lib/person-session"
-import { IDLE_MINUTES } from "@/lib/person-auth"
+import { headers } from "next/headers"
+import { idleMinutesFor } from "@/lib/person-auth"
 import { StaffShellClient } from "@/components/kitchen/StaffShellClient"
 
 /**
@@ -12,5 +13,5 @@ export async function StaffShell() {
   if (!person) return null
   // The owner's own phone never times out and has no Sign out chip.
   const stay = await isOwnerDevice()
-  return <StaffShellClient name={person.name} idleMinutes={stay ? Infinity : IDLE_MINUTES} stay={stay} />
+  return <StaffShellClient name={person.name} idleMinutes={stay ? Infinity : idleMinutesFor((await headers()).get("user-agent"))} stay={stay} />
 }

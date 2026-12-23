@@ -2,7 +2,8 @@ export const dynamic = "force-dynamic"
 
 import type { Metadata } from "next"
 import { KitchenLogo } from "@/components/kitchen/KitchenLogo"
-import { IDLE_MINUTES } from "@/lib/person-auth"
+import { headers } from "next/headers"
+import { idleMinutesFor } from "@/lib/person-auth"
 import { redirect } from "next/navigation"
 import { isOwnerDevice } from "@/lib/person-session"
 import { safeNext } from "@/lib/safe-next"
@@ -19,6 +20,8 @@ export default async function StaffLoginPage({
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>
 }) {
   const sp = await searchParams
+  const idle = idleMinutesFor((await headers()).get("user-agent"))
+  const idleLabel = idle >= 60 ? `${idle / 60} hours` : `${idle} minutes`
   const failed = sp.error === "1"
   const locked = sp.error === "locked"
   const down = sp.error === "down"
@@ -48,7 +51,7 @@ export default async function StaffLoginPage({
         style={{ color: "rgba(255,255,255,0.85)" }}
       >
         Your own sign in. Same last name and PIN you use on Tarte Shifts. It
-        signs you out after {IDLE_MINUTES / 60} hours of not being used.
+        signs you out after {idleLabel} of not being used.
       </p>
 
       <form
