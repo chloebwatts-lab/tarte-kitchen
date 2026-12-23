@@ -7,6 +7,7 @@ import { getTier, isCopyQuiet } from "@/lib/tier-auth"
 import { toolsForTier } from "@/lib/access/tiers"
 import { copyVisibleTools } from "@/lib/manager-quiet"
 import { forgetThisDevice, trustThisDevice } from "@/app/staff-login/actions"
+import { headers } from "next/headers"
 import { BarChart3, Sun, Wallet } from "lucide-react"
 import { summerAccess } from "@/lib/summer/summer-auth"
 import { summerTiles } from "@/lib/summer/plan"
@@ -19,8 +20,12 @@ import type { GridTile } from "@/components/kitchen/ToolGrid"
 
 export default async function StaffAccessPage() {
   const person = await getPerson()
-  const canTrust = mayTrustDevice(person)
-  const trusted = canTrust && (await isOwnerDevice())
+  const owner = mayTrustDevice(person)
+  const trusted = owner && (await isOwnerDevice())
+  // The button is offered on an iPhone only: a venue iPad or computer never
+  // stays signed in (Chloe, 24 Dec 2026). "Forget" still shows wherever it is on.
+  const onPhone = /iPhone/i.test((await headers()).get("user-agent") ?? "")
+  const canTrust = owner && (onPhone || trusted)
   // Tiles above the person's tier are not offered (src/lib/access/tiers.ts).
   const tier = await getTier()
   // Owners and managers: new Pastry Orders suggestions as a badge on its tile

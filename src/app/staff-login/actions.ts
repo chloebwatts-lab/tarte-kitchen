@@ -122,6 +122,9 @@ async function setOwnerDeviceCookie(p: PersonSession): Promise<void> {
 export async function trustThisDevice(): Promise<void> {
   const p = await getPerson()
   if (!p || !mayTrustDevice(p)) redirect("/staffaccess")
+  // Phones only (Chloe, 24 Dec 2026): a venue iPad or computer can never be
+  // set to stay signed in, even by an owner.
+  if (!/iPhone/i.test((await headers()).get("user-agent") ?? "")) redirect("/staffaccess")
   await setOwnerDeviceCookie(p)
   await logAccess("LOGIN", { staffId: p.id, staffName: p.name, path: "trusted this device" })
   redirect("/staffaccess")
