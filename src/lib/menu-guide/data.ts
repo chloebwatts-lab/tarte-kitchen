@@ -671,7 +671,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     where: "Gluten and sesame are the bagel. Dairy is the cream cheese.",
   },
   {
-    slug: "b-and-e", name: "B&E", price: "$18.90", menus: ["cafe"], section: "Brunch",
+    slug: "b-and-e", name: "B&E", price: "$18.90", menus: ["cafe"], section: "Brunch", photo: "b-and-e",
     say: "Bacon, fried egg, red cheddar, pickles, gochujang mayo and house BBQ sauce on a soft milk bun.",
     sell: "The grab and go hero. Bacon, fried egg and red cheddar on a soft milk bun with our own BBQ sauce. Add a coffee.",
     from: "Double-smoked streaky bacon. Free range egg.",
@@ -683,7 +683,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     where: "Gluten, dairy and egg are in the milk bun. Our BBQ sauce has Worcestershire (fish) and tamari (soy).",
   },
   {
-    slug: "chilli-benny", name: "Chilli Benny", price: "$24.90 bacon · $26.90 salmon", menus: ["cafe"], section: "Brunch",
+    slug: "chilli-benny", name: "Chilli Benny", price: "$24.90 bacon · $26.90 salmon", menus: ["cafe"], section: "Brunch", photo: "chilli-benny",
     say: "Free range poached eggs, miso hollandaise and our crispy chilli on white sourdough, with bacon or smoked salmon.",
     sell: "Our benny with a kick. Miso hollandaise and house crispy chilli over soft poached eggs.",
     from: "Hollandaise and crispy chilli made here.",
