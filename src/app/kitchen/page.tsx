@@ -30,6 +30,7 @@ import { KitchenCategoryCard } from "@/components/kitchen/KitchenCategoryCard"
 import { KitchenBreadcrumb } from "@/components/kitchen/KitchenBreadcrumb"
 import { VENUE_SHORT_LABEL } from "@/lib/venues"
 import { stripContextPrefix } from "@/lib/display"
+import { aestHour, dueStatus, groupByPhase } from "@/lib/checklists/phase"
 
 type Venue = "BURLEIGH" | "BEACH_HOUSE" | "TEA_GARDEN"
 type Category = "cleaning" | "compliance"
@@ -47,6 +48,20 @@ function progressTotals(templates: ChecklistTemplateSummary[]) {
   const notStarted = total - done - inProgress
   const pct = total === 0 ? 0 : Math.round((done / total) * 100)
   return { total, done, inProgress, notStarted, pct }
+}
+
+/** Past its due hour today and not finished: the overdue alert's own rule. */
+function isLate(t: ChecklistTemplateSummary, nowHour: number) {
+  return (
+    dueStatus(
+      {
+        cadence: t.cadence,
+        dueByHour: t.dueByHour,
+        complete: t.todayRun?.status === "COMPLETED",
+      },
+      nowHour
+    )?.late ?? false
+  )
 }
 
 export default async function KitchenPage({
@@ -157,12 +172,17 @@ function TemplateRow({
   venue,
   accent,
   department,
+  nowHour,
+  grouped,
 }: {
   t: ChecklistTemplateSummary
   venue: string
   accent: "sage" | "gold"
   /** Section shown on the surrounding page; stripped from the name. */
   department?: string
+  nowHour: number
+  /** True when the row sits under an Opening / Mid / Closing heading. */
+  grouped: boolean
 }) {
   const total = t.todayRun?.totalItems ?? t.itemCount
   const done = t.todayRun?.completedItems ?? 0
@@ -173,22 +193,33 @@ function TemplateRow({
     ? `/kitchen/run/${t.todayRun.id}`
     : `/kitchen/start/${t.id}?venue=${venue}`
 
+  const due = dueStatus(
+    { cadence: t.cadence, dueByHour: t.dueByHour, complete: isDone },
+    nowHour
+  )
+  const late = due?.late ?? false
+
   const ringColor = isDone
     ? "var(--tk-done)"
-    : accent === "sage"
-      ? "var(--tk-sage)"
-      : "var(--tk-gold)"
+    : late
+      ? "var(--tk-warn)"
+      : accent === "sage"
+        ? "var(--tk-sage)"
+        : "var(--tk-gold)"
 
   const statusChip = isDone
     ? { label: "Complete", bg: "var(--tk-done-soft)", fg: "var(--tk-done)" }
-    : inProgress
-      ? { label: "In progress", bg: "var(--tk-gold-soft)", fg: "#8a6d1f" }
-      : { label: "Not started", bg: "var(--tk-charcoal-soft)", fg: "var(--tk-ink-soft)" }
+    : late
+      ? { label: "Late", bg: "var(--tk-warn-soft)", fg: "var(--tk-warn)" }
+      : inProgress
+        ? { label: "In progress", bg: "var(--tk-gold-soft)", fg: "#8a6d1f" }
+        : { label: "Not started", bg: "var(--tk-charcoal-soft)", fg: "var(--tk-ink-soft)" }
 
   return (
     <Link
       href={href}
-      className="group flex min-h-[76px] items-center gap-3.5 rounded-[16px] border border-[var(--tk-line)] bg-white px-4 py-4 transition active:scale-[0.997] sm:min-h-[88px] sm:gap-5 sm:px-5"
+      className="group flex min-h-[76px] items-center gap-3.5 rounded-[16px] border bg-white px-4 py-4 transition active:scale-[0.997] sm:min-h-[88px] sm:gap-5 sm:px-5"
+      style={{ borderColor: late ? "var(--tk-warn)" : "var(--tk-line)" }}
     >
       <ProgressRing pct={pct} color={ringColor} />
       <div className="min-w-0 flex-1">
@@ -198,9 +229,18 @@ function TemplateRow({
         >
           {stripContextPrefix(t.name, department)}
         </div>
-        <div className="mt-0.5 text-[14px] text-[var(--tk-ink-soft)]">
-          {t.shift.toLowerCase()} shift
-        </div>
+        {due ? (
+          <div
+            className="mt-0.5 text-[14px] font-semibold"
+            style={{ color: late ? "var(--tk-warn)" : "var(--tk-ink-soft)" }}
+          >
+            {due.label}
+          </div>
+        ) : grouped ? null : (
+          <div className="mt-0.5 text-[14px] text-[var(--tk-ink-soft)]">
+            {t.shift.toLowerCase()} shift
+          </div>
+        )}
       </div>
       <div
         className="hidden shrink-0 items-center rounded-full px-3 py-1.5 text-[12px] font-semibold md:inline-flex"
@@ -227,31 +267,39 @@ function DepartmentRow({
   venue,
   category,
   accent,
+  nowHour,
 }: {
   name: string
   templates: ChecklistTemplateSummary[]
   venue: Venue
   category: Category
   accent: "sage" | "gold"
+  nowHour: number
 }) {
   const { total, done, inProgress, pct } = progressTotals(templates)
   const isDone = total > 0 && done === total
+  const lateCount = templates.filter((t) => isLate(t, nowHour)).length
   const ringColor = isDone
     ? "var(--tk-done)"
-    : accent === "sage"
-      ? "var(--tk-sage)"
-      : "var(--tk-gold)"
+    : lateCount > 0
+      ? "var(--tk-warn)"
+      : accent === "sage"
+        ? "var(--tk-sage)"
+        : "var(--tk-gold)"
 
   const statusChip = isDone
     ? { label: "Complete", bg: "var(--tk-done-soft)", fg: "var(--tk-done)" }
-    : inProgress > 0
+    : lateCount > 0
+      ? { label: "Late", bg: "var(--tk-warn-soft)", fg: "var(--tk-warn)" }
+      : inProgress > 0
       ? { label: "In progress", bg: "var(--tk-gold-soft)", fg: "#8a6d1f" }
       : { label: "Not started", bg: "var(--tk-charcoal-soft)", fg: "var(--tk-ink-soft)" }
 
   return (
     <Link
       href={`/kitchen?venue=${venue}&category=${category}&department=${encodeURIComponent(name)}`}
-      className="group flex min-h-[76px] items-center gap-3.5 rounded-[16px] border border-[var(--tk-line)] bg-white px-4 py-4 transition active:scale-[0.997] sm:min-h-[88px] sm:gap-5 sm:px-5"
+      className="group flex min-h-[76px] items-center gap-3.5 rounded-[16px] border bg-white px-4 py-4 transition active:scale-[0.997] sm:min-h-[88px] sm:gap-5 sm:px-5"
+      style={{ borderColor: lateCount > 0 ? "var(--tk-warn)" : "var(--tk-line)" }}
     >
       <ProgressRing pct={pct} color={ringColor} />
       <div className="min-w-0 flex-1">
@@ -263,6 +311,12 @@ function DepartmentRow({
         </div>
         <div className="mt-0.5 text-[14px] text-[var(--tk-ink-soft)]">
           {total} checklist{total === 1 ? "" : "s"}
+          {lateCount > 0 && (
+            <span className="font-semibold" style={{ color: "var(--tk-warn)" }}>
+              {" · "}
+              {lateCount} late
+            </span>
+          )}
         </div>
       </div>
       <div
@@ -493,6 +547,7 @@ function DepartmentPicker({
   category: Category
 }) {
   const accent: "sage" | "gold" = category === "cleaning" ? "sage" : "gold"
+  const nowHour = aestHour()
 
   // Group by area (department). Null area = "General".
   const groups = new Map<string, ChecklistTemplateSummary[]>()
@@ -566,6 +621,7 @@ function DepartmentPicker({
               venue={venue}
               category={category}
               accent={accent}
+              nowHour={nowHour}
             />
           ))}
         </div>
@@ -589,10 +645,22 @@ function TemplateList({
 
   const accent: "sage" | "gold" = category === "cleaning" ? "sage" : "gold"
 
-  const running = filtered.filter((t) => t.todayRun && t.todayRun.status !== "COMPLETED")
-  const done = filtered.filter((t) => t.todayRun?.status === "COMPLETED")
-  const notStarted = filtered.filter((t) => !t.todayRun)
-  const ordered = [...running, ...notStarted, ...done]
+  const nowHour = aestHour()
+
+  // Inside a phase: late first, then started, then not started, done last.
+  const rank = (t: ChecklistTemplateSummary) =>
+    t.todayRun?.status === "COMPLETED"
+      ? 3
+      : isLate(t, nowHour)
+        ? 0
+        : t.todayRun
+          ? 1
+          : 2
+  const ordered = [...filtered].sort((a, b) => rank(a) - rank(b))
+  // Opening, Mid, Closing, Any time. Headings only earn their space when
+  // the section has more than one phase.
+  const groups = groupByPhase(ordered)
+  const grouped = groups.length > 1
 
   return (
     <div className="space-y-5 md:space-y-8">
@@ -628,16 +696,40 @@ function TemplateList({
           No checklists in this section.
         </div>
       ) : (
-        <div className="space-y-2.5">
-          {ordered.map((t) => (
-            <TemplateRow
-              key={t.id}
-              t={t}
-              venue={venue}
-              accent={accent}
-              department={department}
-            />
-          ))}
+        <div className="space-y-6 md:space-y-8">
+          {groups.map((g) => {
+            const doneCount = g.lists.filter(
+              (t) => t.todayRun?.status === "COMPLETED"
+            ).length
+            return (
+              <section key={g.phase} className="space-y-2.5">
+                {grouped && (
+                  <div className="flex items-baseline justify-between gap-3 px-1">
+                    <h2
+                      className="tk-display text-[24px] leading-none text-[var(--tk-charcoal)] md:text-[28px]"
+                      style={{ fontWeight: 600, letterSpacing: "-0.02em" }}
+                    >
+                      {g.label}
+                    </h2>
+                    <span className="text-[14px] tabular-nums text-[var(--tk-ink-soft)]">
+                      {doneCount} of {g.lists.length} done
+                    </span>
+                  </div>
+                )}
+                {g.lists.map((t) => (
+                  <TemplateRow
+                    key={t.id}
+                    t={t}
+                    venue={venue}
+                    accent={accent}
+                    department={department}
+                    nowHour={nowHour}
+                    grouped={grouped}
+                  />
+                ))}
+              </section>
+            )
+          })}
         </div>
       )}
     </div>

@@ -20,6 +20,8 @@ export interface ChecklistTemplateSummary {
   cadence: ChecklistCadence
   shift: ChecklistShift
   isFoodSafety: boolean
+  /** Hour of the day (0 to 23, AEST) the list is due by, null = no due time. */
+  dueByHour: number | null
   itemCount: number
   todayRun: {
     id: string
@@ -175,6 +177,7 @@ export async function listChecklistTemplates(params?: {
       cadence: t.cadence,
       shift: t.shift,
       isFoodSafety: t.isFoodSafety,
+      dueByHour: t.dueByHour,
       itemCount: cadenceUsesDays(t.cadence)
         ? t.items.filter((i) => lineOnDate(i, todayYmd)).length
         : t.items.length,
