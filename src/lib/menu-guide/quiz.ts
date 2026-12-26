@@ -1,4 +1,4 @@
-import { DIET_NAME, DRINKS, ITEMS, MENU_TAG_DISPUTED, V_AS_PRINTED, type Allergen, type DietKey, type MenuItem } from "./data"
+import { DIET_NAME, ITEMS, MENU_TAG_DISPUTED, V_AS_PRINTED, WINES, fromText, wineByName, type Allergen, type DietKey, type MenuItem } from "./data"
 
 /**
  * The menu quiz. Questions are built from the menu guide data, so the quiz
@@ -38,14 +38,14 @@ export const HOUSE_QUESTIONS: Fixed[] = [
   { id: "bar-open", prompt: "When does the bar open?", right: "10am", wrong: ["8am", "11:30am", "Midday"], why: "No alcohol before 10am." },
   { id: "happy-hour", prompt: "When is happy hour?", right: "2 to 3pm, cocktails $15", wrong: ["4 to 5pm, cocktails $15", "2 to 3pm, half price wine", "All day Friday"], why: "2 to 3pm. All cocktails $15." },
   { id: "sunday", prompt: "What is the Sunday surcharge?", right: "5%", wrong: ["10%", "15%", "There is none"], why: "5% on Sundays." },
-  { id: "nicoise-swap", prompt: "A guest wants the Niçoise without tuna. What can you offer?", right: "Sirloin for $3 more, or grilled halloumi", wrong: ["Nothing, it cannot change", "Prawns for $3 more", "Barramundi for $5 more"], why: "Sirloin (+$3) or grilled halloumi. Poached chicken on the afternoon menu." },
+  { id: "nicoise-swap", prompt: "A guest wants the Niçoise without tuna. What can you offer?", right: "Sirloin for $3 more, grilled halloumi, or avo for $3 less", wrong: ["Nothing, it cannot change", "Prawns for $3 more", "Barramundi for $5 more"], why: "Sirloin (+$3), grilled halloumi, or avo ($3 less, with the lemon dressing, and it is vegan). Poached chicken on the afternoon menu." },
   { id: "brunch-edit", prompt: "The Tarte Brunch Edit comes with a choice. What is it?", right: "Hot smoked salmon, sautéed greens or prosciutto", wrong: ["Bacon, sausage or mushrooms", "White, grain or gluten free bread", "Poached, fried or scrambled eggs"], why: "Salmon (+$3), greens or prosciutto. Always ask which." },
   { id: "burrata-bread", prompt: "A guest orders the Crispy Chilli Burrata. What do you always offer?", right: "Fresh sourdough, because it comes without bread", wrong: ["Fries", "A side of bacon", "Nothing, it is a full dish"], why: "It comes without bread. Sourdough is $5.50." },
   { id: "raw-tuna", prompt: "What do you tell a guest before they order the Pressed Tuna?", right: "It is served raw", wrong: ["It is very spicy", "It takes 25 minutes", "It comes with fries"], why: "The tuna is raw. Say so before they order." },
   { id: "peanuts", prompt: "Which dish do you mention peanuts on, every time?", right: "Avo Toast", wrong: ["Miso Scramble", "Crumpet Benny", "Pea Fritters"], why: "The Avo Toast has spicy caramelised peanuts." },
   { id: "milanese-fries", prompt: "Side fries are only $5 with one dish. Which one?", right: "Chicken Milanese", wrong: ["Steak & Frites", "Fish & Chips", "Chicken Sandwich"], why: "Chicken Milanese: add side fries $5 or a fried egg $4." },
   { id: "crumpet", prompt: "What makes our benny different?", right: "It sits on our own crumpet", wrong: ["It has no hollandaise", "It is served cold", "It comes on a bagel"], why: "Our own wholemeal crumpet, with miso hollandaise." },
-  { id: "crab", prompt: "What crab is in the Crab Linguine?", right: "Wild caught spanner crab", wrong: ["Blue swimmer crab", "Crab stick", "Mud crab"], why: "Real picked spanner crab, wild caught." },
+  { id: "crab", prompt: "What crab is in the Crab Linguine?", right: "Wild caught spanner crab", wrong: ["Blue swimmer crab", "Crab stick", "Mud crab"], why: "Queensland spanner crab, wild caught." },
   { id: "fish", prompt: "What fish is in the Fish & Chips?", right: "Gurnard", wrong: ["Barramundi", "Flathead", "Basa"], why: "Tempura gurnard, a sweet, firm white fish." },
   { id: "kids", prompt: "What does the Kids Lunch Board price include?", right: "The meal, a fresh juice and a mini cookie", wrong: ["Just the meal", "The meal and a milkshake", "The meal and an ice cream"], why: "Juice and a mini choc chip cookie are included." },
   { id: "steak", prompt: "A guest orders the Steak & Frites. What do you always ask?", right: "How they would like it cooked", wrong: ["If they want it gluten free", "If they want bread", "Nothing"], why: "Always ask how they want the steak cooked." },
@@ -71,6 +71,8 @@ export const RULE_QUESTIONS: Fixed[] = [
   { id: "fritters-gf", prompt: "A guest asks if the Pea Fritters are gluten free. What do you say?", right: "Yes, as they come", wrong: ["Only without the sweet chilli sauce", "No, there is flour in them", "Only on gluten free bread"], why: "Gluten free flour in the fritter and tamari in the sweet chilli." },
   { id: "burger-gf", prompt: "A gluten free guest wants the Oklahoma Burger. What do you say?", right: "Yes, on gluten free bread instead of the bun", wrong: ["No, it cannot be gluten free", "Yes, as it comes", "Yes, without the cheese"], why: "Gluten free bread instead of the seeded bun." },
   { id: "nicoise-veg", prompt: "A vegetarian wants the Niçoise with halloumi. What must you tell them?", right: "The dressing has anchovy. We can do lemon dressing instead", wrong: ["Nothing, halloumi makes it vegetarian", "It cannot be vegetarian", "The potatoes are cooked in butter"], why: "Tell them the dressing has anchovy. If that is a no, lemon dressing instead." },
+  { id: "nicoise-vegan", prompt: "A vegan guest wants the Niçoise. What do you say?", right: "Yes: avo instead of the tuna, $3 less, with the lemon dressing", wrong: ["No, it cannot be vegan", "Yes, with halloumi instead of the tuna", "Yes, as it comes without the tuna"], why: "Avo instead of the tuna, $3 less, with the lemon dressing. Halloumi is dairy, and the usual dressing has anchovy." },
+  { id: "tuna-done", prompt: "A guest wants the tuna on the Niçoise cooked through. What do you say?", right: "Yes, we can cook it well done", wrong: ["No, it only comes rare", "Have the Pressed Tuna instead", "Go and ask the chef"], why: "Seared rare is how it comes. Well done if they ask. The Pressed Tuna is raw and cannot be cooked." },
   { id: "card-no", prompt: "The card says No for gluten free. The guest asks if the kitchen can do it anyway. What do you do?", right: "It is a no. Offer a dish the card says Yes or Can be for", wrong: ["Go and ask the chef", "Say yes and tell the kitchen", "Tell them to order it and see"], why: "If the card says No, it is a no. Offer a dish that says Yes or Can be." },
 ]
 
@@ -139,6 +141,8 @@ function ask(id: string, prompt: string, right: string, wrong: string[], why: st
  * s. "Double-smoked bacon $7" and "Double bacon $7" are the same thing to a
  * guest, so one can never be the wrong answer to the other.
  */
+const upsellText = (u: { name: string; price: string }) => `${u.name} ${u.price}`
+
 const food = (offer: string) => offer.replace(/\s*\+?\$.*$/, "").trim().toLowerCase().split(" ").pop()!.replace(/s$/, "")
 
 /**
@@ -175,24 +179,27 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
   for (const i of withOrigin.slice(0, 1)) {
     const others = items.filter((o) => o.origin && o.slug !== i.slug).map((o) => o.origin!.where)
     const wrong = shuffled([...new Set([...others, ...PLACE_DECOYS])].filter((w) => w !== i.origin!.where), rand)
-    out.push(ask(`from:${i.slug}`, `Where do we get ${i.origin!.what} from?`, i.origin!.where, wrong, i.from ?? i.origin!.where, rand))
+    out.push(ask(`from:${i.slug}`, `Where do we get ${i.origin!.what} from?`, i.origin!.where, wrong, fromText(i) || i.origin!.where, rand))
   }
 
-  const allAdds = [...new Set(items.flatMap((i) => i.add))]
-  for (const i of shuffled(items.filter((x) => x.add.length > 0), rand).slice(0, 2)) {
-    const mine = new Set(i.add.map(food))
+  // The add-on to offer every time (Chloe, 26 Dec 2026: prioritise upsell). Two a quiz.
+  const offers = [...new Set(items.flatMap((i) => (i.upsell ? [upsellText(i.upsell)] : [])))]
+  for (const i of shuffled(items.filter((x) => x.upsell), rand).slice(0, 2)) {
+    const right = upsellText(i.upsell!)
+    const mine = new Set([right, ...i.add].map(food))
     // A food already on the plate (the Benny's salmon or bacon) is not a wrong answer either.
     const onPlate = (a: string) => new RegExp(`\\b${food(a).replace(/[^a-z]/g, "")}`, "i").test(plateText(i))
-    const wrong = shuffled(allAdds.filter((a) => !mine.has(food(a)) && !onPlate(a)), rand)
+    const wrong = shuffled(offers.filter((a) => !mine.has(food(a)) && !onPlate(a)), rand)
     const seen = new Set<string>()
     const distinct = wrong.filter((w) => (seen.has(food(w)) ? false : (seen.add(food(w)), true)))
-    out.push(ask(`add:${i.slug}`, `A guest orders the ${i.name}. What do we offer with it?`, i.add[0], distinct, `Offer: ${i.add.join(", ")}.`, rand))
+    out.push(ask(`add:${i.slug}`, `What do you offer to add to the ${i.name}?`, right, distinct, `Add: ${right}. Then the drink.`, rand))
   }
 
-  const barDrinks = DRINKS.filter((d) => d.kind === "wine" || d.kind === "beer" || d.kind === "cocktail").map((d) => d.name)
-  for (const i of shuffled(items.filter((x) => x.drink.bar), rand).slice(0, 1)) {
-    const wrong = shuffled(barDrinks.filter((d) => d !== i.drink.bar), rand)
-    out.push(ask(`drink:${i.slug}`, `What is our drink pick with the ${i.name}?`, i.drink.bar!, wrong, `${i.drink.bar}. Without alcohol: ${i.drink.soft}.`, rand))
+  // Which of our wines goes with it (Chloe, 26 Dec 2026). One a quiz.
+  for (const i of shuffled(items.filter((x) => wineByName(x.drink.wine)), rand).slice(0, 1)) {
+    const w = wineByName(i.drink.wine)!
+    const wrong = shuffled(WINES.filter((o) => o.name !== w.name && o.group !== w.group), rand).map((o) => o.name)
+    out.push(ask(`wine:${i.slug}`, `Which of our wines do you pair with the ${i.name}?`, w.name, wrong, `${w.name}: ${w.taste}. ${i.drink.bar ? `From the bar: ${i.drink.bar}. ` : ""}Without alcohol: ${i.drink.soft}.`, rand))
   }
 
   for (const i of shuffled(items.filter((x) => gfAnswer(x) !== null), rand).slice(0, 1)) {

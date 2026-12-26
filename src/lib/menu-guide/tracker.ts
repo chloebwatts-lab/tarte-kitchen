@@ -99,6 +99,8 @@ export interface PersonRow {
   /** How far they got, once the tracker was there. Null = no reading kept. */
   readPct: number | null
   lastRead: Date | null
+  /** Has asked a question in the guide's Ask box. */
+  asked: boolean
   attempts: number
   best: number | null
   latest: number | null
@@ -128,7 +130,7 @@ export function trackerRows(
     let r = byId.get(personId)
     if (!r) {
       r = {
-        personId, name, venue: venueById.get(personId) ?? null, opened: null, lastOpened: null, readPct: null, lastRead: null,
+        personId, name, venue: venueById.get(personId) ?? null, opened: null, lastOpened: null, readPct: null, lastRead: null, asked: false,
         attempts: 0, best: null, latest: null,
         total: QUIZ_LENGTH, passed: false, missed: [], lastActive: at,
       }
@@ -168,6 +170,7 @@ export function trackerRows(
     const r = row(rd.personId, rd.personName, rd.lastAt)
     r.readPct = readPercent(rd.seen)
     r.lastRead = rd.lastAt
+    r.asked = rd.seen.includes("ask")
     // Reading means it was open, even if the page view was lost.
     if (!r.opened || rd.firstAt < r.opened) r.opened = rd.firstAt
     if (!r.lastOpened || rd.lastAt > r.lastOpened) r.lastOpened = rd.lastAt

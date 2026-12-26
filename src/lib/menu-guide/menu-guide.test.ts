@@ -2,8 +2,10 @@ import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
-import { AT_THE_TABLE, DIET_KEYS, DRINKS, FACT_CARDS, GF_BREAD_RULE, HOUSE_FACTS, ITEMS, MENU_TAG_DISPUTED, SIDES, SWAP_RULES, VEGAN_TOAST_PLATE, V_AS_PRINTED, allergenTags, breadIsOnlyGluten, dietOf, factLine, itemsFor, type Allergen, type DietKey, type MenuItem } from "./data"
+import { AT_THE_TABLE, DIET_KEYS, DRINKS, FACT_CARDS, SOURCED, UPSELLS, WINES, WINE_GROUPS, greatWith, upsellAdds, upsellFor, wineByName, wineCardLine, GF_BREAD_RULE, HOUSE_FACTS, ITEMS, MENU_TAG_DISPUTED, SIDES, SWAP_RULES, VEGAN_TOAST_PLATE, V_AS_PRINTED, allergenTags, breadIsOnlyGluten, dietOf, factLine, fromText, itemsFor, type Allergen, type DietKey, type MenuItem } from "./data"
 import { HOUSE_QUESTIONS, PASS_SCORE, QUIZ_LENGTH, RULE_QUESTIONS, buildQuiz, dietOptions, dietPairs, markQuiz, publicQuiz, type Question } from "./quiz"
+import { askMenu, menuIndexes, menuKbItems } from "./ask"
+import type { AskItem } from "@/lib/ask/kb"
 
 const PHOTO_DIR = path.join(process.cwd(), "public", "kitchen", "menu-guide")
 
@@ -663,39 +665,27 @@ describe("menu guide, second pass: the card's words, its tags and the quiz agree
     assert.deepEqual([...odd].sort(), [])
   })
 
-  test("the add-on question shows four different foods, and every dish has three others to offer as wrong answers", () => {
-    const all = [...new Set(ITEMS.flatMap((i) => i.add).map(foodOf))]
+  test("the add-on question: the dish's one upsell is the answer, four different foods, none of the wrong ones on its card", () => {
+    const text = (i: MenuItem) => `${i.upsell!.name} ${i.upsell!.price}`
+    const all = [...new Set(ITEMS.filter((i) => i.upsell).map(text).map(foodOf))]
     for (const i of ITEMS) {
-      if (i.add.length === 0) continue
-      const mine = new Set(i.add.map(foodOf))
+      if (!i.upsell) continue
+      const mine = new Set([text(i), ...i.add].map(foodOf))
       assert.ok(all.filter((f) => !mine.has(f)).length >= 3, `${i.slug}: fewer than three other foods, the question would come up short`)
     }
-    const shown = new Map<string, Set<string>>()
+    let asked = 0
     eachQuestion("add", (q, [slug], seed) => {
       const i = bySlug.get(slug)!
-      assert.equal(q.options[q.answer], i.add[0], `${seed} ${q.id}`)
+      asked++
+      assert.equal(q.prompt, `What do you offer to add to the ${i.name}?`)
+      assert.equal(q.options[q.answer], text(i), `${seed} ${q.id}`)
       assert.equal(new Set(q.options.map(foodOf)).size, 4, `${seed} ${q.id}: the same food twice in ${q.options.join(" | ")}`)
-      const mine = new Set(i.add.map(foodOf))
+      const mine = new Set([text(i), ...i.add].map(foodOf))
       q.options.forEach((o, n) => {
-        if (n !== q.answer) assert.equal(mine.has(foodOf(o)), false, `${seed} ${i.name}: "${o}" is marked wrong, the card offers ${i.add.join(", ")}`)
+        if (n !== q.answer) assert.equal(mine.has(foodOf(o)), false, `${seed} ${i.name}: "${o}" is marked wrong, the card offers ${[text(i), ...i.add].join(", ")}`)
       })
-      if (!shown.has(slug)) shown.set(slug, new Set())
-      for (const o of q.options) shown.get(slug)!.add(o)
     })
-    // Same food under another name or price, or with a plural.
-    const never: [string, string[]][] = [
-      ["blt", ["Avo $6.50", "Double-smoked bacon $7"]],
-      ["chicken-milanese", ["Fries $10", "Poached or fried egg $4", "Miso scrambled eggs $5.50"]],
-      ["steak-frites", ["Fresh green salad $9", "Poached or fried egg $4"]],
-      ["brunch-edit", ["Smoked salmon $9.50"]],
-    ]
-    for (const [slug, offers] of never) {
-      assert.ok(shown.has(slug), `${slug} came up`)
-      for (const o of offers) {
-        assert.ok(ITEMS.some((i) => i.add.includes(o)), `${o} is still an add-on somewhere`)
-        assert.equal(shown.get(slug)!.has(o), false, `${slug}: ${o}`)
-      }
-    }
+    assert.ok(asked > 0)
   })
 
   test("the browser gets q1 to q12 and no built id, the quiz screen never reads an id, and marking goes by position", () => {
@@ -706,7 +696,7 @@ describe("menu guide, second pass: the card's words, its tags and the quiz agree
       assert.deepEqual(sent.map((p) => p.id), plain, `seed ${seed}`)
       const wire = JSON.stringify(sent)
       for (const q of full) assert.equal(wire.includes(JSON.stringify(q.id)), false, `${seed}: ${q.id} went to the browser`)
-      assert.equal(/"(house|from|add|drink|gf|allergen|photo):/.test(wire), false, `seed ${seed}`)
+      assert.equal(/"(house|from|add|wine|gf|allergen|photo):/.test(wire), false, `seed ${seed}`)
       // Answer from what the browser was shown, in the order it was shown.
       const picks = sent.map((p, n) => p.options.indexOf(full[n].options[full[n].answer]))
       const marked = markQuiz(seed, picks)
@@ -797,6 +787,10 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
   /** Which of these words a line names, as whole words. */
   const named = (text: string, words: string[]) => words.filter((w) => new RegExp(`\\b${w}\\b`, "i").test(text))
   const says = (text: string, word: string) => named(text, [word]).length > 0
+  // The lemon dressing is the one without anchovy (Lemon Dressing card:
+  // lemon, olive oil, Dijon, onion, salt, pepper), so a change that swaps to
+  // it takes the anchovy off (Chloe, 26 Dec 2026, the vegan Niçoise).
+  const takesOff = (how: string, w: string) => says(how, w) || (w === "anchovy" && /\blemon dressing\b/i.test(how))
   /** The sentences of "where" that put a thing in the dish. "No gluten." is not one. */
   const carries = (i: MenuItem, what: RegExp) => sentences(i.where).filter((s) => what.test(s) && !/^No\b/.test(s))
   const MEAT = ["bacon", "prosciutto", "salami", "finocchiona", "chicken", "sirloin", "steak", "patty", "tuna", "salmon", "prawns?", "crab", "gurnard", "barramundi", "anchovy"]
@@ -877,7 +871,7 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
         if (i.contains.includes("FISH")) {
           const parts = carries(i, /\bfish\b/i).flatMap((s) => named(s, MEAT))
           if (parts.length === 0) odd.push(`${i.slug}: can be vegan, but the card does not say where the fish is`)
-          for (const p of parts) if (!says(ve.how!, p)) odd.push(`${i.slug}: fish is the ${p}, but the vegan change is "${ve.how}"`)
+          for (const p of parts) if (!takesOff(ve.how!, p)) odd.push(`${i.slug}: fish is the ${p}, but the vegan change is "${ve.how}"`)
         }
         if (i.contains.includes("EGG")) {
           const parts = carries(i, /\begg\b/i).flatMap((s) => named(s, EGG_PARTS))
@@ -914,7 +908,8 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
     assert.match(how("grilled-barramundi", "GF"), /Without the roti/)
     assert.match(how("acai", "VE"), /No meringue/)
     // Chloe, 26 Dec 2026: two more salads can be vegan.
-    assert.match(how("tuna-nicoise", "VE"), /^No tuna, and the lemon dressing instead of the anchovy one\.$/)
+    assert.equal(how("tuna-nicoise", "VE"), "Avo instead of the tuna, $3 less, with the lemon dressing.")
+    assert.match(how("tuna-nicoise", "V"), /^Avo instead of the tuna, \$3 less, with the lemon dressing\. Or halloumi instead of the tuna/)
     assert.match(how("wombok-chicken-salad", "VE"), /^No chicken and no crispy wonton\. Suggest avo as a paid side\.$/)
   })
 
@@ -1035,7 +1030,7 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
   })
 
   test("every quiz has the same make-up, whatever the seed", () => {
-    const want = { rule: 2, house: 2, from: 1, add: 2, drink: 1, gf: 1, diet: 1, allergen: 1, photo: 1 }
+    const want = { rule: 2, house: 2, from: 1, add: 2, wine: 1, gf: 1, diet: 1, allergen: 1, photo: 1 }
     const seeds = [...Array.from({ length: SEEDS }, (_, n) => n), 0x7fffffff, 0x80000000, 0xffffffff, -1, 1.5, NaN, Infinity]
     for (const seed of seeds) {
       const got: Record<string, number> = {}
@@ -1051,7 +1046,7 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
   test("a Can be vegan takes off every meat, fish, dairy and egg the dish's own words name (test guard)", () => {
     const slips = (i: MenuItem) => {
       const how = i.can.VE.how ?? ""
-      return named(i.say, [...MEAT, "fish", ...DAIRY, ...EGG]).filter((w) => !says(how, w)).map((w) => `${i.slug}: ${w} is in the dish, but the vegan change is "${how}"`)
+      return named(i.say, [...MEAT, "fish", ...DAIRY, ...EGG]).filter((w) => !takesOff(how, w)).map((w) => `${i.slug}: ${w} is in the dish, but the vegan change is "${how}"`)
     }
     assert.deepEqual(ITEMS.filter((i) => i.can.VE.is === "can").flatMap(slips), [])
     // The rule sees a slip when there is one: a made-up change that leaves the chicken on.
@@ -1096,7 +1091,7 @@ describe("menu guide: Know these first cards and the diet rules (Chloe, 26 Dec 2
       if (c.dish) assert.ok(bySlug.has(c.dish), `${c.key}: ${c.dish}`)
     }
     assert.deepEqual(HOUSE_FACTS, FACT_CARDS.map(factLine))
-    assert.equal(factLine(FACT_CARDS.find((c) => c.key === "prawns")!), "Prawns: Mooloolaba king prawns.")
+    assert.equal(factLine(FACT_CARDS.find((c) => c.key === "prawns")!), "King prawns: Mooloolaba, Queensland.")
     assert.equal(factLine(FACT_CARDS.find((c) => c.key === "allergy")!).startsWith("Allergy? The card"), true)
   })
 
@@ -1108,23 +1103,27 @@ describe("menu guide: Know these first cards and the diet rules (Chloe, 26 Dec 2
 
   test("no fact was lost when the list became cards", () => {
     for (const f of [
-      "Pixel Artisanal Bakers", "Baked fresh every morning", "Our own bakery", "Parallel Roasters", "Tarte House Blend", "Free range",
-      "Mooloolaba king prawns", "Coral Coast", "Queensland wild caught", "Yellowfin from Mooloolaba, Queensland", "New Zealand",
-      "Sustainable smoked salmon from Norway", "Sauces, pickles, hash, dressings", "GFO means we can make it gluten free", "DFO dairy free",
+      "Pixel Artisanal Bakers", "baked fresh every morning", "Our own bakery", "Parallel Roasters", "Tarte House Blend", "Free range",
+      "Mooloolaba, Queensland", "Coral Coast", "Queensland, wild caught", "New Zealand", "Norway", "Sunny Queen",
+      "Sauces, pickles, hash, dressings", "GFO means we can make it gluten free", "DFO dairy free",
       "VO vegetarian", "Opens at 10am", "Happy hour 2 to 3pm, cocktails $15", "Monday to Friday 2 to 3pm", "Weekends 3 to 4pm is snacks only",
       "Desserts until sold out", "5% surcharge", "gluten, nuts, sesame, fish and shellfish",
     ]) assert.ok(backs.includes(f), f)
   })
 
   test("the where-from cards agree with the dish cards and the quiz", () => {
-    const from = (slug: string) => bySlug.get(slug)!.from ?? ""
-    assert.match(from("prawn-roll"), /Mooloolaba/)
-    assert.match(from("grilled-barramundi"), /Coral Coast/)
-    assert.match(from("crab-linguine"), /Queensland wild caught spanner crab/)
-    assert.match(from("pressed-tuna"), /Yellowfin tuna from Mooloolaba, Queensland/)
-    assert.match(from("fish-and-chips"), /New Zealand gurnard/)
-    assert.match(from("twice-salmon-bagel"), /Sustainable smoked salmon from Norway/)
-    assert.match(from("sourdough-hot-honey"), /Pixel Artisanal Bakers/)
+    const from = (slug: string) => fromText(bySlug.get(slug)!)
+    assert.match(from("prawn-roll"), /King prawns: Mooloolaba, Queensland/)
+    assert.match(from("grilled-barramundi"), /Barramundi: Coral Coast/)
+    assert.match(from("crab-linguine"), /Spanner crab: Queensland, wild caught/)
+    assert.match(from("pressed-tuna"), /Yellowfin tuna: Mooloolaba, Queensland/)
+    assert.match(from("fish-and-chips"), /Gurnard: New Zealand/)
+    assert.match(from("twice-salmon-bagel"), /Sustainable smoked salmon: Norway/)
+    assert.match(from("sourdough-hot-honey"), /Sourdough: Pixel Artisanal Bakers/)
+    // Each where-from card reads the same entry its dish does.
+    for (const c of FACT_CARDS.filter((x) => x.kind === "from" && x.dish && ["sourdough", "prawns", "barramundi", "crab", "tuna", "gurnard", "salmon"].includes(x.key))) {
+      assert.ok(from(c.dish!).includes(`${c.front}: ${c.back.replace(/\.$/, "")}`), c.key)
+    }
     const q = (id: string) => HOUSE_QUESTIONS.find((h) => h.id === id)!.right
     assert.ok(backs.includes(q("coffee")))
     assert.ok(q("bakery").startsWith("Pixel Artisanal Bakers"))
@@ -1198,5 +1197,155 @@ describe("menu guide: Know these first cards and the diet rules (Chloe, 26 Dec 2
   test("no em dashes in the cards or the new rules", () => {
     const all = JSON.stringify([FACT_CARDS, GF_BREAD_RULE, VEGAN_TOAST_PLATE, SIDES])
     assert.equal(all.includes("—") || all.includes("–"), false)
+  })
+})
+
+/**
+ * Phase 5 (Chloe, 26 Dec 2026): our wines on every card, the one upsell,
+ * where it is from with proof, and the Ask box.
+ */
+describe("menu guide: wine, upsell, where from and the Ask box (26 Dec 2026)", () => {
+  const read = (f: string) => fs.readFileSync(path.join(process.cwd(), "src", "components", "kitchen", f), "utf8")
+
+  test("every wine named on a card is on the wine list, and every other drink on the drinks list", () => {
+    const drinks = new Set(DRINKS.map((d) => d.name))
+    for (const i of ITEMS) {
+      if (i.drink.wine) assert.ok(wineByName(i.drink.wine), `${i.slug}: ${i.drink.wine} is not in WINES`)
+      if (i.drink.bar) assert.ok(drinks.has(i.drink.bar), `${i.slug}: ${i.drink.bar}`)
+    }
+    assert.equal(new Set(WINES.map((w) => w.name)).size, WINES.length)
+    for (const w of WINES) {
+      assert.ok(WINE_GROUPS.includes(w.group), w.name)
+      const words = w.taste.split(/,\s*|\s+/).filter(Boolean)
+      assert.ok(words.length >= 2 && words.length <= 6, `${w.name}: "${w.taste}" is not a short taste`)
+      assert.ok(w.bottle > 0 && (w.glass === undefined || w.glass > 0), w.name)
+      for (const slug of w.also ?? []) assert.ok(bySlug.has(slug), `${w.name}: ${slug}`)
+    }
+    assert.equal(DRINKS.some((d) => d.name === "Fig Whisky Sour"), false)
+    for (const n of ["Strawberry Spritz", "Coconut Margarita", "Spicy Margarita", "Jam Gimlet", "Grapefruit Sour", "Papa Salt gin and tonic", "Bottomless Mimosa", "Splice mocktail", "Spicy Watermelon mocktail", "Virgin Mary", "Mango smoothie"]) {
+      assert.ok(drinks.has(n), n)
+    }
+  })
+
+  test("cafe-only dishes pair from the four wines on the printed cafe menu", () => {
+    const cafe = WINES.filter((w) => w.cafe).map((w) => w.name).sort()
+    assert.deepEqual(cafe, ["Craggy Range Sauvignon Blanc", "Credaro Five Tales Chardonnay", "Fierce III Prosecco", "Whispering Angel Rosé"])
+    for (const i of ITEMS.filter((x) => x.menus.length === 1 && x.menus[0] === "cafe")) {
+      if (i.drink.wine) assert.ok(cafe.includes(i.drink.wine), `${i.slug}: ${i.drink.wine} is not on the cafe menu`)
+    }
+  })
+
+  test("no soft drink on more than four cards, iced tea on two at most", () => {
+    const count = new Map<string, number>()
+    for (const i of ITEMS) count.set(i.drink.soft, (count.get(i.drink.soft) ?? 0) + 1)
+    for (const [soft, n] of count) assert.ok(n <= 4, `${soft} is on ${n} cards`)
+    const icedTea = ITEMS.filter((i) => /iced tea|arnold palmer/i.test(i.drink.soft)).length
+    assert.ok(icedTea <= 2, `iced tea on ${icedTea} cards`)
+  })
+
+  test("the card leads with the upsell and the wine, the wine line has the taste and the glass price", () => {
+    const chablis = wineByName("L&C Poitout Chablis")!
+    assert.equal(wineCardLine(chablis), "L&C Poitout Chablis. Lemon, apple, flinty. $23 glass.")
+    assert.equal(wineCardLine(wineByName("Taittinger Brut Prestige")!), "Taittinger Brut Prestige. Peach, brioche, elegant. $135 bottle.")
+    const guide = read("MenuGuide.tsx")
+    const card = guide.slice(guide.indexOf("function Card("), guide.indexOf("<details", guide.indexOf("function Card(")))
+    assert.ok(card.indexOf("{item.sell}") < card.indexOf("<Upsells item={item} diet={diet} />"))
+    assert.ok(card.indexOf("<Upsells item={item} diet={diet} />") < card.indexOf('<Chunk label="Allergy">'))
+    assert.ok(guide.includes("upsellAdds(item, u)"))
+  })
+
+  test("great with is built from the pairings, plus Chloe's hand picks", () => {
+    const steak = ["Henschke Henry's Seven", "Nanny Goat Pinot Noir", "Cullen Cabernet Merlot"]
+    for (const n of steak) assert.ok(greatWith(wineByName(n)!, ITEMS).includes("Steak & Frites"), n)
+    assert.deepEqual(greatWith(wineByName("Taittinger Brut Prestige")!, ITEMS).sort(), ["Sourdough & Hot Honey Butter", "Twice Salmon Bagel"])
+    assert.deepEqual(greatWith(wineByName("Maison Saint AIX Rosé")!, ITEMS).sort(), ["Aegean Tuna Niçoise", "Crispy Chilli Burrata"])
+    for (const w of WINES) assert.ok(greatWith(w, ITEMS).length > 0, `${w.name} is great with nothing`)
+  })
+
+  test("every upsell has a price, says what it adds, and never breaks the diet picked", () => {
+    for (const u of Object.values(UPSELLS)) assert.match(u.price, /^\+?\$\d+(\.\d\d)?$/, u.name)
+    for (const i of ITEMS) {
+      if (!i.upsell) continue
+      assert.ok(Object.values(UPSELLS).includes(i.upsell), `${i.slug}: an upsell not in UPSELLS`)
+      // What it adds is only what the dish does not already have, so the card can say it.
+      for (const a of upsellAdds(i, i.upsell)) assert.equal(i.contains.includes(a), false, `${i.slug}: ${a}`)
+      for (const k of DIET_KEYS) {
+        const u = upsellFor(i, k)
+        if (u) assert.ok(u.fits.includes(k), `${i.slug} on ${k}: ${u.name}`)
+        if (k === "VE" && u) assert.equal(/bacon|egg|hash|salmon|burrata|nutella/i.test(u.name), false, `${i.slug}: ${u.name} offered to a vegan`)
+        if (k === "GF" && u) assert.equal(/sourdough/i.test(u.name), false, `${i.slug}: sourdough offered on gluten free`)
+      }
+    }
+    assert.equal(upsellFor(bySlug.get("miso-scramble")!, null)!.name, "Potato hash")
+    assert.equal(upsellFor(bySlug.get("eggs-your-way")!, "VE"), bySlug.get("eggs-your-way")!.can.VE.is === "no" ? upsellFor(bySlug.get("eggs-your-way")!, "VE") : UPSELLS.avo)
+    assert.equal(upsellFor(bySlug.get("avo-toast")!, "VE")!.name, "Exotic mushrooms")
+    assert.equal(upsellFor(bySlug.get("creme-brulee-pancakes")!, "V"), null)
+    assert.deepEqual(upsellAdds(bySlug.get("fish-and-chips")!, UPSELLS.misoMayo), ["EGG", "SOY"])
+  })
+
+  test("where it is from: every sourced line has its proof, no wholesaler, no claim the proof does not make", () => {
+    const WHOLESALERS = /bidfood|pfd|provedores|son of a bunn|marrow|fish factory|premium foods|tasman|jensens|pacific wholesale|coastal fresh|fermex/i
+    for (const [key, src] of Object.entries(SOURCED)) {
+      assert.ok(src.proof.says.trim(), key)
+      assert.equal(WHOLESALERS.test(`${src.item} ${src.source ?? ""}`), false, `${key}: a wholesaler is not where it is from`)
+      for (const claim of ["free range", "ethically", "rspca", "grass fed", "wild caught", "sustainable", "wagyu"]) {
+        const said = `${src.item} ${src.source ?? ""}`.toLowerCase().replace(/-/g, " ")
+        if (said.includes(claim)) assert.ok(src.proof.says.toLowerCase().replace(/-/g, " ").includes(claim), `${key}: "${claim}" without proof`)
+      }
+    }
+    for (const i of ITEMS) for (const s of i.from?.sourced ?? []) assert.ok(Object.values(SOURCED).includes(s), `${i.slug}: ${s.item} is not a SOURCED entry`)
+    // Steak: no Wagyu or marble score unless the beef invoice proves it (Chloe has not settled it).
+    assert.equal(/wagyu|marble|\bMB ?\d/i.test(JSON.stringify(ITEMS)), false)
+    assert.equal(SOURCED.beef.source, "Jack's Creek")
+    // A card that says free range chicken or eggs sources it.
+    for (const i of ITEMS) {
+      const words = `${i.say} ${i.sell}`.toLowerCase()
+      if (/free range chicken/.test(words)) assert.ok(i.from?.sourced?.includes(SOURCED.chicken), `${i.slug}: free range chicken`)
+      if (/free range (poached )?eggs?/.test(words)) assert.ok(i.from?.sourced?.includes(SOURCED.eggs), `${i.slug}: free range eggs`)
+    }
+  })
+
+  test("crème brûlée means burnt cream, said on the pancakes", () => {
+    assert.deepEqual(bySlug.get("creme-brulee-pancakes")!.know, ["Say it krem broo-LAY. It means burnt cream: the sugar on top is torched until it cracks."])
+  })
+
+  test("the Niçoise tuna: rare as it comes, well done if asked; the pressed tuna stays raw", () => {
+    const n = bySlug.get("tuna-nicoise")!
+    assert.ok(n.know!.includes("The tuna is seared rare, pink in the middle. It can be cooked well done if they ask."))
+    assert.match(n.swap!, /Tuna cooked well done if asked/)
+    assert.match(bySlug.get("pressed-tuna")!.noSwap!, /raw\. It cannot be cooked/)
+  })
+
+  test("the quiz asks which wine, from a different group, and what to add", () => {
+    eachQuestion("wine", (q, [slug]) => {
+      const i = bySlug.get(slug)!
+      const w = wineByName(i.drink.wine)!
+      assert.equal(q.options[q.answer], w.name)
+      for (const o of q.options) if (o !== w.name) assert.notEqual(wineByName(o)!.group, w.group, `${slug}: ${o}`)
+    })
+    assert.equal(QUIZ_LENGTH, 12)
+    assert.equal(PASS_SCORE, 10)
+  })
+
+  test("the Ask box: menu answers first, allergy steps on an allergy question, Ask me anything narrowed to the Beach House front of house", () => {
+    const kbItem = (id: string, cat: string, venue: string, q: string): AskItem => ({ id, src: "Manager", cat, venue, q, kw: "", a: "Answer.", who: "", st: "Verified", rev: "" })
+    const kb = menuKbItems({
+      built: "", contacts: [], people: {}, items: [
+        kbItem("A", "Bookings & walk-ins", "Both", "Do we take bookings or is it walk-in only?"),
+        kbItem("B", "Bookings & walk-ins", "Burleigh", "Burleigh bookings?"),
+        kbItem("C", "Cleaning schedules", "Both", "How do the cleaning lists work?"),
+        kbItem("D", "Menus & dietary", "Functions", "Function menus?"),
+      ],
+    })
+    assert.deepEqual(kb.map((k) => k.id), ["A"])
+    const idx = menuIndexes("restaurant", kb)
+    const burrata = askMenu(idx, "Is the burrata gluten free?")!
+    assert.equal(burrata.allergy, true)
+    assert.equal(burrata.menu[0].id, "dish:crispy-chilli-burrata")
+    const book = askMenu(idx, "walk-in bookings")!
+    assert.equal(book.more[0]?.id, "A")
+    assert.equal(askMenu(idx, "   "), null)
+    const page = fs.readFileSync(path.join(process.cwd(), "src", "app", "kitchen", "menu", "page.tsx"), "utf8")
+    assert.ok(page.includes('mayOpen("/kitchen/ask")') && page.includes("getStaffAskKb().then(menuKbItems)"))
   })
 })

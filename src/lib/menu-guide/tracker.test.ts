@@ -19,18 +19,18 @@ const shift = (employeeId: string | null, employeeName: string, venue: RosterIn[
 })
 
 describe("menu guide tracker: how far through the guide", () => {
-  test("every Know these first card, the swaps box, every dish card and the Sides and Drinks tabs, each once", () => {
+  test("every Know these first card, the swaps box, every dish card and the Wine, Sides and Drinks tabs, each once", () => {
     assert.equal(new Set(GUIDE_KEYS).size, GUIDE_KEYS.length)
     for (const i of ITEMS) assert.ok(GUIDE_KEYS.includes(i.slug), i.slug)
     for (const c of FACT_CARDS) assert.ok(GUIDE_KEYS.includes(factKey(c.key)), c.key)
-    for (const k of ["swaps", "sides", "drinks"]) assert.ok(GUIDE_KEYS.includes(k), k)
-    assert.equal(GUIDE_KEYS.length, FACT_CARDS.length + ITEMS.length + 3)
+    for (const k of ["swaps", "wines", "sides", "drinks"]) assert.ok(GUIDE_KEYS.includes(k), k)
+    assert.equal(GUIDE_KEYS.length, FACT_CARDS.length + ITEMS.length + 4)
   })
 
   test("the guide counts every part: on screen for the boxes, cards and tabs, on a tap for the flash cards", () => {
     const read = (f: string) => fs.readFileSync(path.join(process.cwd(), "src", "components", "kitchen", f), "utf8")
     const guide = read("MenuGuide.tsx")
-    for (const k of ["swaps", "sides", "drinks"]) assert.ok(guide.includes(`data-guide="${k}"`), k)
+    for (const k of ["swaps", "wines", "sides", "drinks"]) assert.ok(guide.includes(`data-guide="${k}"`), k)
     assert.ok(guide.includes("data-guide={item.slug}"))
     assert.ok(guide.includes("onSeen={(k) => note(factKey(k))}"))
     const deck = read("KnowFirst.tsx")
@@ -407,5 +407,29 @@ describe("menu guide tracker: guide keys kept light for the browser (test guard)
     assert.equal(hook.some((m) => m.endsWith("/tracker") || m.endsWith("/quiz")), false)
     const guide = imports(read("src", "components", "kitchen", "MenuGuide.tsx"))
     assert.equal(guide.some((m) => m.endsWith("menu-guide/tracker") || m.endsWith("menu-guide/quiz")), false)
+  })
+})
+
+describe("menu guide tracker: the Ask box counts as activity (26 Dec 2026)", () => {
+  test("a question is kept as activity but never counts toward how far someone read", () => {
+    assert.deepEqual(cleanGuideKeys(["ask", "avo-toast", "ask"]), ["ask", "avo-toast"])
+    assert.equal(GUIDE_KEYS.includes("ask"), false)
+    assert.equal(readPercent(["ask"]), 0)
+    assert.equal(readPercent([...GUIDE_KEYS, "ask"]), 100)
+  })
+
+  test("the people table says who has asked a question", () => {
+    const at = new Date("2026-12-26T01:00:00Z")
+    const rows = trackerRows([], [
+      { personId: "p1", personName: "Test One", seen: ["ask", "avo-toast"], firstAt: at, lastAt: at },
+      { personId: "p2", personName: "Test Two", seen: ["avo-toast"], firstAt: at, lastAt: at },
+    ])
+    assert.equal(rows.find((r) => r.personId === "p1")!.asked, true)
+    assert.equal(rows.find((r) => r.personId === "p2")!.asked, false)
+  })
+
+  test("each question is saved as it is asked, not only the first", () => {
+    const guide = fs.readFileSync(path.join(process.cwd(), "src", "components", "kitchen", "MenuGuide.tsx"), "utf8")
+    assert.ok(guide.includes(`markMenuRead(["ask"])`))
   })
 })

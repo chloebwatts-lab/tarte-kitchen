@@ -7,15 +7,19 @@ import { useRouter } from "next/navigation"
 import { Camera, ChevronDown, GraduationCap, Printer } from "lucide-react"
 import {
   ALLERGEN_LABEL, AT_THE_TABLE, CAN_WORD, DIET_KEYS, DIET_LABEL, DIET_NAME, DRINKS, FACT_CARDS, GF_BREAD_RULE, ITEMS, MENU_LABEL, SECTIONS, SIDES, SWAP_RULES,
-  VEGAN_TOAST_PLATE, allergenTags, breadIsOnlyGluten, factKey, itemsFor, type Can, type DietKey, type MenuItem, type MenuKey, type Section,
+  VEGAN_TOAST_PLATE, WINES, WINE_GROUPS, allergenTags, breadIsOnlyGluten, factKey, fromLines, greatWith, itemsFor, upsellAdds, upsellFor, wineByName,
+  wineCardLine, winePrice, type Can, type DietKey, type MenuItem, type MenuKey, type Section, type Wine,
 } from "@/lib/menu-guide/data"
+import type { AskItem } from "@/lib/ask/kb"
 import { KnowFirst } from "@/components/kitchen/KnowFirst"
+import { MenuAsk } from "@/components/kitchen/MenuAsk"
 import { MenuPractice } from "@/components/kitchen/MenuPractice"
+import { WinePractice } from "@/components/kitchen/WinePractice"
 import { photoUploadsReady, uploadPastryPhoto } from "@/lib/pastry/upload-photo"
-import { saveMenuPhoto } from "@/lib/actions/menu-guide"
+import { markMenuRead, saveMenuPhoto } from "@/lib/actions/menu-guide"
 import { useGuideReading } from "@/components/kitchen/useGuideReading"
 
-type Tab = "All" | Section | "Sides" | "Drinks"
+type Tab = "All" | Section | "Wine" | "Sides" | "Drinks"
 
 const PRINT_OUT = "/kitchen/menu-guide/menu-guide.pdf"
 
@@ -150,15 +154,45 @@ function AddPhoto({ slug, has }: { slug: string; has: boolean }) {
 }
 
 /**
+ * The two upsells right under Sell (Chloe, 26 Dec 2026): the one food
+ * add-on, big on gold, then the drink, our wine first and biggest. With a
+ * diet picked, the add-on is one that keeps to it, or none.
+ */
+function Upsells({ item, diet }: { item: MenuItem; diet: DietKey | null }) {
+  const u = upsellFor(item, diet)
+  const adds = upsellAdds(item, u)
+  const wine = wineByName(item.drink.wine)
+  return (
+    <>
+      {u && (
+        <div className="rounded-xl px-3.5 py-3" style={{ background: GOLD }}>
+          <div className="text-[21px] font-bold leading-snug text-[#3C3E3F]">Add: {u.name} {u.price}</div>
+          {adds.length > 0 && <div className="mt-0.5 text-[14px] font-semibold text-[#3C3E3F]">Adds {allergenTags(adds).join(", ").toLowerCase()}</div>}
+        </div>
+      )}
+      <div>
+        <Label>Drink</Label>
+        {wine && <div className="mt-1 text-[18px] font-bold leading-snug text-[var(--tk-charcoal)]">{wineCardLine(wine)}</div>}
+        <div className={`${wine ? "mt-1 text-[15px]" : "mt-1 text-[17px] font-semibold"} leading-snug text-[var(--tk-ink-soft)]`}>
+          {item.drink.bar && <><b>Bar</b> {item.drink.bar}<span className="text-[var(--tk-ink-mute)]">  ·  </span></>}
+          <b>No alcohol</b> {item.drink.soft}
+        </div>
+      </div>
+    </>
+  )
+}
+
+/**
  * One dish, one idea: photo first, then the name, what to say, the Sell
- * line biggest, the allergens and the diet answers always showing, what to
- * pair with it, and the rest (guest questions, swaps, where it is from)
- * behind More.
+ * line biggest, the two upsells, the allergens and the diet answers always
+ * showing, and the rest (guest questions, swaps, more add-ons, where it is
+ * from) behind More.
  */
 function Card({ item, uploaded, canAddPhoto, diet }: { item: MenuItem; uploaded: Record<string, string>; canAddPhoto: boolean; diet: DietKey | null }) {
   const src = photoSrc(item, uploaded)
   const asked = item.know && item.know.length > 0 ? item.know : null
-  const more = [asked ? "Ask" : null, "Swap", item.from ? "From" : null].filter(Boolean).join(", ")
+  const from = fromLines(item)
+  const more = [asked ? "Ask" : null, "Swap", item.add.length > 0 ? "Offer" : null, from.length > 0 ? "From" : null].filter(Boolean).join(", ")
   const picked = diet ? item.can[diet] : null
   return (
     <article data-guide={item.slug} className="overflow-hidden rounded-2xl border border-[var(--tk-line)] bg-[var(--tk-card)]">
@@ -185,6 +219,8 @@ function Card({ item, uploaded, canAddPhoto, diet }: { item: MenuItem; uploaded:
           <p className="mt-1 text-[20px] font-bold leading-snug text-[var(--tk-charcoal)]">{item.sell}</p>
         </div>
 
+        <Upsells item={item} diet={diet} />
+
         <Chunk label="Allergy"><Allergens item={item} /></Chunk>
 
         <div>
@@ -202,14 +238,6 @@ function Card({ item, uploaded, canAddPhoto, diet }: { item: MenuItem; uploaded:
           )}
         </div>
 
-        <Chunk label="Pair">
-          {item.add.length > 0 && <div><b>Offer</b> {item.add.join("  ·  ")}</div>}
-          <div>
-            <b>Drink</b> {item.drink.bar ? <>{item.drink.bar}<span className="text-[var(--tk-ink-mute)]">  ·  </span></> : null}
-            {item.drink.soft}
-          </div>
-        </Chunk>
-
         <details className="group rounded-xl border border-[var(--tk-line)]">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-3 text-[16px] font-semibold text-[var(--tk-charcoal)] [&::-webkit-details-marker]:hidden">
             <span>More: {more}</span>
@@ -226,7 +254,12 @@ function Card({ item, uploaded, canAddPhoto, diet }: { item: MenuItem; uploaded:
               {item.noSwap && <div><b>Can&apos;t:</b> {item.noSwap}</div>}
               <div className={item.swap || item.noSwap ? "mt-2" : ""}><Diets item={item} /></div>
             </Chunk>
-            {item.from && <Chunk label="From">{item.from}</Chunk>}
+            {item.add.length > 0 && <Chunk label="Offer">{item.add.join("  ·  ")}</Chunk>}
+            {from.length > 0 && (
+              <Chunk label="From">
+                <ul className="space-y-1">{from.map((l) => <li key={l}>{l}</li>)}</ul>
+              </Chunk>
+            )}
           </div>
         </details>
       </div>
@@ -276,8 +309,44 @@ function DietNote({ children }: { children: React.ReactNode }) {
   )
 }
 
+/**
+ * A big block that is not a dish, closed until tapped (Chloe, 26 Dec 2026:
+ * "so it's not taking up too many scrolls to get to food images"). One bar:
+ * the title, a short count and a chevron. Opening it counts as read.
+ */
+function Fold({ title, count, onOpen, tone = "gold", children }: { title: string; count: string; onOpen: () => void; tone?: "gold" | "card"; children: React.ReactNode }) {
+  return (
+    <details
+      className={`group rounded-2xl ${tone === "card" ? "border border-[var(--tk-line)] bg-[var(--tk-card)]" : ""}`}
+      style={tone === "gold" ? { background: `${GOLD}33` } : undefined}
+      onToggle={(e) => { if (e.currentTarget.open) onOpen() }}
+    >
+      <summary className="flex min-h-[60px] cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+        <span className="text-[20px] font-bold leading-tight text-[var(--tk-charcoal)]">{title}</span>
+        <span className="flex shrink-0 items-center gap-1.5 text-[15px] font-semibold text-[var(--tk-ink-soft)]">
+          {count}
+          <ChevronDown className="h-6 w-6 transition-transform group-open:rotate-180" />
+        </span>
+      </summary>
+      <div className="px-4 pb-4">{children}</div>
+    </details>
+  )
+}
+
+/** One wine: name, where from, the taste, price, and what it is great with. */
+function WineRow({ w, items }: { w: Wine; items: MenuItem[] }) {
+  const great = greatWith(w, items)
+  return (
+    <li className="rounded-xl bg-white/80 px-3.5 py-3">
+      <div className="text-[18px] font-bold leading-snug text-[var(--tk-charcoal)]">{w.name}</div>
+      <div className="text-[14px] font-semibold text-[var(--tk-ink-soft)]">{w.region}. {winePrice(w)}</div>
+      <div className="mt-1 text-[17px] font-semibold leading-snug" style={{ color: CHARCOAL }}>{w.taste}</div>
+      {great.length > 0 && <div className="mt-1 text-[15px] leading-snug text-[var(--tk-ink-soft)]"><b>Great with</b> {great.join(", ")}</div>}
+    </li>
+  )
+}
+
 const DRINK_GROUPS: { title: string; kinds: string[] }[] = [
-  { title: "Wine", kinds: ["wine"] },
   { title: "Beer", kinds: ["beer"] },
   { title: "Cocktails", kinds: ["cocktail"] },
   { title: "No alcohol", kinds: ["coffee", "soft"] },
@@ -323,16 +392,20 @@ export function MenuGuide({
   canAddPhoto,
   reading,
   quiz,
+  kb,
 }: {
   uploaded: Record<string, string>
   canAddPhoto: boolean
   reading: { seen: string[] } | null
   quiz: { pass: number; total: number }
+  /** Ask me anything's staff-safe answers for the Ask box. */
+  kb: AskItem[]
 }) {
   const [menu, setMenu] = useState<MenuKey>("restaurant")
   const [tab, setTab] = useState<Tab>("All")
   const [diet, setDiet] = useState<DietKey | null>(null)
   const [practice, setPractice] = useState<{ title: string; items: MenuItem[] } | null>(null)
+  const [wineDeck, setWineDeck] = useState<Wine[] | null>(null)
   const listTop = useRef<HTMLDivElement>(null)
   const { root: guideRef, note, percent } = useGuideReading(!!reading, reading?.seen ?? NOTHING_SEEN, `${menu}|${tab}|${diet ?? ""}`)
   const items = itemsFor(menu)
@@ -342,7 +415,9 @@ export function MenuGuide({
   const shown = diet
     ? [...inTab.filter((i) => i.can[diet].is === "yes"), ...inTab.filter((i) => i.can[diet].is === "can")]
     : inTab
-  const dishTab = tab !== "Sides" && tab !== "Drinks"
+  const dishTab = tab !== "Wine" && tab !== "Sides" && tab !== "Drinks"
+  // The printed cafe menu lists four wines: the cafe pairs from those.
+  const wines = menu === "cafe" ? WINES.filter((w) => w.cafe) : WINES
   const groups = SECTIONS.map((s) => [s, shown.filter((i) => i.section === s)] as const).filter(([, list]) => list.length > 0)
 
   /** Jump: change what shows, and bring the top of it into view if it is above. */
@@ -368,9 +443,8 @@ export function MenuGuide({
 
       <KnowFirst photos={factPhotos(uploaded)} seenBefore={factsSeen(reading?.seen)} onSeen={(k) => note(factKey(k))} />
 
-      <section className="rounded-2xl p-4" style={{ background: `${GOLD}33` }}>
-        <h2 className="text-[20px] font-bold text-[var(--tk-charcoal)]">Swaps and special diets</h2>
-        <ul data-guide="swaps" className="mt-3 space-y-1.5">
+      <Fold title="Swaps and special diets" count={`${SWAP_RULES.length} rules`} onOpen={() => note("swaps")}>
+        <ul data-guide="swaps" className="space-y-1.5">
           {SWAP_RULES.map((f) => {
             const [lead, rest] = ruleLead(f)
             return (
@@ -380,7 +454,7 @@ export function MenuGuide({
             )
           })}
         </ul>
-      </section>
+      </Fold>
 
       <p className="rounded-2xl border border-[var(--tk-line)] bg-[var(--tk-card)] p-4 text-[17px] font-semibold leading-snug text-[var(--tk-charcoal)]">{AT_THE_TABLE}</p>
 
@@ -400,7 +474,7 @@ export function MenuGuide({
       {/* The sections stay at the top of the screen, to jump between. */}
       <div ref={listTop} className="sticky top-0 z-20 -mx-1 scroll-mt-0 bg-[var(--tk-bg)] px-1 py-2">
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {(["All", ...sections, "Sides", "Drinks"] as Tab[]).map((t) => (
+          {(["All", ...sections, "Wine", "Sides", "Drinks"] as Tab[]).map((t) => (
             <Pill key={t} on={tab === t} onClick={() => jump(() => setTab(t))}>{t}</Pill>
           ))}
         </div>
@@ -441,7 +515,34 @@ export function MenuGuide({
         </div>
       )}
 
-      {tab === "Sides" ? (
+      {tab === "Wine" ? (
+        <div data-guide="wines" className="space-y-3">
+          <div className="flex items-center justify-between gap-3 px-1">
+            <h2 className="tk-display text-[26px] font-bold leading-tight text-[var(--tk-charcoal)]">
+              Wine <span className="text-[16px] font-semibold text-[var(--tk-ink-mute)]">{wines.length}</span>
+            </h2>
+            <button
+              type="button"
+              onClick={() => { note("wines"); setWineDeck(shuffle(wines)) }}
+              aria-label="Quiz me on the wines"
+              className="flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2.5 text-[14px] font-bold"
+              style={{ background: GOLD, color: CHARCOAL }}
+            >
+              <GraduationCap className="h-4 w-4" /> Quiz me
+            </button>
+          </div>
+          <p className="px-1 text-[16px] font-semibold leading-snug text-[var(--tk-charcoal)]">Light to full in each group. Every dish card names the wine to offer with it.</p>
+          {WINE_GROUPS.map((g) => {
+            const list = wines.filter((w) => w.group === g)
+            if (list.length === 0) return null
+            return (
+              <Fold key={g} title={g} count={`${list.length} ${list.length === 1 ? "wine" : "wines"}`} onOpen={() => note("wines")}>
+                <ul className="space-y-2">{list.map((w) => <WineRow key={w.name} w={w} items={items} />)}</ul>
+              </Fold>
+            )
+          })}
+        </div>
+      ) : tab === "Sides" ? (
         <div data-guide="sides" className="grid grid-cols-2 gap-3 md:grid-cols-3">
           {SIDES.map((s) => {
             const src = photoSrc(s, {})
@@ -507,6 +608,9 @@ export function MenuGuide({
         Allergy? Read the card, answer the guest, then put the allergy on the order so the kitchen sees it.
       </p>
 
+      {/* Every question counts as reading for the tracker, not only the first. */}
+      <MenuAsk menu={menu} kb={kb} onAsked={() => { if (reading) markMenuRead(["ask"]).catch(() => {}) }} />
+
       <div className="rounded-2xl p-5" style={{ background: CHARCOAL }}>
         {reading && <ReadBar percent={percent} dark />}
         <div className={`${reading ? "mt-4" : ""} tk-display text-[24px] font-bold leading-snug text-white`}>
@@ -517,6 +621,7 @@ export function MenuGuide({
         </Link>
       </div>
 
+      {wineDeck && <WinePractice wines={wineDeck} great={(w) => greatWith(w, items)} onClose={() => setWineDeck(null)} />}
       {practice && (
         <MenuPractice title={practice.title} items={practice.items} photo={(i) => photoSrc(i, uploaded)} onClose={() => setPractice(null)} />
       )}

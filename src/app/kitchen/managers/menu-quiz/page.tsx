@@ -29,8 +29,8 @@ function Score({ best, total }: { best: number | null; total: number }) {
 }
 
 /** How far through the guide: a percent once tracked, "Opened" for a read before tracking began. */
-function Read({ pct, opened }: { pct: number | null; opened: Date | null }) {
-  if (pct !== null) return <span className="font-semibold text-[var(--tk-charcoal)]">{pct}%</span>
+function Read({ pct, opened, asked = false }: { pct: number | null; opened: Date | null; asked?: boolean }) {
+  if (pct !== null) return <span className="font-semibold text-[var(--tk-charcoal)]">{pct}%{asked && <span className="block text-[12px] font-semibold text-[var(--tk-ink-soft)]">Asked a question</span>}</span>
   if (opened) return <span className="font-semibold text-[var(--tk-charcoal)]">Opened</span>
   return <span className="text-[var(--tk-warn)] font-semibold">Not opened</span>
 }
@@ -94,7 +94,7 @@ function Everyone({ rows }: { rows: PersonRow[] }) {
               <td className="px-2 py-3 text-[var(--tk-ink-soft)]">{r.venue ? VENUE_WORD[r.venue] : ""}</td>
               <td className="px-2 py-3 text-[var(--tk-ink-soft)]">{r.opened ? dayTime(r.opened) : ""}</td>
               <td className="px-2 py-3 text-[var(--tk-ink-soft)]">{r.lastOpened ? dayTime(r.lastOpened) : ""}</td>
-              <td className="px-2 py-3"><Read pct={r.readPct} opened={r.opened} /></td>
+              <td className="px-2 py-3"><Read pct={r.readPct} opened={r.opened} asked={r.asked} /></td>
               <td className="px-2 py-3 text-[var(--tk-charcoal)]">{r.attempts}</td>
               <td className="px-2 py-3">{r.attempts > 0 ? <Score best={r.best} total={r.total} /> : <span className="text-[var(--tk-ink-mute)]">None</span>}</td>
               <td className="px-2 py-3 text-[var(--tk-ink-soft)]">{r.latest === null ? "" : `${r.latest} / ${r.total}`}</td>
