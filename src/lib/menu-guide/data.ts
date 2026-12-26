@@ -184,7 +184,7 @@ export const SIDES: Side[] = [
   { name: "Fresh green salad", price: "$9", contains: [], vegan: true },
   { name: "Smoked salmon", price: "$9.50", photo: "side-salmon", contains: ["FISH"] },
   { name: "Broccolini and asparagus", price: "$9.50", contains: [], vegan: true },
-  { name: "Fries", price: "$10", photo: "side-fries", contains: [], vegan: true },
+  { name: "Fries", price: "$10", photo: "side-fries", contains: [] },
   { name: "Seared tuna", price: "$16.90", contains: ["FISH", "SESAME"] },
   { name: "Grilled sirloin", price: "$18.90", contains: [] },
 ]
@@ -246,11 +246,12 @@ export const HOUSE_FACTS: string[] = FACT_CARDS.map(factLine)
 export const GF_BREAD_RULE = "Gluten free bread can go with almost any dish that comes with bread, as long as the rest of the dish is gluten free."
 
 /**
+ * Fries are not vegan: same fryer as the battered gurnard (Chloe, 26 Dec 2026).
  * The vegan toast plate (Chloe, 26 Dec 2026). Not a dish with a price: a
  * way to put a vegan plate together. Shown at the top when someone picks
  * Vegan, and on the print-out's special diets page.
  */
-export const VEGAN_TOAST_PLATE = "Vegan toast plate: Pixel sourdough with no butter, then vegan sides. Avo, exotic mushrooms, broccolini and asparagus, fresh green salad, fries."
+export const VEGAN_TOAST_PLATE = "Vegan toast plate: Pixel sourdough with no butter, then vegan sides. Avo, exotic mushrooms, broccolini and asparagus, fresh green salad."
 
 /** The card's gluten free answer is only the bread: gluten free bread goes in instead. */
 export function breadIsOnlyGluten(i: Pick<MenuItem, "can">): boolean {

@@ -1149,10 +1149,13 @@ describe("menu guide: Know these first cards and the diet rules (Chloe, 26 Dec 2
     assert.equal(breadIsOnlyGluten(bySlug.get("wombok-chicken-salad")!), false)
   })
 
-  test("vegan: the toast plate and five vegan sides, and the vegan button shows four dishes", () => {
+  test("vegan: the toast plate and four vegan sides (fries share the fish fryer), and the vegan button shows four dishes", () => {
     assert.ok(SWAP_RULES.includes(VEGAN_TOAST_PLATE))
     const vegan = SIDES.filter((s) => s.vegan)
-    assert.deepEqual(vegan.map((s) => s.name), ["Avo", "Exotic mushrooms", "Fresh green salad", "Broccolini and asparagus", "Fries"])
+    assert.deepEqual(vegan.map((s) => s.name), ["Avo", "Exotic mushrooms", "Fresh green salad", "Broccolini and asparagus"])
+    // Chloe, 26 Dec 2026: same fryer as the battered gurnard, so the fries are not vegan.
+    assert.equal(SIDES.find((s) => s.name === "Fries")!.vegan ?? false, false)
+    assert.ok(!/fries/i.test(VEGAN_TOAST_PLATE))
     for (const s of vegan) {
       for (const a of ["MILK", "EGG", "FISH", "CRUSTACEAN"] as Allergen[]) assert.equal(s.contains.includes(a), false, `${s.name}: ${a}`)
       assert.ok(VEGAN_TOAST_PLATE.toLowerCase().includes(s.name.toLowerCase()), s.name)
