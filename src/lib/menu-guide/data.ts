@@ -764,7 +764,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
   {
     slug: "tuna-nicoise", name: "Aegean Tuna Niçoise", price: "$33.90", menus: ["restaurant"], section: "Lunch", photo: "nicoise", afternoon: true,
     say: "Sesame crusted seared tuna with asparagus, heirloom tomatoes, cucumber, crispy herb potatoes, capers and a lemon anchovy dressing.",
-    sell: "Summer on a plate. Rare seared tuna in a sesame crust, crispy herb potatoes and a bright lemon dressing. Fresh but filling.",
+    sell: "Summer on a plate. Rare seared tuna in a sesame crust, crispy herb potatoes and a bright lemon anchovy dressing. Fresh but filling.",
     from: { sourced: [S.tuna] },
     know: [
       "Say it nee-SWAHZ. A classic salad from Nice, France.",
