@@ -86,6 +86,22 @@ const ALLERGY_WORD: Partial<Record<Allergen, string>> = {
   TREE_NUT: "tree nuts",
 }
 
+/** Words that find the sentence in a dish's "where" saying which part carries the allergen. */
+const ALLERGY_TRACE: Partial<Record<Allergen, RegExp>> = {
+  PEANUT: /peanut/i,
+  CRUSTACEAN: /shellfish|prawn|crab|shrimp|crustacean/i,
+  FISH: /\bfish\b|anchov|worcestershire/i,
+  SESAME: /sesame/i,
+  TREE_NUT: /tree nut|\bnuts\b|walnut|almond|macadamia|pistachio|hazelnut|cashew|pecan/i,
+}
+
+/** The sentence of "where" that says why the dish has this allergen (Chloe, 27 Dec 2026: "What's this with Guzzy?"). */
+export function allergyReason(i: Pick<MenuItem, "where">, a: Allergen): string {
+  const re = ALLERGY_TRACE[a]
+  if (!re || !i.where) return ""
+  return i.where.split(/(?<=\.)\s+/).find((x) => re.test(x)) ?? ""
+}
+
 const GF_OPTIONS = ["It is already gluten free", "Yes, ask for the gluten free option", "No"]
 
 /** The same three answers for vegetarian, vegan and dairy free. */
@@ -222,7 +238,7 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
     const has = shuffled(items.filter((i) => i.contains.includes(a)), rand)
     const clear = shuffled(items.filter((i) => !mentions(i, a)), rand)
     if (has.length === 0 || clear.length < 3) continue
-    out.push(ask(`allergen:${a}:${has[0].slug}`, `A guest is allergic to ${ALLERGY_WORD[a]}. Which dish has it?`, has[0].name, clear.map((i) => i.name), `The ${has[0].name} has ${ALLERGY_WORD[a]}. Put the allergy on the order so the kitchen sees it.`, rand))
+    out.push(ask(`allergen:${a}:${has[0].slug}`, `A guest is allergic to ${ALLERGY_WORD[a]}. Which dish has it?`, has[0].name, clear.map((i) => i.name), `The ${has[0].name} has ${ALLERGY_WORD[a]}. ${allergyReason(has[0], a)} Put the allergy on the order so the kitchen sees it.`.replace(/\s+/g, " "), rand))
     break
   }
 

@@ -1347,3 +1347,24 @@ describe("menu guide: wine, upsell, where from and the Ask box (26 Dec 2026)", (
     assert.ok(page.includes('mayOpen("/kitchen/ask")') && page.includes("getStaffAskKb().then(menuKbItems)"))
   })
 })
+
+describe("menu guide: 27 Dec 2026 fixes (Chloe)", () => {
+  test("the allergy question says which part has it: Guzzy fish is the Worcestershire in the BBQ sauce", async () => {
+    const { allergyReason } = await import("./quiz")
+    const guzzy = ITEMS.find((i) => i.slug === "guzzy-burrito")!
+    assert.match(allergyReason(guzzy, "FISH"), /Worcestershire/)
+    assert.equal(allergyReason(guzzy, "PEANUT"), "")
+  })
+  test("avo is $4.50 on the Chicken Sandwich only; burrata add-on is $12", () => {
+    const chicken = ITEMS.find((i) => i.slug === "chicken-sandwich")!
+    const blt = ITEMS.find((i) => i.slug === "blt")!
+    assert.ok(chicken.add.includes("Avo $4.50"))
+    assert.equal(chicken.upsell?.price, "$4.50")
+    assert.ok(blt.add.includes("Avo $6.50"))
+    assert.equal(blt.upsell?.price, "$6.50")
+    assert.equal(ITEMS.filter((i) => i.add.includes("Avo $4.50")).map((i) => i.slug).join(","), "chicken-sandwich")
+    assert.ok(ITEMS.every((i) => !i.add.includes("Burrata $10")))
+    assert.ok(ITEMS.filter((i) => i.add.includes("Burrata $12")).length >= 1)
+  })
+})
+

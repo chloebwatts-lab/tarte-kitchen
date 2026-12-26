@@ -113,7 +113,7 @@ describe("phase 5 re-check: the quiz never marks a right answer wrong", () => {
       ["steak-frites", ["Fresh green salad $9", "Poached egg $4", "Miso scrambled eggs $5.50"]],
       ["prawn-roll", ["Side fries $5", "Side green salad $5", "Fresh green salad $9"]],
       ["crab-linguine", ["Side green salad $5", "Fresh sourdough $5.50"]],
-      ["blt", ["Avo $6.50", "Double-smoked bacon $7"]],
+      ["blt", ["Avo $4.50", "Double-smoked bacon $7"]],
       ["crumpet-benny", ["Double-smoked bacon $7", "Hot smoked salmon +$3"]],
     ]
     const pool = new Set(ITEMS.flatMap((i) => (i.upsell ? [offer(i.upsell)] : [])))
