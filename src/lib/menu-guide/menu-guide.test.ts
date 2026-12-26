@@ -1187,6 +1187,11 @@ describe("menu guide: Know these first cards and the diet rules (Chloe, 26 Dec 2
     assert.ok(guide.includes('FACT_CARDS.find((c) => c.key === "coeliac")'))
   })
 
+  test("the Quiz me deck shows the same allergy detail as the dish card", () => {
+    const deck = fs.readFileSync(path.join(process.cwd(), "src", "components", "kitchen", "MenuPractice.tsx"), "utf8")
+    for (const part of ["allergenTags(item.contains)", "item.optional?.map(", "ALLERGEN_LABEL[o.allergen]} {o.when}", "{item.where}"]) assert.ok(deck.includes(part), part)
+  })
+
   test("no em dashes in the cards or the new rules", () => {
     const all = JSON.stringify([FACT_CARDS, GF_BREAD_RULE, VEGAN_TOAST_PLATE, SIDES])
     assert.equal(all.includes("—") || all.includes("–"), false)

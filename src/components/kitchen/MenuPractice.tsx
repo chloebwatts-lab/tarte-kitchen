@@ -4,7 +4,7 @@
 import { useState } from "react"
 import Link from "next/link"
 import { ChevronLeft, ChevronRight, GraduationCap, X } from "lucide-react"
-import { allergenTags, type MenuItem } from "@/lib/menu-guide/data"
+import { ALLERGEN_LABEL, allergenTags, type MenuItem } from "@/lib/menu-guide/data"
 
 const CHARCOAL = "#3C3E3F"
 const DUCK_EGG = "#B4C5C1"
@@ -75,13 +75,17 @@ export function MenuPractice({
                     <div className="mt-3 text-[12px] font-bold uppercase tracking-[0.14em]" style={{ color: GOLD }}>Sell</div>
                     <div className="mt-1 text-[20px] font-bold leading-snug text-white">{item.sell}</div>
                     <div className="mt-3 text-[12px] font-bold uppercase tracking-[0.14em]" style={{ color: GOLD }}>Allergy</div>
+                    {/* The same allergy detail as the dish card: what it contains, what only comes with an option, and where. */}
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {allergenTags(item.contains).length === 0
-                        ? <span className="text-[15px] text-white/80">None on the recipe card.</span>
-                        : allergenTags(item.contains).map((t) => (
-                          <span key={t} className="rounded-full bg-[var(--tk-warn-soft)] px-2.5 py-1 text-[14px] font-bold leading-none text-[var(--tk-warn)]">{t}</span>
-                        ))}
+                      {allergenTags(item.contains).length === 0 && <span className="text-[15px] text-white/80">None on the recipe card.</span>}
+                      {allergenTags(item.contains).map((t) => (
+                        <span key={t} className="rounded-full bg-[var(--tk-warn-soft)] px-2.5 py-1 text-[14px] font-bold leading-none text-[var(--tk-warn)]">{t}</span>
+                      ))}
+                      {item.optional?.map((o) => (
+                        <span key={o.allergen} className="rounded-full border border-white/50 px-2.5 py-1 text-[14px] font-semibold leading-none text-white">{ALLERGEN_LABEL[o.allergen]} {o.when}</span>
+                      ))}
                     </div>
+                    {item.where && <div className="mt-2 text-[15px] leading-snug text-white/80">{item.where}</div>}
                   </>
                 ) : (
                   <>
