@@ -1045,6 +1045,21 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
     }
   })
 
+  test("a Can be vegan takes off every meat, fish, dairy and egg the dish's own words name (test guard)", () => {
+    const slips = (i: MenuItem) => {
+      const how = i.can.VE.how ?? ""
+      return named(i.say, [...MEAT, "fish", ...DAIRY, ...EGG]).filter((w) => !says(how, w)).map((w) => `${i.slug}: ${w} is in the dish, but the vegan change is "${how}"`)
+    }
+    assert.deepEqual(ITEMS.filter((i) => i.can.VE.is === "can").flatMap(slips), [])
+    // The rule sees a slip when there is one: a made-up change that leaves the chicken on.
+    const wombok = bySlug.get("wombok-chicken-salad")!
+    assert.deepEqual(slips({ ...wombok, can: { ...wombok.can, VE: { is: "can", how: "No crispy wonton." } } }), [
+      'wombok-chicken-salad: chicken is in the dish, but the vegan change is "No crispy wonton."',
+    ])
+    const nicoise = bySlug.get("tuna-nicoise")!
+    assert.equal(slips({ ...nicoise, can: { ...nicoise.can, VE: { is: "can", how: "No tuna." } } }).length, 1, "the anchovy dressing")
+  })
+
   test("the gluten free question is not asked where the answer and the allergy line disagree", () => {
     const base = bySlug.get("eggs-your-way")!
     const dish = (slug: string, GF: MenuItem["can"]["GF"], contains: Allergen[]): MenuItem => {
