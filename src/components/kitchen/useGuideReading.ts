@@ -1,7 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useRef } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { markMenuRead } from "@/lib/actions/menu-guide"
+import { readPercent } from "@/lib/menu-guide/guide-keys"
 
 /** A part counts as read once it has been on screen this long. */
 const DWELL_MS = 1000
@@ -20,7 +21,8 @@ const SAVE_EVERY_MS = 4000
  *
  * `watch` changes whenever different cards are on the page (menu, tab or
  * diet), so the new ones are watched too. `note(key)` counts a part at once,
- * for the Know these first cards, which count when tapped open.
+ * for the Know these first cards, which count when tapped open. `percent`
+ * is how far through the guide this reader is, as the tracker counts it.
  */
 export function useGuideReading(enabled: boolean, alreadySeen: readonly string[], watch: string) {
   const root = useRef<HTMLDivElement>(null)
@@ -31,6 +33,7 @@ export function useGuideReading(enabled: boolean, alreadySeen: readonly string[]
   const pending = useRef<Set<string>>(new Set())
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastSave = useRef(0)
+  const [percent, setPercent] = useState(() => readPercent(alreadySeen))
 
   const knownSet = useCallback(() => {
     if (!known.current) known.current = new Set(first.current)
@@ -49,6 +52,7 @@ export function useGuideReading(enabled: boolean, alreadySeen: readonly string[]
     markMenuRead(keys).catch(() => {
       // Not saved: let these count again next time they come into view.
       for (const k of keys) knownSet().delete(k)
+      setPercent(readPercent([...knownSet()]))
     })
   }, [knownSet])
 
@@ -64,6 +68,7 @@ export function useGuideReading(enabled: boolean, alreadySeen: readonly string[]
       if (seen.has(key)) return
       seen.add(key)
       pending.current.add(key)
+      setPercent(readPercent([...seen]))
       later()
     },
     [enabled, knownSet, later]
@@ -127,5 +132,5 @@ export function useGuideReading(enabled: boolean, alreadySeen: readonly string[]
     }
   }, [enabled, watch, knownSet, note])
 
-  return { root, note }
+  return { root, note, percent }
 }

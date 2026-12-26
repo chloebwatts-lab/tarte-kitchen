@@ -29,7 +29,10 @@ export async function submitMenuQuiz(seed: number, answers: number[]): Promise<M
         missed: marked.rows.filter((r) => !r.ok).map((r) => r.prompt.slice(0, 200)),
       },
     })
-    revalidatePath("/kitchen/managers/menu-quiz")
+    // No revalidatePath: in a server function it re-renders the page being
+    // viewed, and the quiz page deals a new quiz on every render, so the
+    // score and "The ones to learn" vanished the moment they appeared. The
+    // tracker page is dynamic and always reads fresh.
   }
   return marked
 }

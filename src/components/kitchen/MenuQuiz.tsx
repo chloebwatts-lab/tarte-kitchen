@@ -98,7 +98,7 @@ export function MenuQuiz({ seed, questions, best }: { seed: number; questions: P
         </div>
       </div>
 
-      {q.photo && <img src={`/kitchen/menu-guide/${q.photo}.jpg`} alt="" className="mx-auto aspect-square w-full max-w-[340px] rounded-2xl object-cover" />}
+      {q.photo && <img src={`/kitchen/menu-guide/${q.photo}.jpg`} alt="" className="mx-auto aspect-[16/10] w-full max-w-[420px] rounded-2xl object-cover" />}
 
       <div className="tk-display px-1 text-[28px] font-bold leading-tight text-[var(--tk-charcoal)]">{q.prompt}</div>
 

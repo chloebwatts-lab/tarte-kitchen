@@ -66,25 +66,26 @@ export function KnowFirst({
           onClick={flip}
           aria-label={open ? `${card.front}: ${card.back}` : `${card.front}. Tap to see.`}
           className="mt-3 block w-full overflow-hidden rounded-2xl text-left shadow-sm"
-          style={{ background: open ? CHARCOAL : "#fff", minHeight: 176 }}
+          style={{ background: open ? CHARCOAL : "#fff" }}
         >
-          {open ? (
-            <div className="flex min-h-[176px] flex-col justify-center p-5">
-              <div className="text-[13px] font-bold uppercase tracking-[0.14em]" style={{ color: GOLD }}>{card.front}</div>
-              <div className="mt-2 text-[26px] font-bold leading-tight text-white">{card.back}</div>
-            </div>
-          ) : (
-            <div className="flex min-h-[176px] items-stretch">
-              {photo && <img src={photo} alt="" className="w-[42%] shrink-0 object-cover" />}
-              <div className="flex flex-1 flex-col justify-center p-5">
+          {/* Photo first, on both sides, so the card keeps its size when it flips. */}
+          {photo && <img src={photo} alt="" className="aspect-[16/9] w-full object-cover" />}
+          <div className="flex min-h-[148px] flex-col justify-center p-5">
+            {open ? (
+              <>
+                <div className="text-[13px] font-bold uppercase tracking-[0.14em]" style={{ color: GOLD }}>{card.front}</div>
+                <div className="mt-2 break-words text-[26px] font-bold leading-tight text-white">{card.back}</div>
+              </>
+            ) : (
+              <>
                 <div className="text-[13px] font-bold uppercase tracking-[0.14em]" style={{ color: GOLD }}>
                   {card.kind === "from" ? "Where is it from?" : "Know it"}
                 </div>
-                <div className="mt-1 text-[30px] font-bold leading-tight" style={{ color: CHARCOAL }}>{card.front}</div>
+                <div className="mt-1 break-words text-[30px] font-bold leading-tight" style={{ color: CHARCOAL }}>{card.front}</div>
                 <div className="mt-2 text-[15px] font-semibold text-[var(--tk-ink-soft)]">Tap to see</div>
-              </div>
-            </div>
-          )}
+              </>
+            )}
+          </div>
         </button>
 
         <div className="mt-3 grid grid-cols-[auto_1fr] gap-2">

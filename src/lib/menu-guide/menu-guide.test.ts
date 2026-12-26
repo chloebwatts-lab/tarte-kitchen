@@ -412,6 +412,9 @@ describe("menu guide: gates and migration (read from the source)", () => {
     inOrder(bodies[2], ['assertPage("/kitchen/menu")', "getPerson()", "if (!person) return", "cleanGuideKeys(", "db.$executeRawUnsafe("])
     // Saving how far someone read must not re-render the guide under them.
     assert.equal(bodies[2].includes("revalidatePath("), false)
+    // Nor marking a quiz: the re-render dealt a new quiz over the score and
+    // the ones to learn (seen on a phone-sized run, 26 Dec 2026).
+    assert.equal(bodies[0].includes("revalidatePath("), false)
   })
 
   test("the pages carry their gates, and the quiz page hands the browser the public copy only", () => {
@@ -1170,6 +1173,18 @@ describe("menu guide: Know these first cards and the diet rules (Chloe, 26 Dec 2
     assert.ok(guide.includes('diet === "VE"') && guide.includes("{VEGAN_TOAST_PLATE}") && guide.includes("SIDES.filter((s) => s.vegan)"))
     assert.ok(guide.includes("breadIsOnlyGluten(item)"))
     assert.ok(guide.includes("<KnowFirst "))
+  })
+
+  test("on a dish card the allergens and the diet answers are never behind More; coeliac shows on Gluten free", () => {
+    const guide = fs.readFileSync(path.join(process.cwd(), "src", "components", "kitchen", "MenuGuide.tsx"), "utf8")
+    const card = guide.slice(guide.indexOf("function Card("), guide.indexOf("function Pill("))
+    const fold = card.indexOf("<details")
+    assert.ok(fold > 0)
+    for (const part of ['<Chunk label="Allergy"><Allergens item={item} /></Chunk>', "<DietPills item={item} diet={diet} />", "breadIsOnlyGluten(item)", "{item.sell}"]) {
+      assert.ok(card.indexOf(part) > 0 && card.indexOf(part) < fold, part)
+    }
+    assert.ok(guide.includes('{diet === "GF" && COELIAC && ('))
+    assert.ok(guide.includes('FACT_CARDS.find((c) => c.key === "coeliac")'))
   })
 
   test("no em dashes in the cards or the new rules", () => {

@@ -5,6 +5,7 @@ import { requirePage } from "@/lib/tier-auth"
 import { getPerson, personIsManager } from "@/lib/person-session"
 import { KitchenBreadcrumb } from "@/components/kitchen/KitchenBreadcrumb"
 import { MenuGuide } from "@/components/kitchen/MenuGuide"
+import { PASS_SCORE, QUIZ_LENGTH } from "@/lib/menu-guide/quiz"
 
 /**
  * Menu guide (Chloe, 14 Dec 2026): one card per dish for Currumbin front of
@@ -34,7 +35,7 @@ export default async function MenuGuidePage() {
         </div>
         <p className="mt-2 text-[17px] text-[var(--tk-ink-soft)]">Currumbin. Every dish on one card.</p>
       </div>
-      <MenuGuide uploaded={photos} canAddPhoto={manager} reading={person ? { seen: read?.seen ?? [] } : null} />
+      <MenuGuide uploaded={photos} canAddPhoto={manager} reading={person ? { seen: read?.seen ?? [] } : null} quiz={{ pass: PASS_SCORE, total: QUIZ_LENGTH }} />
     </div>
   )
 }
