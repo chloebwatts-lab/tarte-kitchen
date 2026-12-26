@@ -388,3 +388,24 @@ describe("menu guide tracker: name match and view order", () => {
     }
   })
 })
+
+describe("menu guide tracker: guide keys kept light for the browser (test guard)", () => {
+  const read = (...p: string[]) => fs.readFileSync(path.join(process.cwd(), ...p), "utf8")
+  const imports = (src: string) => [...src.matchAll(/^import\s[^;]*?from\s+"([^"]+)"/gm)].map((m) => m[1])
+
+  test("guide-keys.ts reads the menu data only, and the tracker hands on the very same keys", async () => {
+    assert.deepEqual(imports(read("src", "lib", "menu-guide", "guide-keys.ts")), ["./data"])
+    const keys = await import("./guide-keys")
+    assert.equal(keys.GUIDE_KEYS, GUIDE_KEYS)
+    assert.equal(keys.readPercent, readPercent)
+    assert.equal(keys.cleanGuideKeys, cleanGuideKeys)
+  })
+
+  test("the reading hook in the browser takes the keys from guide-keys, never the roster code", () => {
+    const hook = imports(read("src", "components", "kitchen", "useGuideReading.ts"))
+    assert.ok(hook.includes("@/lib/menu-guide/guide-keys"))
+    assert.equal(hook.some((m) => m.endsWith("/tracker") || m.endsWith("/quiz")), false)
+    const guide = imports(read("src", "components", "kitchen", "MenuGuide.tsx"))
+    assert.equal(guide.some((m) => m.endsWith("menu-guide/tracker") || m.endsWith("menu-guide/quiz")), false)
+  })
+})
