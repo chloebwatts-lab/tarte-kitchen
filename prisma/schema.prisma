@@ -4613,6 +4613,21 @@ model MenuQuizAttempt {
   @@map("menu_quiz_attempts")
 }
 
+/// How far one person has read the menu guide (Chloe, 26 Dec 2026). One row
+/// per person, the same Tarte Shifts staff id the quiz keeps, updated as
+/// they scroll. `seen` holds the parts of the guide they have had on screen
+/// (src/lib/menu-guide/tracker.ts GUIDE_KEYS); the percent is worked out
+/// when the tracker page reads it, so a dish added later counts as unread.
+model MenuGuideRead {
+  personId   String   @id
+  personName String
+  seen       String[] @default([])
+  firstAt    DateTime @default(now())
+  lastAt     DateTime @default(now())
+
+  @@map("menu_guide_reads")
+}
+
 /// A dish photo a manager added from a phone (Cloudinary). slug is the dish
 /// slug in src/lib/menu-guide/data.ts; one photo per dish, the newest wins.
 model MenuGuidePhoto {

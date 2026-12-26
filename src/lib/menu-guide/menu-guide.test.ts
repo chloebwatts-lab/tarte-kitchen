@@ -403,12 +403,15 @@ describe("menu guide: gates and migration (read from the source)", () => {
     assert.deepEqual([...at].sort((a, b) => a - b), at, `out of order: ${steps.join(" > ")}`)
   }
 
-  test("both server actions check the page gate first, and every check comes before the write", () => {
+  test("every server action checks the page gate first, and every check comes before the write", () => {
     const bodies = read("src", "lib", "actions", "menu-guide.ts").split(/\nexport async function /).slice(1)
-    assert.deepEqual(bodies.map((b) => b.slice(0, b.indexOf("("))), ["submitMenuQuiz", "saveMenuPhoto"])
+    assert.deepEqual(bodies.map((b) => b.slice(0, b.indexOf("("))), ["submitMenuQuiz", "saveMenuPhoto", "markMenuRead"])
     for (const b of bodies) assert.match(b.split("\n")[1].trim(), /^await assertPage\("\/kitchen\/menu(\/quiz)?"\)$/)
     inOrder(bodies[0], ['assertPage("/kitchen/menu/quiz")', "Number.isInteger(seed)", "markQuiz(", "db.menuQuizAttempt.create("])
     inOrder(bodies[1], ['assertPage("/kitchen/menu")', "personIsManager()", "ITEMS.some(", "isOurCloudinaryUrl(", "db.menuGuidePhoto.upsert("])
+    inOrder(bodies[2], ['assertPage("/kitchen/menu")', "getPerson()", "if (!person) return", "cleanGuideKeys(", "db.$executeRawUnsafe("])
+    // Saving how far someone read must not re-render the guide under them.
+    assert.equal(bodies[2].includes("revalidatePath("), false)
   })
 
   test("the pages carry their gates, and the quiz page hands the browser the public copy only", () => {

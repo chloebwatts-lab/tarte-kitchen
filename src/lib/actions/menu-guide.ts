@@ -7,6 +7,7 @@ import { getPerson, personIsManager } from "@/lib/person-session"
 import { isOurCloudinaryUrl } from "@/lib/checklists/thank-you"
 import { ITEMS } from "@/lib/menu-guide/data"
 import { markQuiz, type Marked } from "@/lib/menu-guide/quiz"
+import { cleanGuideKeys } from "@/lib/menu-guide/tracker"
 
 /**
  * Marks a finished menu quiz on the server (the answers never went to the
@@ -46,4 +47,32 @@ export async function saveMenuPhoto(slug: string, url: string, publicId: string)
   await db.menuGuidePhoto.upsert({ where: { slug }, create: { slug, ...data }, update: data })
   revalidatePath("/kitchen/menu")
   return { ok: true as const }
+}
+
+/**
+ * The guide says which parts a signed-in person has had on screen (Chloe,
+ * 26 Dec 2026). One row per person: the parts are added to what was there,
+ * in one statement so two calls never lose each other's. Opening the page
+ * is already in AccessEvent (the staff shell's view beacon), so a call with
+ * nothing new saves nothing. Nothing is kept for the office login with
+ * nobody signed in underneath. No revalidatePath here: it would re-render
+ * the guide under the reader, and the tracker page is dynamic anyway.
+ */
+export async function markMenuRead(keys: string[]): Promise<void> {
+  await assertPage("/kitchen/menu")
+  const person = await getPerson()
+  if (!person) return
+  const parts = cleanGuideKeys(keys)
+  if (parts.length === 0) return
+  await db.$executeRawUnsafe(
+    `INSERT INTO "menu_guide_reads" ("personId", "personName", "seen", "firstAt", "lastAt")
+     VALUES ($1, $2, ARRAY(SELECT jsonb_array_elements_text($3::jsonb)), now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC')
+     ON CONFLICT ("personId") DO UPDATE SET
+       "personName" = EXCLUDED."personName",
+       "seen" = ARRAY(SELECT DISTINCT k FROM unnest("menu_guide_reads"."seen" || EXCLUDED."seen") AS k ORDER BY k),
+       "lastAt" = EXCLUDED."lastAt"`,
+    person.id,
+    person.name.slice(0, 120),
+    JSON.stringify(parts)
+  )
 }

@@ -121,7 +121,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
       { title: "Said + Done", sub: "Kitchen commitments, week by week", href: "/kitchen/commitments", icon: Handshake },
       { title: "Meeting agenda", sub: "What people have raised, and what was decided", href: "/kitchen/managers/agenda", icon: MessageSquarePlus },
       { title: "Staff training", sub: "Food handler records", href: "/kitchen/training", icon: GraduationCap },
-      { title: "Menu quiz results", sub: "Who has done the menu quiz, and how they went", href: "/kitchen/managers/menu-quiz", icon: ListChecks },
+      { title: "Menu guide tracker", sub: "Who has read the guide and passed the quiz, and who is on soon without a pass", href: "/kitchen/managers/menu-quiz", icon: ListChecks },
       { title: "Stock list", sub: "Set up what the stock walk asks about", href: "/kitchen/managers/stock-setup", icon: PackageSearch },
       { title: "Where to order it", sub: "Type a product. The supplier we chose, and the dearer one we didn't", href: "/kitchen/managers/preferred", icon: ShoppingCart },
       { title: "Ask me anything", sub: "Type a question. The answer, or who to ask", href: "/kitchen/managers/ask", icon: MessageCircleQuestion },

@@ -11,6 +11,7 @@ import {
 } from "@/lib/menu-guide/data"
 import { photoUploadsReady, uploadPastryPhoto } from "@/lib/pastry/upload-photo"
 import { saveMenuPhoto } from "@/lib/actions/menu-guide"
+import { useGuideReading } from "@/components/kitchen/useGuideReading"
 
 type Tab = "All" | Section | "Sides" | "Drinks"
 
@@ -116,7 +117,7 @@ function AddPhoto({ slug, has }: { slug: string; has: boolean }) {
 function Card({ item, uploaded, canAddPhoto }: { item: MenuItem; uploaded: Record<string, string>; canAddPhoto: boolean }) {
   const src = photoSrc(item, uploaded)
   return (
-    <article className="overflow-hidden rounded-2xl border border-[var(--tk-line)] bg-[var(--tk-card)]">
+    <article data-guide={item.slug} className="overflow-hidden rounded-2xl border border-[var(--tk-line)] bg-[var(--tk-card)]">
       <div className="flex gap-3 p-3 md:gap-4 md:p-4">
         <div className="w-[104px] shrink-0 md:w-[136px]">
           {src ? (
@@ -178,6 +179,8 @@ function Pill({ on, onClick, children }: { on: boolean; onClick: () => void; chi
   )
 }
 
+const NOTHING_SEEN: string[] = []
+
 const DRINK_GROUPS: { title: string; kinds: string[] }[] = [
   { title: "Wine", kinds: ["wine"] },
   { title: "Beer", kinds: ["beer"] },
@@ -185,10 +188,16 @@ const DRINK_GROUPS: { title: string; kinds: string[] }[] = [
   { title: "No alcohol", kinds: ["coffee", "soft"] },
 ]
 
-export function MenuGuide({ uploaded, canAddPhoto }: { uploaded: Record<string, string>; canAddPhoto: boolean }) {
+/**
+ * `reading` is set when a person is signed in: the parts of the guide they
+ * had already read, so only new ones are saved as they scroll (Chloe, 26 Dec
+ * 2026, for the Menu guide tracker). Null for the office login on its own.
+ */
+export function MenuGuide({ uploaded, canAddPhoto, reading }: { uploaded: Record<string, string>; canAddPhoto: boolean; reading: { seen: string[] } | null }) {
   const [menu, setMenu] = useState<MenuKey>("restaurant")
   const [tab, setTab] = useState<Tab>("All")
   const [diet, setDiet] = useState<DietKey | null>(null)
+  const guideRef = useGuideReading(!!reading, reading?.seen ?? NOTHING_SEEN, `${menu}|${tab}|${diet ?? ""}`)
   const items = itemsFor(menu)
   const sections = SECTIONS.filter((s) => items.some((i) => i.section === s))
   const inTab = tab === "All" ? items : items.filter((i) => i.section === tab)
@@ -199,7 +208,7 @@ export function MenuGuide({ uploaded, canAddPhoto }: { uploaded: Record<string, 
   const dishTab = tab !== "Sides" && tab !== "Drinks"
 
   return (
-    <div className="space-y-4">
+    <div ref={guideRef} className="space-y-4">
       <div className="grid grid-cols-2 gap-2">
         <Link href="/kitchen/menu/quiz" className="flex items-center justify-center gap-2 rounded-2xl bg-[var(--tk-charcoal)] px-4 py-4 text-[17px] font-semibold text-white">
           <GraduationCap className="h-5 w-5" /> Take the quiz
@@ -209,14 +218,14 @@ export function MenuGuide({ uploaded, canAddPhoto }: { uploaded: Record<string, 
         </a>
       </div>
 
-      <details open className="rounded-2xl bg-[var(--tk-sage-soft)] p-4">
+      <details open data-guide="facts" className="rounded-2xl bg-[var(--tk-sage-soft)] p-4">
         <summary className="cursor-pointer text-[17px] font-bold text-[var(--tk-charcoal)]">Know these first</summary>
         <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-[16px] leading-snug text-[var(--tk-charcoal)]">
           {HOUSE_FACTS.map((f) => <li key={f}>{f}</li>)}
         </ol>
       </details>
 
-      <details open className="rounded-2xl bg-[var(--tk-gold-soft)] p-4">
+      <details open data-guide="swaps" className="rounded-2xl bg-[var(--tk-gold-soft)] p-4">
         <summary className="cursor-pointer text-[17px] font-bold text-[var(--tk-charcoal)]">Swaps and special diets</summary>
         <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-[16px] leading-snug text-[var(--tk-charcoal)]">
           {SWAP_RULES.map((f) => <li key={f}>{f}</li>)}
@@ -263,7 +272,7 @@ export function MenuGuide({ uploaded, canAddPhoto }: { uploaded: Record<string, 
       )}
 
       {tab === "Sides" ? (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+        <div data-guide="sides" className="grid grid-cols-2 gap-3 md:grid-cols-3">
           {SIDES.map((s) => {
             const src = photoSrc(s, {})
             const tags = allergenTags(s.contains)
@@ -282,7 +291,7 @@ export function MenuGuide({ uploaded, canAddPhoto }: { uploaded: Record<string, 
           })}
         </div>
       ) : tab === "Drinks" ? (
-        <div className="space-y-3">
+        <div data-guide="drinks" className="space-y-3">
           {DRINK_GROUPS.map((g) => (
             <div key={g.title} className="rounded-2xl border border-[var(--tk-line)] bg-[var(--tk-card)] p-4">
               <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--tk-ink-mute)]">{g.title}</div>

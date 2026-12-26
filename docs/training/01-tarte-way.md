@@ -53,7 +53,7 @@ Allergy issues, food safety, or anything you cannot fix in two minutes: manager,
 ## Facts you must have straight
 
 - **Crullers:** vanilla bean and custard, cinnamon, dulce de leche. Fried and glazed fresh at Burleigh, and when they are gone they are gone.
-- **Croissants and sourdough** come from a local artisan baker. Everything else, the crullers, tarts, muffin tops, cookies, scones and our bagels, is made in house, and we bake right through the day.
+- **Croissants and sourdough** come from local artisan bakers. The sourdough is baked fresh every morning by Pixel Artisanal Bakers. Everything else, the crullers, tarts, muffin tops, cookies, scones and our bagels, is made in house, and we bake right through the day.
 - **Never claim a house sourdough starter.** Loaves are deliberately priced barely above cost.
 - **Coffee** is our exclusive house blend from Parallel Roasters. Matcha is ceremonial grade.
 - **Dinner?** "Not yet, but watch this space." Beach House is a daytime place, doors close mid-afternoon.

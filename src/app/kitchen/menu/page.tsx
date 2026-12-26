@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic"
 
 import { db } from "@/lib/db"
 import { requirePage } from "@/lib/tier-auth"
-import { personIsManager } from "@/lib/person-session"
+import { getPerson, personIsManager } from "@/lib/person-session"
 import { KitchenBreadcrumb } from "@/components/kitchen/KitchenBreadcrumb"
 import { MenuGuide } from "@/components/kitchen/MenuGuide"
 
@@ -10,12 +10,17 @@ import { MenuGuide } from "@/components/kitchen/MenuGuide"
  * Menu guide (Chloe, 14 Dec 2026): one card per dish for Currumbin front of
  * house. What to say, where it is from, what can swap, what to offer with
  * it, what to drink, and the allergens. Dishes are in src/lib/menu-guide.
+ * How far each signed-in person reads is kept for the Menu guide tracker
+ * (/kitchen/managers/menu-quiz, 26 Dec 2026).
  */
 export default async function MenuGuidePage() {
   await requirePage("/kitchen/menu")
-  const [uploaded, manager] = await Promise.all([
+  const person = await getPerson()
+  const [uploaded, manager, read] = await Promise.all([
     db.menuGuidePhoto.findMany({ select: { slug: true, url: true } }),
     personIsManager(),
+    // How far they had read before, so only new parts are saved (the tracker).
+    person ? db.menuGuideRead.findUnique({ where: { personId: person.id }, select: { seen: true } }) : null,
   ])
   const photos: Record<string, string> = {}
   for (const p of uploaded) photos[p.slug] = p.url
@@ -29,7 +34,7 @@ export default async function MenuGuidePage() {
         </div>
         <p className="mt-2 text-[17px] text-[var(--tk-ink-soft)]">Currumbin. Every dish on one card.</p>
       </div>
-      <MenuGuide uploaded={photos} canAddPhoto={manager} />
+      <MenuGuide uploaded={photos} canAddPhoto={manager} reading={person ? { seen: read?.seen ?? [] } : null} />
     </div>
   )
 }

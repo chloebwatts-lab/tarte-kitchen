@@ -185,7 +185,7 @@ export const SIDES: Side[] = [
 /** The short list for the top of the page and the first page of the print-out. */
 export const HOUSE_FACTS: string[] = [
   "Everything is made in house and fresh to order. Sauces, pickles, hash, dressings.",
-  "Our own bakery makes the sourdough, bagels, crumpets and pastries.",
+  "Our own bakery makes the bagels, crumpets and pastries. Our sourdough is baked fresh every morning by Pixel Artisanal Bakers.",
   "Coffee is Parallel Roasters. It is our own Tarte House Blend.",
   "Eggs and chicken are free range.",
   "Prawns are Mooloolaba king prawns. Barramundi is Coral Coast. Spanner crab is Queensland wild caught. Tuna is yellowfin from Mooloolaba, Queensland. Gurnard is from New Zealand. Smoked salmon is sustainable smoked salmon from Norway.",
@@ -219,8 +219,8 @@ const DISHES: Omit<MenuItem, "diet">[] = [
   {
     slug: "sourdough-hot-honey", name: "Sourdough & Hot Honey Butter", price: "$15.50", menus: ["restaurant"], section: "Starters", photo: "sourdough", afternoon: true,
     say: "Fresh white sourdough with butter, house chilli honey and everything bagel seasoning.",
-    sell: "Our own sourdough with hot honey butter. Sweet, salty, a little heat. The easy yes while the table reads the menu.",
-    from: "Sourdough baked by our own bakery. Chilli honey made here.",
+    sell: "Fresh Pixel sourdough with hot honey butter. Sweet, salty, a little heat. The easy yes while the table reads the menu.",
+    from: "Sourdough baked fresh every morning by Pixel Artisanal Bakers. Chilli honey made here.",
     know: [
       "Hot honey is honey with chilli and a little vinegar. Sweet first, then a gentle heat.",
       "Everything bagel seasoning is sesame, poppy seeds, garlic, onion, rosemary, salt and pepper.",
@@ -250,8 +250,8 @@ const DISHES: Omit<MenuItem, "diet">[] = [
   {
     slug: "charcuterie", name: "Charcuterie", price: "$29.50", menus: ["restaurant"], section: "Starters", photo: "charcuterie", afternoon: true,
     say: "Prosciutto, finocchiona and classic salami with cornichons, pickled red onion, hummus and fresh sourdough.",
-    sell: "A board made for sharing over a drink. Three cured meats, our own pickles and sourdough. Lovely with a spritz.",
-    from: "Pickled onion and sourdough made here.",
+    sell: "A board made for sharing over a drink. Three cured meats, our own pickles and fresh sourdough. Lovely with a spritz.",
+    from: "Pickled onion made here. Sourdough baked fresh every morning by Pixel Artisanal Bakers.",
     know: [
       "Say it shar-KOO-tuh-ree.",
       "Finocchiona (fin-ok-YOH-nah) is an Italian salami with fennel.",
@@ -317,7 +317,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     slug: "miso-scramble", name: "Miso Scramble", price: "$23.90", menus: ["restaurant", "cafe"], section: "Brunch", photo: "miso-scramble",
     say: "Soft miso scrambled eggs on white sourdough with togarashi, parmesan and chives.",
     sell: "Our signature eggs. Soft and creamy, with white miso for a deep savoury flavour. Not salty, just more.",
-    from: "Free range eggs. Our own sourdough.",
+    from: "Free range eggs. Sourdough from Pixel Artisanal Bakers, baked every morning.",
     know: [
       "Miso is a Japanese fermented soybean paste. It is whisked into the eggs.",
       "Togarashi (toh-gah-RAH-shee) is a Japanese chilli spice sprinkle.",
@@ -381,8 +381,8 @@ const DISHES: Omit<MenuItem, "diet">[] = [
   {
     slug: "eggs-your-way", name: "Eggs Your Way", price: "$15.90", menus: ["restaurant"], section: "Brunch",
     say: "Two free range eggs, poached or fried, on white or grain sourdough.",
-    sell: "Simple and done properly. Free range eggs on our own sourdough. Then build it with sides.",
-    from: "Free range eggs. Our own sourdough.",
+    sell: "Simple and done properly. Free range eggs on fresh sourdough. Then build it with sides.",
+    from: "Free range eggs. Sourdough from Pixel Artisanal Bakers, baked every morning.",
     know: ["Always ask: poached or fried, white or grain."],
     can: { V: yes(), VE: no("Eggs."), GF: can("Gluten free bread."), DF: can("No butter on the toast.") },
     swap: "Poached or fried. White or grain.",
@@ -395,7 +395,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     slug: "avo-toast", name: "Avo Toast", price: "$21.90", menus: ["restaurant", "cafe"], section: "Brunch", photo: "avo-toast",
     say: "Avo on grain sourdough with fried shallots, fried garlic, spicy caramelised peanuts, coriander and spring onion.",
     sell: "Not your usual avo toast. Crunchy fried shallots and garlic, spicy caramelised peanuts and fresh herbs on our grain sourdough.",
-    from: "Our own grain sourdough.",
+    from: "Grain sourdough baked fresh every morning by Pixel Artisanal Bakers.",
     know: ["It has peanuts. Say so every time.", "Vegan as it comes."],
     can: { V: yes(), VE: yes("Vegan as it comes."), GF: can("Gluten free bread."), DF: yes() },
     add: ["Poached or fried egg $4", "Miso scrambled eggs $5.50", "Smoked salmon $9.50"],
@@ -420,8 +420,8 @@ const DISHES: Omit<MenuItem, "diet">[] = [
   {
     slug: "chicken-sandwich", name: "Chicken Sandwich", price: "$24.90", menus: ["restaurant", "cafe"], section: "Lunch", photo: "chicken-sandwich", afternoon: true,
     say: "Poached free range chicken with miso mayo, pickled cucumber, crispy chicken skin and watercress on white sourdough.",
-    sell: "A proper chicken sandwich. Juicy poached chicken, miso mayo and shards of crispy chicken skin for crunch, on our own sourdough.",
-    from: "Free range chicken, poached here. Our own sourdough.",
+    sell: "A proper chicken sandwich. Juicy poached chicken, miso mayo and shards of crispy chicken skin for crunch, on fresh sourdough.",
+    from: "Free range chicken, poached here. Sourdough from Pixel Artisanal Bakers, baked every morning.",
     know: ["Dairy free as it comes."],
     can: { V: no(), VE: no(), GF: can("Gluten free bread."), DF: yes() },
     add: ["Fries $10", "Avo $6.50"],
@@ -745,7 +745,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     slug: "blt", name: "BLT Sandwich", price: "$23.90", menus: ["cafe"], section: "Lunch", photo: "blt",
     say: "Double-smoked bacon, tomato, baby gem, miso mayo and our bacon, onion and jalapeño jam on fresh sourdough.",
     sell: "A BLT with more going on. Double-smoked bacon, miso mayo and our bacon and jalapeño jam on fresh sourdough.",
-    from: "Double-smoked streaky bacon. Our own sourdough.",
+    from: "Double-smoked streaky bacon. Sourdough from Pixel Artisanal Bakers, baked every morning.",
     can: { V: no(), VE: no(), GF: can("Gluten free bread."), DF: can("No butter and no bacon jam.") },
     add: ["Avo $4.50", "Double bacon $7"],
     drink: { bar: "Great Northern Super Crisp", soft: "Southern Iced Tea" },
