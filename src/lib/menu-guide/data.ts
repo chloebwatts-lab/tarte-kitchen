@@ -163,39 +163,99 @@ export const DRINKS: Drink[] = [
   { name: "Fresh mint tea", kind: "soft", line: "Made with fresh mint." },
 ]
 
-export interface Side { name: string; price: string; photo?: string; contains: Allergen[] }
+export interface Side {
+  name: string
+  price: string
+  photo?: string
+  contains: Allergen[]
+  /** Vegan as it comes (Chloe, 26 Dec 2026). Shown as a VE tag and on the vegan view. */
+  vegan?: boolean
+}
 
 export const SIDES: Side[] = [
   { name: "Poached or fried egg", price: "$4", photo: "side-egg", contains: ["EGG"] },
-  { name: "Avo", price: "$6.50", photo: "side-avo", contains: [] },
+  { name: "Avo", price: "$6.50", photo: "side-avo", contains: [], vegan: true },
   { name: "Double-smoked bacon", price: "$7", photo: "side-bacon", contains: [] },
   { name: "House potato hash", price: "$7.50", photo: "side-hash", contains: ["MILK"] },
-  { name: "Exotic mushrooms", price: "$7.50", photo: "side-mushrooms", contains: [] },
+  { name: "Exotic mushrooms", price: "$7.50", photo: "side-mushrooms", contains: [], vegan: true },
   { name: "Grilled halloumi", price: "$8", photo: "side-halloumi", contains: ["MILK"] },
   { name: "Poached chicken", price: "$8", photo: "side-chicken", contains: [] },
   { name: "Miso scrambled eggs", price: "$5.50 or $9", contains: ["MILK", "EGG", "SOY"] },
-  { name: "Fresh green salad", price: "$9", contains: [] },
+  { name: "Fresh green salad", price: "$9", contains: [], vegan: true },
   { name: "Smoked salmon", price: "$9.50", photo: "side-salmon", contains: ["FISH"] },
-  { name: "Broccolini and asparagus", price: "$9.50", contains: [] },
-  { name: "Fries", price: "$10", photo: "side-fries", contains: [] },
+  { name: "Broccolini and asparagus", price: "$9.50", contains: [], vegan: true },
+  { name: "Fries", price: "$10", photo: "side-fries", contains: [], vegan: true },
   { name: "Seared tuna", price: "$16.90", contains: ["FISH", "SESAME"] },
   { name: "Grilled sirloin", price: "$18.90", contains: [] },
 ]
 
-/** The short list for the top of the page and the first page of the print-out. */
-export const HOUSE_FACTS: string[] = [
-  "Everything is made in house and fresh to order. Sauces, pickles, hash, dressings.",
-  "Our own bakery makes the bagels, crumpets and pastries. Our sourdough is baked fresh every morning by Pixel Artisanal Bakers.",
-  "Coffee is Parallel Roasters. It is our own Tarte House Blend.",
-  "Eggs and chicken are free range.",
-  "Prawns are Mooloolaba king prawns. Barramundi is Coral Coast. Spanner crab is Queensland wild caught. Tuna is yellowfin from Mooloolaba, Queensland. Gurnard is from New Zealand. Smoked salmon is sustainable smoked salmon from Norway.",
-  "GFO on the menu means we can make it gluten free. DFO dairy free. VO vegetarian. The card says how.",
-  "Bar opens at 10am. Happy hour is 2 to 3pm, cocktails $15.",
-  "Afternoon menu is Monday to Friday 2 to 3pm. Weekends 3 to 4pm is snacks only. Desserts until sold out.",
-  "Sundays have a 5% surcharge.",
-  "Allergy? The card tells you what is in the dish and where. Answer the guest, then put the allergy on the order so the kitchen sees it.",
-  "Coeliac or a serious allergy: one kitchen handles gluten, nuts, sesame, fish and shellfish, so we cannot promise no traces. Say so kindly.",
+/**
+ * Know these first, as tap cards (Chloe, 26 Dec 2026: "more click through
+ * friendly"). Each card is the thing on the front and the answer on the
+ * back. "from" cards are where it comes from, with a dish slug for the
+ * photo; "house" cards are how we run. Allergy and coeliac are never hidden
+ * behind a tap (`open`). The guide's cards, the print-out's list
+ * (HOUSE_FACTS) and the reading tracker all read this one list.
+ */
+export interface FactCard {
+  key: string
+  kind: "from" | "house"
+  front: string
+  back: string
+  /** Dish slug whose photo goes on the card. */
+  dish?: string
+  /** Shown with the answer, never hidden behind a tap. */
+  open?: boolean
+}
+
+export const FACT_CARDS: FactCard[] = [
+  { key: "sourdough", kind: "from", front: "Sourdough", back: "Pixel Artisanal Bakers. Baked fresh every morning.", dish: "sourdough-hot-honey" },
+  { key: "bakery", kind: "from", front: "Bagels, crumpets and pastries", back: "Our own bakery.", dish: "crumpet-benny" },
+  { key: "coffee", kind: "from", front: "Coffee", back: "Parallel Roasters. Our own Tarte House Blend." },
+  { key: "eggs-chicken", kind: "from", front: "Eggs and chicken", back: "Free range.", dish: "chicken-sandwich" },
+  { key: "prawns", kind: "from", front: "Prawns", back: "Mooloolaba king prawns.", dish: "prawn-roll" },
+  { key: "barramundi", kind: "from", front: "Barramundi", back: "Coral Coast.", dish: "grilled-barramundi" },
+  { key: "crab", kind: "from", front: "Spanner crab", back: "Queensland wild caught.", dish: "crab-linguine" },
+  { key: "tuna", kind: "from", front: "Tuna", back: "Yellowfin from Mooloolaba, Queensland.", dish: "pressed-tuna" },
+  { key: "gurnard", kind: "from", front: "Gurnard", back: "New Zealand.", dish: "fish-and-chips" },
+  { key: "salmon", kind: "from", front: "Smoked salmon", back: "Sustainable smoked salmon from Norway.", dish: "twice-salmon-bagel" },
+  { key: "made-here", kind: "house", front: "Made in house", back: "Everything, fresh to order. Sauces, pickles, hash, dressings." },
+  { key: "menu-letters", kind: "house", front: "GFO, DFO, VO", back: "GFO means we can make it gluten free. DFO dairy free. VO vegetarian. The card says how." },
+  { key: "bar", kind: "house", front: "Bar", back: "Opens at 10am. Happy hour 2 to 3pm, cocktails $15." },
+  { key: "afternoon", kind: "house", front: "Afternoon menu", back: "Monday to Friday 2 to 3pm. Weekends 3 to 4pm is snacks only. Desserts until sold out." },
+  { key: "sunday", kind: "house", front: "Sundays", back: "5% surcharge." },
+  { key: "allergy", kind: "house", front: "Allergy?", back: "The card tells you what is in the dish and where. Answer the guest, then put the allergy on the order so the kitchen sees it.", open: true },
+  { key: "coeliac", kind: "house", front: "Coeliac or a serious allergy", back: "One kitchen handles gluten, nuts, sesame, fish and shellfish, so we cannot promise no traces. Say so kindly.", open: true },
 ]
+
+/** The reading tracker's key for one card (src/lib/menu-guide/tracker.ts). */
+export const factKey = (key: string) => `fact:${key}`
+
+/** One card as one line: "Prawns: Mooloolaba king prawns." */
+export function factLine(c: FactCard): string {
+  return /[?:]$/.test(c.front) ? `${c.front} ${c.back}` : `${c.front}: ${c.back}`
+}
+
+/** The same facts as a list, for the print-out. */
+export const HOUSE_FACTS: string[] = FACT_CARDS.map(factLine)
+
+/**
+ * Gluten free bread (Chloe, 26 Dec 2026). Shown at the top when someone
+ * picks Gluten free, and on every card where the bread is the only gluten.
+ */
+export const GF_BREAD_RULE = "Gluten free bread can go with almost any dish that comes with bread, as long as the rest of the dish is gluten free."
+
+/**
+ * The vegan toast plate (Chloe, 26 Dec 2026). Not a dish with a price: a
+ * way to put a vegan plate together. Shown at the top when someone picks
+ * Vegan, and on the print-out's special diets page.
+ */
+export const VEGAN_TOAST_PLATE = "Vegan toast plate: Pixel sourdough with no butter, then vegan sides. Avo, exotic mushrooms, broccolini and asparagus, fresh green salad, fries."
+
+/** The card's gluten free answer is only the bread: gluten free bread goes in instead. */
+export function breadIsOnlyGluten(i: Pick<MenuItem, "can">): boolean {
+  return i.can.GF.is === "can" && /^gluten free bread\b/i.test(i.can.GF.how ?? "")
+}
 
 /**
  * Swaps and special diets (Chloe, 15 and 16 Dec 2026). Shown above the
@@ -209,6 +269,8 @@ export const SWAP_RULES: string[] = [
   "Every other plate comes as it is. No swapping crisps, salad or fries. Add a side.",
   "Not on the menu, like roasted potato, mash or steamed veg? Sorry, no. Offer the sides list.",
   "Swap the protein on two salads only. Niçoise: sirloin +$3 or halloumi. Wombok salad: halloumi.",
+  GF_BREAD_RULE,
+  VEGAN_TOAST_PLATE,
 ]
 
 /** How to use a card at the table. Shown above the dishes. */
@@ -483,7 +545,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
       "Aegean is ih-JEE-un, the sea between Greece and Türkiye.",
       "The tuna is seared rare, pink in the middle. Tell the guest.",
     ],
-    can: { V: can("Halloumi instead of tuna. Tell them the dressing has anchovy. If that is a no, lemon dressing instead."), VE: no(), GF: yes(), DF: yes("With tuna or sirloin. Not with halloumi.") },
+    can: { V: can("Halloumi instead of tuna. Tell them the dressing has anchovy. If that is a no, lemon dressing instead."), VE: can("No tuna, and the lemon dressing instead of the anchovy one."), GF: yes(), DF: yes("With tuna or sirloin. Not with halloumi.") },
     swap: "Sirloin instead of tuna (+$3), or grilled halloumi. Poached chicken on the afternoon menu. Lemon dressing instead of the anchovy one.",
     add: ["Poached or fried egg $4", "Avo $6.50"],
     drink: { bar: "Rosé", soft: "Watermelon and mint juice" },
@@ -758,7 +820,7 @@ const DISHES: Omit<MenuItem, "diet">[] = [
     sell: "Fresh, crunchy and full of herbs. Miso poached chicken, crispy wonton and a sesame citrus dressing. The light lunch that still fills you up.",
     from: "Free range chicken, poached here. Dressing made here.",
     know: ["Wombok is Chinese cabbage. Light and crunchy."],
-    can: { V: can("Halloumi instead of the chicken."), VE: no(), GF: can("No crispy wonton."), DF: yes("With the chicken. Not with halloumi.") },
+    can: { V: can("Halloumi instead of the chicken."), VE: can("No chicken and no crispy wonton. Suggest avo as a paid side."), GF: can("No crispy wonton."), DF: yes("With the chicken. Not with halloumi.") },
     swap: "Halloumi instead of the chicken. That is the only swap downstairs.",
     add: ["Avo $6.50", "Grilled halloumi $8"],
     drink: { bar: "Sauvignon Blanc", soft: "Watermelon and mint juice" },

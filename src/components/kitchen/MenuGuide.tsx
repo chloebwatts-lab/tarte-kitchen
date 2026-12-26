@@ -6,9 +6,10 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Camera, GraduationCap, Printer } from "lucide-react"
 import {
-  ALLERGEN_LABEL, AT_THE_TABLE, CAN_WORD, DIET_KEYS, DIET_LABEL, DIET_NAME, DRINKS, HOUSE_FACTS, MENU_LABEL, SECTIONS, SIDES, SWAP_RULES,
-  allergenTags, itemsFor, type Can, type DietKey, type MenuItem, type MenuKey, type Section,
+  ALLERGEN_LABEL, AT_THE_TABLE, CAN_WORD, DIET_KEYS, DIET_LABEL, DIET_NAME, DRINKS, FACT_CARDS, GF_BREAD_RULE, ITEMS, MENU_LABEL, SECTIONS, SIDES, SWAP_RULES,
+  VEGAN_TOAST_PLATE, allergenTags, breadIsOnlyGluten, factKey, itemsFor, type Can, type DietKey, type MenuItem, type MenuKey, type Section,
 } from "@/lib/menu-guide/data"
+import { KnowFirst } from "@/components/kitchen/KnowFirst"
 import { photoUploadsReady, uploadPastryPhoto } from "@/lib/pastry/upload-photo"
 import { saveMenuPhoto } from "@/lib/actions/menu-guide"
 import { useGuideReading } from "@/components/kitchen/useGuideReading"
@@ -149,7 +150,14 @@ function Card({ item, uploaded, canAddPhoto }: { item: MenuItem; uploaded: Recor
             <ul className="space-y-1">{item.know.map((k) => <li key={k}>{k}</li>)}</ul>
           </Row>
         )}
-        <Row label="Diet"><Diets item={item} /></Row>
+        <Row label="Diet">
+          <Diets item={item} />
+          {breadIsOnlyGluten(item) && (
+            <div className="mt-2 inline-block rounded-full px-3 py-1 text-[13px] font-bold text-[#3C3E3F]" style={{ background: "#C6AB7C55" }}>
+              Gluten free bread can go with it
+            </div>
+          )}
+        </Row>
         {(item.swap || item.noSwap) && (
           <Row label="Swap">
             {item.swap && <div><b>Can:</b> {item.swap}</div>}
@@ -181,6 +189,31 @@ function Pill({ on, onClick, children }: { on: boolean; onClick: () => void; chi
 
 const NOTHING_SEEN: string[] = []
 
+/** The dish photo for each Know these first card that names a dish. */
+function factPhotos(uploaded: Record<string, string>): Record<string, string | null> {
+  const out: Record<string, string | null> = {}
+  for (const c of FACT_CARDS) {
+    const dish = c.dish ? ITEMS.find((i) => i.slug === c.dish) : undefined
+    out[c.key] = dish ? photoSrc(dish, uploaded) : null
+  }
+  return out
+}
+
+/** Card keys already read on an earlier visit. */
+function factsSeen(seen: string[] | undefined): string[] {
+  const prefix = factKey("")
+  return (seen ?? []).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length))
+}
+
+/** The rule at the top when a diet is picked: gold, big, the answer only. */
+function DietNote({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="mt-2 rounded-2xl p-4 text-[16px] font-semibold leading-snug text-[#3C3E3F]" style={{ background: "#C6AB7C40" }}>
+      {children}
+    </div>
+  )
+}
+
 const DRINK_GROUPS: { title: string; kinds: string[] }[] = [
   { title: "Wine", kinds: ["wine"] },
   { title: "Beer", kinds: ["beer"] },
@@ -197,7 +230,7 @@ export function MenuGuide({ uploaded, canAddPhoto, reading }: { uploaded: Record
   const [menu, setMenu] = useState<MenuKey>("restaurant")
   const [tab, setTab] = useState<Tab>("All")
   const [diet, setDiet] = useState<DietKey | null>(null)
-  const guideRef = useGuideReading(!!reading, reading?.seen ?? NOTHING_SEEN, `${menu}|${tab}|${diet ?? ""}`)
+  const { root: guideRef, note } = useGuideReading(!!reading, reading?.seen ?? NOTHING_SEEN, `${menu}|${tab}|${diet ?? ""}`)
   const items = itemsFor(menu)
   const sections = SECTIONS.filter((s) => items.some((i) => i.section === s))
   const inTab = tab === "All" ? items : items.filter((i) => i.section === tab)
@@ -218,12 +251,7 @@ export function MenuGuide({ uploaded, canAddPhoto, reading }: { uploaded: Record
         </a>
       </div>
 
-      <details open data-guide="facts" className="rounded-2xl bg-[var(--tk-sage-soft)] p-4">
-        <summary className="cursor-pointer text-[17px] font-bold text-[var(--tk-charcoal)]">Know these first</summary>
-        <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-[16px] leading-snug text-[var(--tk-charcoal)]">
-          {HOUSE_FACTS.map((f) => <li key={f}>{f}</li>)}
-        </ol>
-      </details>
+      <KnowFirst photos={factPhotos(uploaded)} seenBefore={factsSeen(reading?.seen)} onSeen={(k) => note(factKey(k))} />
 
       <details open data-guide="swaps" className="rounded-2xl bg-[var(--tk-gold-soft)] p-4">
         <summary className="cursor-pointer text-[17px] font-bold text-[var(--tk-charcoal)]">Swaps and special diets</summary>
@@ -261,6 +289,17 @@ export function MenuGuide({ uploaded, canAddPhoto, reading }: { uploaded: Record
               <Pill key={k} on={diet === k} onClick={() => setDiet(diet === k ? null : k)}>{DIET_NAME[k]}</Pill>
             ))}
           </div>
+          {diet === "GF" && <DietNote>{GF_BREAD_RULE}</DietNote>}
+          {diet === "VE" && (
+            <DietNote>
+              {VEGAN_TOAST_PLATE}
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {SIDES.filter((s) => s.vegan).map((s) => (
+                  <span key={s.name} className="rounded-full bg-white px-2.5 py-1 text-[13px] font-semibold text-[#3C3E3F]">{s.name} {s.price}</span>
+                ))}
+              </div>
+            </DietNote>
+          )}
           {diet && (
             <p className="mt-2 px-1 text-[16px] font-semibold text-[var(--tk-charcoal)]">
               {shown.length === 0
@@ -283,6 +322,7 @@ export function MenuGuide({ uploaded, canAddPhoto, reading }: { uploaded: Record
                   <div className="text-[16px] font-bold leading-tight text-[var(--tk-charcoal)]">{s.name}</div>
                   <div className="mt-0.5 text-[15px] font-semibold text-[var(--tk-ink-soft)]">{s.price}</div>
                   <div className="mt-2 flex flex-wrap gap-1">
+                    {s.vegan && <Chip tone="sage">VE</Chip>}
                     {tags.length === 0 ? <span className="text-[13px] text-[var(--tk-ink-mute)]">No allergens listed</span> : tags.map((t) => <Chip key={t}>{t}</Chip>)}
                   </div>
                 </div>

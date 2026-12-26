@@ -20,7 +20,9 @@
  * database reads.
  */
 
-import { ITEMS } from "./data"
+import { FACT_CARDS, ITEMS, factKey } from "./data"
+
+export { factKey }
 import { PASS_SCORE, QUIZ_LENGTH } from "./quiz"
 import { bucketFor } from "@/lib/labour/buckets"
 import type { Venue } from "@/generated/prisma/client"
@@ -30,11 +32,18 @@ import type { Venue } from "@/generated/prisma/client"
 // ---------------------------------------------------------------------
 
 /**
- * The parts of the guide a reader can reach: the two boxes at the top,
- * every dish card (restaurant and cafe), and the Sides and Drinks tabs.
- * The guide marks each one with data-guide="<key>".
+ * The parts of the guide a reader can reach: every Know these first card
+ * (counted when flipped, or for the two always-open ones, when on screen),
+ * the swaps box, every dish card (restaurant and cafe), and the Sides and
+ * Drinks tabs. The guide marks the on-screen ones with data-guide="<key>".
  */
-export const GUIDE_KEYS: readonly string[] = ["facts", "swaps", ...ITEMS.map((i) => i.slug), "sides", "drinks"]
+export const GUIDE_KEYS: readonly string[] = [
+  ...FACT_CARDS.map((c) => factKey(c.key)),
+  "swaps",
+  ...ITEMS.map((i) => i.slug),
+  "sides",
+  "drinks",
+]
 const KEY_SET: ReadonlySet<string> = new Set(GUIDE_KEYS)
 
 /** Only real guide parts, each once. Anything else the browser sends is dropped. */

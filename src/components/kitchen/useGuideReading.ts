@@ -19,7 +19,8 @@ const SAVE_EVERY_MS = 4000
  * (AccessEvent). One row per person on the server (markMenuRead).
  *
  * `watch` changes whenever different cards are on the page (menu, tab or
- * diet), so the new ones are watched too.
+ * diet), so the new ones are watched too. `note(key)` counts a part at once,
+ * for the Know these first cards, which count when tapped open.
  */
 export function useGuideReading(enabled: boolean, alreadySeen: readonly string[], watch: string) {
   const root = useRef<HTMLDivElement>(null)
@@ -55,6 +56,18 @@ export function useGuideReading(enabled: boolean, alreadySeen: readonly string[]
     if (timer.current) return
     timer.current = setTimeout(() => save(), Math.max(0, SAVE_EVERY_MS - (Date.now() - lastSave.current)))
   }, [save])
+
+  const note = useCallback(
+    (key: string) => {
+      if (!enabled) return
+      const seen = knownSet()
+      if (seen.has(key)) return
+      seen.add(key)
+      pending.current.add(key)
+      later()
+    },
+    [enabled, knownSet, later]
+  )
 
   // The first parts batch up for a few seconds; whatever is new goes when the page does.
   useEffect(() => {
@@ -94,10 +107,7 @@ export function useGuideReading(enabled: boolean, alreadySeen: readonly string[]
                 waiting.delete(e.target)
                 // Still watched: if the save fails the part is let go of
                 // (save), and counts again the next time it is on screen.
-                if (seen.has(key)) return
-                seen.add(key)
-                pending.current.add(key)
-                later()
+                note(key)
               }, DWELL_MS)
             )
           } else if (!showing && waiting.has(e.target)) {
@@ -115,7 +125,7 @@ export function useGuideReading(enabled: boolean, alreadySeen: readonly string[]
       io.disconnect()
       waiting.forEach((t) => clearTimeout(t))
     }
-  }, [enabled, watch, knownSet, later])
+  }, [enabled, watch, knownSet, note])
 
-  return root
+  return { root, note }
 }

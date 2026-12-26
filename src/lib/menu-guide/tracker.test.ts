@@ -2,7 +2,7 @@ import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
-import { ITEMS } from "./data"
+import { FACT_CARDS, ITEMS, factKey } from "./data"
 import { PASS_SCORE, QUIZ_LENGTH } from "./quiz"
 import {
   GUIDE_KEYS, GUIDE_SINCE, cleanGuideKeys, dayTime, dueBeforeShift, guideViews, isBeachHouseFoh, isGuidePath, nameKey, readPercent,
@@ -19,22 +19,29 @@ const shift = (employeeId: string | null, employeeName: string, venue: RosterIn[
 })
 
 describe("menu guide tracker: how far through the guide", () => {
-  test("every dish card plus the two boxes and the Sides and Drinks tabs, each once", () => {
+  test("every Know these first card, the swaps box, every dish card and the Sides and Drinks tabs, each once", () => {
     assert.equal(new Set(GUIDE_KEYS).size, GUIDE_KEYS.length)
     for (const i of ITEMS) assert.ok(GUIDE_KEYS.includes(i.slug), i.slug)
-    for (const k of ["facts", "swaps", "sides", "drinks"]) assert.ok(GUIDE_KEYS.includes(k), k)
-    assert.equal(GUIDE_KEYS.length, ITEMS.length + 4)
+    for (const c of FACT_CARDS) assert.ok(GUIDE_KEYS.includes(factKey(c.key)), c.key)
+    for (const k of ["swaps", "sides", "drinks"]) assert.ok(GUIDE_KEYS.includes(k), k)
+    assert.equal(GUIDE_KEYS.length, FACT_CARDS.length + ITEMS.length + 3)
   })
 
-  test("the guide marks every part it counts", () => {
-    const src = fs.readFileSync(path.join(process.cwd(), "src", "components", "kitchen", "MenuGuide.tsx"), "utf8")
-    for (const k of ["facts", "swaps", "sides", "drinks"]) assert.ok(src.includes(`data-guide="${k}"`), k)
-    assert.ok(src.includes("data-guide={item.slug}"))
+  test("the guide counts every part: on screen for the boxes, cards and tabs, on a tap for the flash cards", () => {
+    const read = (f: string) => fs.readFileSync(path.join(process.cwd(), "src", "components", "kitchen", f), "utf8")
+    const guide = read("MenuGuide.tsx")
+    for (const k of ["swaps", "sides", "drinks"]) assert.ok(guide.includes(`data-guide="${k}"`), k)
+    assert.ok(guide.includes("data-guide={item.slug}"))
+    assert.ok(guide.includes("onSeen={(k) => note(factKey(k))}"))
+    const deck = read("KnowFirst.tsx")
+    // The two always-open cards count when on screen; the rest when tapped open.
+    assert.ok(deck.includes("data-guide={factKey(c.key)}"))
+    assert.ok(deck.includes("onSeen(card.key)"))
   })
 
   test("only real parts are kept, each once; junk from the browser is dropped", () => {
-    assert.deepEqual(cleanGuideKeys(["facts", "facts", "avo-toast", "not-a-dish", 7, null, { x: 1 }]), ["facts", "avo-toast"])
-    assert.deepEqual(cleanGuideKeys("facts"), [])
+    assert.deepEqual(cleanGuideKeys(["fact:prawns", "fact:prawns", "avo-toast", "not-a-dish", "facts", 7, null, { x: 1 }]), ["fact:prawns", "avo-toast"])
+    assert.deepEqual(cleanGuideKeys("fact:prawns"), [])
     assert.deepEqual(cleanGuideKeys(null), [])
     assert.deepEqual(cleanGuideKeys([]), [])
   })
@@ -43,7 +50,7 @@ describe("menu guide tracker: how far through the guide", () => {
     assert.equal(readPercent([]), 0)
     assert.equal(readPercent([...GUIDE_KEYS]), 100)
     assert.ok(readPercent(GUIDE_KEYS.slice(1)) < 100)
-    assert.equal(readPercent(["facts", "facts", "made-up"]), Math.floor((1 / GUIDE_KEYS.length) * 100))
+    assert.equal(readPercent(["fact:prawns", "fact:prawns", "made-up"]), Math.floor((1 / GUIDE_KEYS.length) * 100))
   })
 })
 
@@ -81,7 +88,7 @@ describe("menu guide tracker: page views", () => {
 
 describe("menu guide tracker: one row per person", () => {
   const reads: ReadIn[] = [
-    { personId: "p2", personName: "Alex Sample", seen: ["facts", "swaps"], firstAt: at("2026-12-26T06:00:00Z"), lastAt: at("2026-12-26T06:10:00Z") },
+    { personId: "p2", personName: "Alex Sample", seen: ["fact:prawns", "swaps"], firstAt: at("2026-12-26T06:00:00Z"), lastAt: at("2026-12-26T06:10:00Z") },
     { personId: "p3", personName: "Jo Tester", seen: [...GUIDE_KEYS], firstAt: at("2026-12-26T02:00:00Z"), lastAt: at("2026-12-26T02:40:00Z") },
   ]
   const attempts = [
@@ -175,7 +182,7 @@ describe("menu guide tracker: rostered soon and not passed", () => {
   test("Beach House front of house first, everyone else second, passed people left off, earliest shift first", () => {
     const people = trackerRows(
       [attempt("pass", "Pat Passed", PASS_SCORE, "2026-12-26T05:00:00Z"), attempt("nine", "Nia Nine", 9, "2026-12-26T05:00:00Z")],
-      [{ personId: "reader", personName: "Rae Reader", seen: ["facts"], firstAt: now, lastAt: now }]
+      [{ personId: "reader", personName: "Rae Reader", seen: ["fact:prawns"], firstAt: now, lastAt: now }]
     )
     const roster = [
       shift("pass", "Pat Passed", "BEACH_HOUSE", "Restaurant FOH", "2026-12-26T21:00:00Z"),
@@ -198,7 +205,7 @@ describe("menu guide tracker: rostered soon and not passed", () => {
     const nine = due.beachHouseFoh.find((r) => r.personId === "nine")!
     assert.equal(nine.best, 9)
     assert.equal(nine.attempts, 1)
-    assert.equal(due.beachHouseFoh.find((r) => r.personId === "reader")!.readPct, readPercent(["facts"]))
+    assert.equal(due.beachHouseFoh.find((r) => r.personId === "reader")!.readPct, readPercent(["fact:prawns"]))
     assert.deepEqual(due.unmatched, [])
   })
 

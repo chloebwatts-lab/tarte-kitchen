@@ -2,7 +2,7 @@ import { test, describe } from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
-import { AT_THE_TABLE, DIET_KEYS, DRINKS, HOUSE_FACTS, ITEMS, MENU_TAG_DISPUTED, SIDES, SWAP_RULES, V_AS_PRINTED, allergenTags, dietOf, itemsFor, type Allergen, type DietKey, type MenuItem } from "./data"
+import { AT_THE_TABLE, DIET_KEYS, DRINKS, FACT_CARDS, GF_BREAD_RULE, HOUSE_FACTS, ITEMS, MENU_TAG_DISPUTED, SIDES, SWAP_RULES, VEGAN_TOAST_PLATE, V_AS_PRINTED, allergenTags, breadIsOnlyGluten, dietOf, factLine, itemsFor, type Allergen, type DietKey, type MenuItem } from "./data"
 import { HOUSE_QUESTIONS, PASS_SCORE, QUIZ_LENGTH, RULE_QUESTIONS, buildQuiz, dietOptions, dietPairs, markQuiz, publicQuiz, type Question } from "./quiz"
 
 const PHOTO_DIR = path.join(process.cwd(), "public", "kitchen", "menu-guide")
@@ -867,7 +867,15 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
       }
       const ve = i.can.VE
       if (ve.is === "can") {
-        for (const a of ["MILK", "FISH", "CRUSTACEAN"] as Allergen[]) if (i.contains.includes(a)) odd.push(`${i.slug}: can be vegan, with ${a} on the allergy line`)
+        for (const a of ["MILK", "CRUSTACEAN"] as Allergen[]) if (i.contains.includes(a)) odd.push(`${i.slug}: can be vegan, with ${a} on the allergy line`)
+        // Fish can come off (Chloe, 26 Dec 2026, the Niçoise), but only when
+        // the change names every part the card says is fish, the same rule
+        // as vegetarian below.
+        if (i.contains.includes("FISH")) {
+          const parts = carries(i, /\bfish\b/i).flatMap((s) => named(s, MEAT))
+          if (parts.length === 0) odd.push(`${i.slug}: can be vegan, but the card does not say where the fish is`)
+          for (const p of parts) if (!says(ve.how!, p)) odd.push(`${i.slug}: fish is the ${p}, but the vegan change is "${ve.how}"`)
+        }
         if (i.contains.includes("EGG")) {
           const parts = carries(i, /\begg\b/i).flatMap((s) => named(s, EGG_PARTS))
           if (parts.length === 0) odd.push(`${i.slug}: can be vegan, but the card does not say where the egg is`)
@@ -902,6 +910,9 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
     assert.match(how("wombok-chicken-salad", "GF"), /No crispy wonton/)
     assert.match(how("grilled-barramundi", "GF"), /Without the roti/)
     assert.match(how("acai", "VE"), /No meringue/)
+    // Chloe, 26 Dec 2026: two more salads can be vegan.
+    assert.match(how("tuna-nicoise", "VE"), /^No tuna, and the lemon dressing instead of the anchovy one\.$/)
+    assert.match(how("wombok-chicken-salad", "VE"), /^No chicken and no crispy wonton\. Suggest avo as a paid side\.$/)
   })
 
   test("a dish left vegetarian as printed still tells staff about the fish", () => {
@@ -917,10 +928,13 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
     }
     assert.match(HOUSE_QUESTIONS.find((h) => h.id === "roti-fish")!.right, /fish sauce/i)
     assert.equal(dietPairs().some((p) => p.key === "V" && V_AS_PRINTED.includes(p.item.slug)), false)
-    // Nothing else is vegetarian or vegan with fish in it.
+    // Nothing else is vegetarian or vegan as it comes with fish in it. A
+    // Can be vegan may list fish only when the change takes every fish part
+    // out (checked in "a Can be takes out every part"), never shellfish.
     for (const i of ITEMS) {
       if (V_AS_PRINTED.includes(i.slug)) continue
-      if (i.can.V.is === "yes" || i.can.VE.is !== "no") assert.equal(lists(i, "FISH") || lists(i, "CRUSTACEAN"), false, i.slug)
+      if (i.can.V.is === "yes" || i.can.VE.is === "yes") assert.equal(lists(i, "FISH") || lists(i, "CRUSTACEAN"), false, i.slug)
+      if (i.can.VE.is === "can") assert.equal(lists(i, "CRUSTACEAN"), false, i.slug)
     }
   })
 
@@ -1050,5 +1064,101 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
       assert.equal(gf[0].options[gf[0].answer], GF_NO)
       assert.equal(gf[0].why, "No gluten free version. It has gluten.")
     }
+  })
+})
+
+describe("menu guide: Know these first cards and the diet rules (Chloe, 26 Dec 2026)", () => {
+  const bySlug = new Map(ITEMS.map((i) => [i.slug, i]))
+  const backs = FACT_CARDS.map((c) => c.back).join(" ")
+
+  test("one card per fact, each key once, every photo dish a real dish", () => {
+    assert.equal(new Set(FACT_CARDS.map((c) => c.key)).size, FACT_CARDS.length)
+    for (const c of FACT_CARDS) {
+      assert.ok(c.front.trim() && c.back.trim(), c.key)
+      if (c.dish) assert.ok(bySlug.has(c.dish), `${c.key}: ${c.dish}`)
+    }
+    assert.deepEqual(HOUSE_FACTS, FACT_CARDS.map(factLine))
+    assert.equal(factLine(FACT_CARDS.find((c) => c.key === "prawns")!), "Prawns: Mooloolaba king prawns.")
+    assert.equal(factLine(FACT_CARDS.find((c) => c.key === "allergy")!).startsWith("Allergy? The card"), true)
+  })
+
+  test("allergy and coeliac are never behind a tap; everything else is", () => {
+    assert.deepEqual(FACT_CARDS.filter((c) => c.open).map((c) => c.key), ["allergy", "coeliac"])
+    assert.match(FACT_CARDS.find((c) => c.key === "coeliac")!.back, /cannot promise no traces/)
+    assert.match(FACT_CARDS.find((c) => c.key === "allergy")!.back, /put the allergy on the order/)
+  })
+
+  test("no fact was lost when the list became cards", () => {
+    for (const f of [
+      "Pixel Artisanal Bakers", "Baked fresh every morning", "Our own bakery", "Parallel Roasters", "Tarte House Blend", "Free range",
+      "Mooloolaba king prawns", "Coral Coast", "Queensland wild caught", "Yellowfin from Mooloolaba, Queensland", "New Zealand",
+      "Sustainable smoked salmon from Norway", "Sauces, pickles, hash, dressings", "GFO means we can make it gluten free", "DFO dairy free",
+      "VO vegetarian", "Opens at 10am", "Happy hour 2 to 3pm, cocktails $15", "Monday to Friday 2 to 3pm", "Weekends 3 to 4pm is snacks only",
+      "Desserts until sold out", "5% surcharge", "gluten, nuts, sesame, fish and shellfish",
+    ]) assert.ok(backs.includes(f), f)
+  })
+
+  test("the where-from cards agree with the dish cards and the quiz", () => {
+    const from = (slug: string) => bySlug.get(slug)!.from ?? ""
+    assert.match(from("prawn-roll"), /Mooloolaba/)
+    assert.match(from("grilled-barramundi"), /Coral Coast/)
+    assert.match(from("crab-linguine"), /Queensland wild caught spanner crab/)
+    assert.match(from("pressed-tuna"), /Yellowfin tuna from Mooloolaba, Queensland/)
+    assert.match(from("fish-and-chips"), /New Zealand gurnard/)
+    assert.match(from("twice-salmon-bagel"), /Sustainable smoked salmon from Norway/)
+    assert.match(from("sourdough-hot-honey"), /Pixel Artisanal Bakers/)
+    const q = (id: string) => HOUSE_QUESTIONS.find((h) => h.id === id)!.right
+    assert.ok(backs.includes(q("coffee")))
+    assert.ok(q("bakery").startsWith("Pixel Artisanal Bakers"))
+    assert.ok(backs.includes(q("bar-open")))
+    assert.ok(backs.includes(q("happy-hour").split(",")[0]))
+    assert.ok(backs.includes(`${q("sunday")} surcharge`))
+  })
+
+  test("gluten free bread: the rule is in the swaps, and goes on every card where the bread is the only gluten", () => {
+    assert.ok(SWAP_RULES.includes(GF_BREAD_RULE))
+    assert.match(GF_BREAD_RULE, /as long as the rest of the dish is gluten free/)
+    const bread = ITEMS.filter(breadIsOnlyGluten)
+    assert.ok(bread.length >= 10, `${bread.length}`)
+    for (const i of bread) {
+      assert.match(i.can.GF.how!, /^Gluten free bread\b/, i.slug)
+      assert.ok(lists(i, "GLUTEN") || lists(i, "WHEAT"), `${i.slug}: gluten is on the allergy line`)
+    }
+    assert.ok(bread.some((i) => i.slug === "maple-bacon-bagel"))
+    // A dish that is the bread, or a gluten free one, never gets the note.
+    assert.equal(breadIsOnlyGluten(bySlug.get("sourdough-hot-honey")!), false)
+    assert.equal(breadIsOnlyGluten(bySlug.get("tuna-nicoise")!), false)
+    assert.equal(breadIsOnlyGluten(bySlug.get("wombok-chicken-salad")!), false)
+  })
+
+  test("vegan: the toast plate and five vegan sides, and the vegan button shows four dishes", () => {
+    assert.ok(SWAP_RULES.includes(VEGAN_TOAST_PLATE))
+    const vegan = SIDES.filter((s) => s.vegan)
+    assert.deepEqual(vegan.map((s) => s.name), ["Avo", "Exotic mushrooms", "Fresh green salad", "Broccolini and asparagus", "Fries"])
+    for (const s of vegan) {
+      for (const a of ["MILK", "EGG", "FISH", "CRUSTACEAN"] as Allergen[]) assert.equal(s.contains.includes(a), false, `${s.name}: ${a}`)
+      assert.ok(VEGAN_TOAST_PLATE.toLowerCase().includes(s.name.toLowerCase()), s.name)
+    }
+    assert.match(VEGAN_TOAST_PLATE, /no butter/)
+    assert.deepEqual(ITEMS.filter((i) => i.can.VE.is !== "no").map((i) => i.slug).sort(), ["acai", "avo-toast", "tuna-nicoise", "wombok-chicken-salad"])
+    assert.equal(bySlug.get("tuna-nicoise")!.can.VE.is, "can")
+    assert.equal(bySlug.get("wombok-chicken-salad")!.can.VE.is, "can")
+    // The vegetarian and gluten free answers stayed as they were.
+    assert.equal(bySlug.get("wombok-chicken-salad")!.can.V.how, "Halloumi instead of the chicken.")
+    assert.equal(bySlug.get("wombok-chicken-salad")!.can.GF.how, "No crispy wonton.")
+    assert.equal(bySlug.get("tuna-nicoise")!.can.GF.is, "yes")
+  })
+
+  test("the guide shows the gluten free rule on Gluten free, and the toast plate and vegan sides on Vegan", () => {
+    const guide = fs.readFileSync(path.join(process.cwd(), "src", "components", "kitchen", "MenuGuide.tsx"), "utf8")
+    assert.ok(guide.includes('{diet === "GF" && <DietNote>{GF_BREAD_RULE}</DietNote>}'))
+    assert.ok(guide.includes('diet === "VE"') && guide.includes("{VEGAN_TOAST_PLATE}") && guide.includes("SIDES.filter((s) => s.vegan)"))
+    assert.ok(guide.includes("breadIsOnlyGluten(item)"))
+    assert.ok(guide.includes("<KnowFirst "))
+  })
+
+  test("no em dashes in the cards or the new rules", () => {
+    const all = JSON.stringify([FACT_CARDS, GF_BREAD_RULE, VEGAN_TOAST_PLATE, SIDES])
+    assert.equal(all.includes("—") || all.includes("–"), false)
   })
 })
