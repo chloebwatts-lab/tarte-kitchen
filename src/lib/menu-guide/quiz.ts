@@ -71,7 +71,7 @@ export const RULE_QUESTIONS: Fixed[] = [
   { id: "fritters-gf", prompt: "A guest asks if the Pea Fritters are gluten free. What do you say?", right: "Yes, as they come", wrong: ["Only without the sweet chilli sauce", "No, there is flour in them", "Only on gluten free bread"], why: "Gluten free flour in the fritter and tamari in the sweet chilli." },
   { id: "burger-gf", prompt: "A gluten free guest wants the Oklahoma Burger. What do you say?", right: "Yes, on gluten free bread instead of the bun", wrong: ["No, it cannot be gluten free", "Yes, as it comes", "Yes, without the cheese"], why: "Gluten free bread instead of the seeded bun." },
   { id: "nicoise-veg", prompt: "A vegetarian wants the Niçoise with halloumi. What must you tell them?", right: "The dressing has anchovy. We can do lemon dressing instead", wrong: ["Nothing, halloumi makes it vegetarian", "It cannot be vegetarian", "The potatoes are cooked in butter"], why: "Tell them the dressing has anchovy. If that is a no, lemon dressing instead." },
-  { id: "nicoise-vegan", prompt: "A vegan guest wants the Niçoise. What do you say?", right: "Yes: avo instead of the tuna, $3 less, with the lemon dressing", wrong: ["No, it cannot be vegan", "Yes, with halloumi instead of the tuna", "Yes, as it comes without the tuna"], why: "Avo instead of the tuna, $3 less, with the lemon dressing. Halloumi is dairy, and the usual dressing has anchovy." },
+  { id: "nicoise-vegan", prompt: "A vegan guest wants the Niçoise. What do you say?", right: "Yes: avo instead of the tuna, $3 less, and the lemon dressing instead of the anchovy one", wrong: ["No, it cannot be vegan", "Yes, with halloumi instead of the tuna", "Yes, as it comes without the tuna"], why: "Avo instead of the tuna, $3 less, with the lemon dressing. Halloumi is dairy, and the usual dressing has anchovy." },
   { id: "tuna-done", prompt: "A guest wants the tuna on the Niçoise cooked through. What do you say?", right: "Yes, we can cook it well done", wrong: ["No, it only comes rare", "Have the Pressed Tuna instead", "Go and ask the chef"], why: "Seared rare is how it comes. Well done if they ask. The Pressed Tuna is raw and cannot be cooked." },
   { id: "card-no", prompt: "The card says No for gluten free. The guest asks if the kitchen can do it anyway. What do you do?", right: "It is a no. Offer a dish the card says Yes or Can be for", wrong: ["Go and ask the chef", "Say yes and tell the kitchen", "Tell them to order it and see"], why: "If the card says No, it is a no. Offer a dish that says Yes or Can be." },
 ]
@@ -198,7 +198,8 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
   // Which of our wines goes with it (Chloe, 26 Dec 2026). One a quiz.
   for (const i of shuffled(items.filter((x) => wineByName(x.drink.wine)), rand).slice(0, 1)) {
     const w = wineByName(i.drink.wine)!
-    const wrong = shuffled(WINES.filter((o) => o.name !== w.name && o.group !== w.group), rand).map((o) => o.name)
+    // Never mark wrong a wine the Wine tab calls great with this dish (its hand picks).
+    const wrong = shuffled(WINES.filter((o) => o.name !== w.name && o.group !== w.group && !o.also?.includes(i.slug)), rand).map((o) => o.name)
     out.push(ask(`wine:${i.slug}`, `Which of our wines do you pair with the ${i.name}?`, w.name, wrong, `${w.name}: ${w.taste}. ${i.drink.bar ? `From the bar: ${i.drink.bar}. ` : ""}Without alcohol: ${i.drink.soft}.`, rand))
   }
 

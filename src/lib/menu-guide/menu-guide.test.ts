@@ -787,10 +787,6 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
   /** Which of these words a line names, as whole words. */
   const named = (text: string, words: string[]) => words.filter((w) => new RegExp(`\\b${w}\\b`, "i").test(text))
   const says = (text: string, word: string) => named(text, [word]).length > 0
-  // The lemon dressing is the one without anchovy (Lemon Dressing card:
-  // lemon, olive oil, Dijon, onion, salt, pepper), so a change that swaps to
-  // it takes the anchovy off (Chloe, 26 Dec 2026, the vegan Niçoise).
-  const takesOff = (how: string, w: string) => says(how, w) || (w === "anchovy" && /\blemon dressing\b/i.test(how))
   /** The sentences of "where" that put a thing in the dish. "No gluten." is not one. */
   const carries = (i: MenuItem, what: RegExp) => sentences(i.where).filter((s) => what.test(s) && !/^No\b/.test(s))
   const MEAT = ["bacon", "prosciutto", "salami", "finocchiona", "chicken", "sirloin", "steak", "patty", "tuna", "salmon", "prawns?", "crab", "gurnard", "barramundi", "anchovy"]
@@ -871,7 +867,7 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
         if (i.contains.includes("FISH")) {
           const parts = carries(i, /\bfish\b/i).flatMap((s) => named(s, MEAT))
           if (parts.length === 0) odd.push(`${i.slug}: can be vegan, but the card does not say where the fish is`)
-          for (const p of parts) if (!takesOff(ve.how!, p)) odd.push(`${i.slug}: fish is the ${p}, but the vegan change is "${ve.how}"`)
+          for (const p of parts) if (!says(ve.how!, p)) odd.push(`${i.slug}: fish is the ${p}, but the vegan change is "${ve.how}"`)
         }
         if (i.contains.includes("EGG")) {
           const parts = carries(i, /\begg\b/i).flatMap((s) => named(s, EGG_PARTS))
@@ -908,8 +904,8 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
     assert.match(how("grilled-barramundi", "GF"), /Without the roti/)
     assert.match(how("acai", "VE"), /No meringue/)
     // Chloe, 26 Dec 2026: two more salads can be vegan.
-    assert.equal(how("tuna-nicoise", "VE"), "Avo instead of the tuna, $3 less, with the lemon dressing.")
-    assert.match(how("tuna-nicoise", "V"), /^Avo instead of the tuna, \$3 less, with the lemon dressing\. Or halloumi instead of the tuna/)
+    assert.equal(how("tuna-nicoise", "VE"), "Avo instead of the tuna, $3 less, and the lemon dressing instead of the anchovy one.")
+    assert.match(how("tuna-nicoise", "V"), /^Avo instead of the tuna, \$3 less, and the lemon dressing instead of the anchovy one\. Or halloumi instead of the tuna/)
     assert.match(how("wombok-chicken-salad", "VE"), /^No chicken and no crispy wonton\. Suggest avo as a paid side\.$/)
   })
 
@@ -1046,7 +1042,7 @@ describe("menu guide, fourth pass: the diet answers and the card's own words agr
   test("a Can be vegan takes off every meat, fish, dairy and egg the dish's own words name (test guard)", () => {
     const slips = (i: MenuItem) => {
       const how = i.can.VE.how ?? ""
-      return named(i.say, [...MEAT, "fish", ...DAIRY, ...EGG]).filter((w) => !takesOff(how, w)).map((w) => `${i.slug}: ${w} is in the dish, but the vegan change is "${how}"`)
+      return named(i.say, [...MEAT, "fish", ...DAIRY, ...EGG]).filter((w) => !says(how, w)).map((w) => `${i.slug}: ${w} is in the dish, but the vegan change is "${how}"`)
     }
     assert.deepEqual(ITEMS.filter((i) => i.can.VE.is === "can").flatMap(slips), [])
     // The rule sees a slip when there is one: a made-up change that leaves the chicken on.
@@ -1277,7 +1273,9 @@ describe("menu guide: wine, upsell, where from and the Ask box (26 Dec 2026)", (
       }
     }
     assert.equal(upsellFor(bySlug.get("miso-scramble")!, null)!.name, "Potato hash")
-    assert.equal(upsellFor(bySlug.get("eggs-your-way")!, "VE"), bySlug.get("eggs-your-way")!.can.VE.is === "no" ? upsellFor(bySlug.get("eggs-your-way")!, "VE") : UPSELLS.avo)
+    // Eggs Your Way offers bacon; on the vegetarian view that falls back to avo.
+    assert.equal(upsellFor(bySlug.get("eggs-your-way")!, null), UPSELLS.bacon)
+    assert.equal(upsellFor(bySlug.get("eggs-your-way")!, "V"), UPSELLS.avo)
     assert.equal(upsellFor(bySlug.get("avo-toast")!, "VE")!.name, "Exotic mushrooms")
     assert.equal(upsellFor(bySlug.get("creme-brulee-pancakes")!, "V"), null)
     assert.deepEqual(upsellAdds(bySlug.get("fish-and-chips")!, UPSELLS.misoMayo), ["EGG", "SOY"])

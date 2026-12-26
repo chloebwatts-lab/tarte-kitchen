@@ -1,13 +1,13 @@
 import type { AskItem, AskKbData } from "@/lib/ask/kb"
 import { ask, buildIndex, reminders, type AskIndex } from "@/lib/ask/search"
 import {
-  CAN_WORD, DIET_KEYS, DIET_NAME, DRINKS, FACT_CARDS, SIDES, SWAP_RULES, WINES, allergenTags, fromText, greatWith, itemsFor, upsellFor,
+  ALLERGEN_LABEL, CAN_WORD, DIET_KEYS, DIET_NAME, DRINKS, FACT_CARDS, SIDES, SWAP_RULES, WINES, allergenTags, fromText, greatWith, itemsFor, upsellFor,
   winePrice, wineByName, type MenuItem, type MenuKey,
 } from "./data"
 
 /**
  * Ask a question at the bottom of the menu guide (Chloe, 26 Dec 2026, after
- * Georgia's Ask me anything). Two sources, the guide first: every dish,
+ * Ask me anything). Two sources, the guide first: every dish,
  * wine, side, drink, swap rule and house fact, then the staff-safe answers
  * from Ask me anything that front of house gets asked at the Beach House.
  * Both go through Ask me anything's own search (src/lib/ask/search.ts).
@@ -26,7 +26,8 @@ function dishAnswer(i: MenuItem): string {
   // What guests ask most first: what it is, the allergens, the four diets.
   return [
     `${i.price}. ${i.say}`,
-    `Allergy: ${tags.length ? tags.join(", ") : "none on the recipe card"}.${i.where ? ` ${i.where}` : ""}`,
+    // The same as the card's chips: what it contains, then what comes with a choice.
+    `Allergy: ${[...tags, ...(i.optional ?? []).map((o) => `${ALLERGEN_LABEL[o.allergen]} ${o.when}`)].join(", ") || "none on the recipe card"}.${i.where ? ` ${i.where}` : ""}`,
     ...DIET_KEYS.map((k) => `${DIET_NAME[k]}: ${CAN_WORD[i.can[k].is]}.${i.can[k].how ? ` ${i.can[k].how}` : ""}`),
     ...(i.know ?? []),
     i.swap ? `Can swap: ${i.swap}` : "",
