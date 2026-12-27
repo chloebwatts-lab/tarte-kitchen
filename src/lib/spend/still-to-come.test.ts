@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { usualStillToCome, STILL_TO_COME_MIN_ROW, type SupplierDayRow } from "./still-to-come"
+import { weekHolidays } from "./holidays"
 
 // trading-day indices, 0 = Wed
 const WED = 0, FRI = 2, SUN = 4, MON = 5, TUE = 6
@@ -141,4 +142,25 @@ test("byDay: the order pages' per-day usual, zero for days gone and days already
     const sum = Math.round((row.byDay ?? []).reduce((a, b) => a + b, 0) * 100) / 100
     assert.equal(sum, row.amount, row.supplier)
   }
+})
+
+test("Christmas week 2026: Monday's usual is still to come on Tuesday, once, and Friday and Saturday's were stocked on Thursday", () => {
+  const holidays = weekHolidays("2026-12-23")
+  const sun = usualStillToCome({ history: BURLEIGH, weeks: ALL_WEEKS, scale: 1, todayIdx: SUN, invoiced: none, holidays })!
+  const row = (r: typeof sun, s: string) => r.rows.find((x) => x.supplier === s)
+  // Bidfood: Monday 1,800 + Tuesday 350 on Tuesday; Friday's 2,200 went to Thursday, gone
+  assert.deepEqual([row(sun, "Bidfood")!.amount, row(sun, "Bidfood")!.days], [2150, ["Tue"]])
+  assert.deepEqual(row(sun, "Bidfood")!.byDay, [0, 0, 0, 0, 0, 0, 2150])
+  // the week's total is the same as without the holidays, less Friday's (gone by Sunday)
+  const plain = usualStillToCome({ history: BURLEIGH, weeks: ALL_WEEKS, scale: 1, todayIdx: SUN, invoiced: none })!
+  assert.equal(sun.total, plain.total)
+  // Tuesday, nothing in: Monday's usual has not been dropped
+  const tue = usualStillToCome({ history: BURLEIGH, weeks: ALL_WEEKS, scale: 1, todayIdx: TUE, invoiced: none, holidays })!
+  assert.equal(row(tue, "Eustralis")!.amount, 1370)
+  // Eustralis invoiced Tuesday: Monday and Tuesday done, not counted again
+  const tueIn = usualStillToCome({ history: BURLEIGH, weeks: ALL_WEEKS, scale: 1, todayIdx: TUE, invoiced: new Map([["Eustralis", new Set([TUE])]]), holidays })!
+  assert.equal(row(tueIn, "Eustralis"), undefined)
+  // Pixel delivered on the Monday holiday itself: its Monday stays done there, only Tuesday is to come
+  const pixelMon = usualStillToCome({ history: BURLEIGH, weeks: ALL_WEEKS, scale: 1, todayIdx: TUE, invoiced: new Map([["Pixel Bread", new Set([MON])]]), holidays })!
+  assert.equal(row(pixelMon, "Pixel Bread")!.amount, 290)
 })

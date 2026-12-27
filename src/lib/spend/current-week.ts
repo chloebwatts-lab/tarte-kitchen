@@ -15,9 +15,12 @@
  * null `venue` field are surfaced as "unassigned" so they can be
  * assigned manually, not silently lumped into a "Shared" bucket.
  *
- * Revenue comes from DailySalesSummary (Lightspeed EOD emails at Burleigh,
- * Square at Currumbin). Today's intraday figure is reported separately and
- * never counted as a finished day.
+ * Revenue is all revenue, the wage % basis (Chloe, 12 Nov 2026): the tills
+ * (DailySalesSummary: Lightspeed EOD emails at Burleigh, Square at
+ * Currumbin) plus Uber Eats (loadUberDays, counted once) plus Xero event
+ * invoices (DailyEventSales), with the roster's own forecast for the days to
+ * come (takings.ts). Today's intraday figure is reported separately and never
+ * counted as a finished day.
  *
  * BEACH_HOUSE here represents Currumbin's COGS, which per the Mge PDF
  * combines Beach House + Tea Garden, so we sum TEA_GARDEN spend and
@@ -28,11 +31,17 @@ import { db } from "@/lib/db"
 import { Venue } from "@/generated/prisma/client"
 import { buildSpendSnapshot, snapshotWindow } from "./snapshot"
 import { cogsTargetFor } from "@/lib/targets/summer"
+import { loadUberDays } from "@/lib/uber/days"
+import { ROSTER_DAY_FORECASTS_KEY, parseRosterDays } from "@/lib/shifts/labour"
 import type { CurrentWeekSpendSnapshot } from "./types"
 
 export async function getCurrentWeekSpend(): Promise<CurrentWeekSpendSnapshot> {
   const now = new Date()
   const { start, end, historyStart: earliest8wkStart } = snapshotWindow(now)
+  // Today's weekday on the 4 weeks before, for how much of a day's takings
+  // is usually in by now (the wage % does the same, labour-live.ts)
+  const todayKey = new Date(`${new Date(now.getTime() + 10 * 60 * 60 * 1000).toISOString().slice(0, 10)}T00:00:00Z`)
+  const sameWeekdays = [7, 14, 21, 28].map((n) => new Date(todayKey.getTime() - n * 24 * 60 * 60 * 1000))
 
   // ------- Pull invoices for the current week, in parallel with
   //         forecasts, targets, and COGS history.
@@ -46,6 +55,10 @@ export async function getCurrentWeekSpend(): Promise<CurrentWeekSpendSnapshot> {
     salesSummaries,
     salesHistory,
     invoiceHistory,
+    uber,
+    events,
+    rosterDaysRow,
+    hourlyRows,
   ] = await Promise.all([
     db.invoice.findMany({
       where: {
@@ -119,7 +132,23 @@ export async function getCurrentWeekSpend(): Promise<CurrentWeekSpendSnapshot> {
       },
       select: { invoiceDate: true, createdAt: true, venue: true, supplierName: true, total: true, subtotal: true, gst: true },
     }),
+    // Uber Eats and Xero events, this week and the 8 before: all revenue
+    loadUberDays({ gte: earliest8wkStart, lt: end }),
+    db.dailyEventSales.findMany({
+      where: { date: { gte: earliest8wkStart, lt: end } },
+      select: { venue: true, date: true, exGst: true },
+    }),
+    // The roster's forecast, day by day (Tarte Shifts feed)
+    db.appSetting.findUnique({ where: { key: ROSTER_DAY_FORECASTS_KEY } }),
+    db.hourlySales.findMany({
+      where: { date: { in: sameWeekdays } },
+      select: { venue: true, date: true, hour: true, revenueIncGst: true },
+    }),
   ])
+
+  const iso = (d: Date) => d.toISOString().slice(0, 10)
+  const startKey = iso(start)
+  const endKey = iso(end)
 
   return buildSpendSnapshot(
     {
@@ -133,6 +162,10 @@ export async function getCurrentWeekSpend(): Promise<CurrentWeekSpendSnapshot> {
       salesSummaries,
       salesHistory,
       invoiceHistory,
+      uber,
+      events: events.map((e) => ({ date: iso(e.date), venue: e.venue, exGst: Number(e.exGst) })),
+      rosterDays: parseRosterDays(rosterDaysRow?.value).filter((r) => r.date >= startKey && r.date < endKey),
+      hourlyHistory: hourlyRows.map((h) => ({ date: iso(h.date), venue: h.venue, hour: h.hour, revenueIncGst: Number(h.revenueIncGst) })),
     },
     now
   )

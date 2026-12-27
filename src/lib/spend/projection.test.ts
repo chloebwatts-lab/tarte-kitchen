@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { historyWeekIndex, projectEndOfWeekSpend, projectWeekRevenue, usualHistory, usualWeekSpend, USUAL_RATIO_MAX, type HistoryWeek } from "./projection"
+import { historyWeekIndex, projectEndOfWeekSpend, projectWeekRevenue, rosterRevenueToCome, usualHistory, usualWeekSpend, USUAL_RATIO_MAX, type HistoryWeek } from "./projection"
 import { checkBucket } from "./guards"
 import type { BucketSpendData } from "./types"
 
@@ -556,4 +556,38 @@ test("usualHistory: under three full weeks, or no takings at all, is no usual we
   assert.equal(usualHistory([]), null)
   assert.equal(usualHistory([w(7), w(7), w(5), w(0, 0), w(7, 0)]), null)
   assert.deepEqual(usualHistory([w(7), w(7), w(6)]), { spend: 81000, revenue: 300000, weeks: 3 })
+})
+
+// Burleigh's roster for Christmas week 2026, Wed to Tue, Christmas Day $0
+const XMAS_ROSTER = [13900, 17100, 0, 27300, 23500, 27000, 22800]
+const COUNTED_WED_TO_SAT = [true, true, true, true, false, false, false]
+
+test("takings, Sunday 27 Dec 2026: what is in plus the roster's Sunday to Tuesday, Christmas Day as it was", () => {
+  const roster = { days: XMAS_ROSTER, counted: COUNTED_WED_TO_SAT, todayIdx: 4, todaySoFar: null, shareOfDayDone: null }
+  assert.equal(rosterRevenueToCome(roster), 73300)
+  const p = projectWeekRevenue({ revenueToDate: 66762.12, daysReported: 4, reportedShare: 0.538, forecast: 131600, usualWeekRevenue: 100000, roster })
+  assert.deepEqual(p, { projectedRevenueExGst: 140062.12, method: "roster" })
+})
+
+test("takings, today: so far plus the roster's figure for the usual rest of the day, the wage % way", () => {
+  const base = { days: XMAS_ROSTER, counted: COUNTED_WED_TO_SAT, todayIdx: 4 }
+  // 8pm, the day done: what was taken, even above the roster's $23,500
+  assert.equal(rosterRevenueToCome({ ...base, todaySoFar: 27513.2, shareOfDayDone: 1 }), 27513.2 + 49800)
+  // 11am, 60% of a usual day in: so far + 40% of the roster's day
+  assert.equal(rosterRevenueToCome({ ...base, todaySoFar: 12000, shareOfDayDone: 0.6 }), 12000 + 9400 + 49800)
+  // no hourly history: what is in so far, nothing added (as the wage % does)
+  assert.equal(rosterRevenueToCome({ ...base, todaySoFar: 12000, shareOfDayDone: null }), 12000 + 49800)
+  // nothing taken yet today: the roster's whole day
+  assert.equal(rosterRevenueToCome({ ...base, todaySoFar: 0, shareOfDayDone: 0.2 }), 73300)
+  // a share outside 0-1 is clamped, never adds a negative rest of day
+  assert.equal(rosterRevenueToCome({ ...base, todaySoFar: 30000, shareOfDayDone: 1.4 }), 30000 + 49800)
+})
+
+test("takings: a past day left out as incomplete is priced at the roster's figure for it; no takings yet is still null", () => {
+  // Thursday's figure was partial: counted false, so the roster's $17,100 stands in
+  const roster = { days: XMAS_ROSTER, counted: [true, false, true, true, true, true, true], todayIdx: 6, todaySoFar: null, shareOfDayDone: null }
+  assert.equal(rosterRevenueToCome(roster), 17100)
+  assert.deepEqual(projectWeekRevenue({ revenueToDate: null, daysReported: 0, reportedShare: null, forecast: 131600, usualWeekRevenue: null, roster }), { projectedRevenueExGst: null, method: null })
+  // a roster of null falls back to the forecast's share
+  assert.equal(projectWeekRevenue({ revenueToDate: 50000, daysReported: 3, reportedShare: 0.5, forecast: 120000, usualWeekRevenue: null, roster: null }).method, "forecast")
 })

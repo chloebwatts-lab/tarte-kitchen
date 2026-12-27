@@ -88,6 +88,39 @@ export function projectEndOfWeekSpend(input: SpendProjectionInput): SpendProject
   return { projectedEndOfWeek: cents(fromInvoices + overdueGap), method }
 }
 
+export interface RosterRevenueInput {
+  /// The roster's forecast per trading day (0 = Wed), all revenue ex GST,
+  /// from the Tarte Shifts labour feed (takings.ts rosterWeek)
+  days: readonly number[]
+  /// Trading days whose takings are counted in revenueToDate
+  counted: readonly boolean[]
+  /// Today, 0 = Wed
+  todayIdx: number
+  /// Today's takings so far (intraday, not counted); null when none
+  todaySoFar: number | null
+  /// Usual share of a day's takings in by now (shareOfDayDone); null when
+  /// the hourly history is too thin
+  shareOfDayDone: number | null
+}
+
+/**
+ * The takings still to come on the roster's own forecast, the way the wage
+ * % adds them (src/lib/labour/live.ts): each day not counted at the
+ * roster's figure, and today, once it has takings, what is in so far plus
+ * the roster's figure for the usual rest of the day.
+ */
+export function rosterRevenueToCome(r: RosterRevenueInput): number {
+  let sum = 0
+  for (let i = 0; i < 7; i++) {
+    if (r.counted[i]) continue
+    const f = Math.max(0, r.days[i] ?? 0)
+    if (i === r.todayIdx && r.todaySoFar != null && r.todaySoFar > 0) {
+      sum += r.todaySoFar + (r.shareOfDayDone != null ? f * (1 - Math.min(1, Math.max(0, r.shareOfDayDone))) : 0)
+    } else sum += f
+  }
+  return cents(sum)
+}
+
 export interface RevenueProjectionInput {
   /// Takings ex GST on the completed, counted days; null when none yet
   revenueToDate: number | null
@@ -99,23 +132,39 @@ export interface RevenueProjectionInput {
   forecast: number | null
   /// Average week of takings over the last 8 weeks, ex GST
   usualWeekRevenue: number | null
+  /// The roster's forecast day by day; when given it IS the days to come
+  roster?: RosterRevenueInput | null
 }
 
 export interface RevenueProjection {
   projectedRevenueExGst: number | null
+  /// roster = so far + the roster's forecast for the days to come;
   /// forecast / usual = so far + that week's share for the days to come;
   /// weighted = so far ÷ the days' usual share; flat = so far ÷ days × 7
-  method: "forecast" | "usual" | "weighted" | "flat" | null
+  method: "roster" | "forecast" | "usual" | "weighted" | "flat" | null
 }
 
 /**
- * Where the week's takings land: what is in plus the forecast's share for
- * the days still to come (the way Shifts' sales baseline does it), so one
- * busy or quiet Wednesday is not multiplied by ten.
+ * Where the week's takings land: what is in plus the forecast for the days
+ * still to come, so one busy or quiet Wednesday is not multiplied by ten.
+ *
+ * Since 27 Dec 2026 all of it is all revenue, tills + Uber + events
+ * (takings.ts), and the days to come are the roster's own forecast, day by
+ * day, when Shifts sends the whole week: the same takings the wage % divides
+ * by. The week's forecast times the 8-week weekday share put Christmas Day
+ * back in: on Sunday 27 Dec 2026 Burleigh's $35 Friday was left out as
+ * "incomplete" and priced at a usual Friday's 13.5% of the $131,600
+ * forecast, $17.8k, on a day the roster had at $0, while Sunday to Tuesday
+ * got 46% of that forecast, $60.8k against the roster's $73.3k. The two
+ * nearly cancelled at Burleigh ($145,256 then, $144,075 now) but not at
+ * Currumbin, where Sunday had already taken $35.2k against the roster's
+ * $26.1k and today's takings so far now count, as in the wage % ($140,352
+ * then, $151,885 now). The share method is now the fallback with no roster.
  */
 export function projectWeekRevenue(input: RevenueProjectionInput): RevenueProjection {
   const { revenueToDate, daysReported, reportedShare, forecast, usualWeekRevenue } = input
   if (revenueToDate == null || daysReported <= 0) return { projectedRevenueExGst: null, method: null }
+  if (input.roster) return { projectedRevenueExGst: cents(revenueToDate + rosterRevenueToCome(input.roster)), method: "roster" }
   if (reportedShare != null) {
     const toCome = Math.max(0, 1 - reportedShare)
     if (forecast != null && forecast > 0)

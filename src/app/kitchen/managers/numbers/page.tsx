@@ -235,7 +235,7 @@ function CogsCard({ b }: { b: BucketSpendData }) {
         />
         <Row
           label="Takings counted"
-          sub={`${b.revenueDaysReported} finished day${b.revenueDaysReported === 1 ? "" : "s"}, tills ex GST${b.todaySoFarExGst != null ? `. Today so far ${money(b.todaySoFarExGst)}` : ""}`}
+          sub={`${b.revenueDaysReported} finished day${b.revenueDaysReported === 1 ? "" : "s"}, tills, Uber and functions ex GST${b.todaySoFarExGst != null ? `. Today so far ${money(b.todaySoFarExGst)}` : ""}`}
           value={b.revenueToDateExGst == null ? "n/a" : money(b.revenueToDateExGst)}
         />
         {b.revenueNotes.map((n) => (
@@ -280,7 +280,7 @@ export default async function WagesCogsPage() {
         <p className="mt-1">
           Locked in is the one to trust: clocked hours and salaries for the finished days against the money actually taken, nothing forecast. The week forecast
           adds today as a full day plus the roster, and for the days left the same sales forecast the roster in Shifts shows (a manager&apos;s typed figure and booked functions included). Wages include super and on-costs. Wage revenue is tills, Uber and
-          events, ex GST. COGS is invoices against till takings, the same figures as Live spend.
+          events, ex GST. COGS is invoices against the same takings, the same figures as Live spend.
         </p>
         <p className="mt-1">Clock-ins update every 15 minutes, tills every 30, invoices every 2 hours, and this page reloads itself every 5. A timesheet nobody has clocked is not in the wages until it is fixed in Shifts.</p>
       </div>

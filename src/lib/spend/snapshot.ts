@@ -19,6 +19,12 @@
  * for the days after, so on Sunday 18 Oct Burleigh read $3,708 left with
  * the usual $8k Monday and Tuesday still to come; the week finished $3.7k
  * over. Same instant now: about $5.3k over.
+ *
+ * Since 27 Dec 2026 a public holiday has no deliveries (holidays.ts): no
+ * gross-up and no overdue gap for it, and its usual still to come moves to
+ * the day it lands on. Takings are all revenue, tills + Uber + events, with
+ * the roster's own forecast for the days to come (takings.ts, projection.ts):
+ * the wage % basis.
  */
 
 import { Venue } from "@/generated/prisma/client"
@@ -38,6 +44,9 @@ import {
 } from "./projection"
 import { supplierWeekdayUsual, usualStillToCome, type SupplierDayRow } from "./still-to-come"
 import { overdueGap } from "./overdue-gap"
+import { weekHolidays } from "./holidays"
+import { rosterWeek, withAllRevenue, type EventDay, type RosterDay, type UberDay } from "./takings"
+import { shareOfDayDone } from "@/lib/labour/live"
 import { suspectRevenueDay } from "./guards"
 import {
   EXPECTED_SUPPLIERS,
@@ -80,6 +89,20 @@ export interface SpendSnapshotRows {
   salesHistory: Array<{ date: Date; venue: Venue; totalRevenueExGst: Amount }>
   /// Invoices with a venue, the 8 weeks before this one
   invoiceHistory: Array<{ invoiceDate: Date | null; createdAt: Date; venue: Venue | null; supplierName: string; total: Amount; subtotal: Amount; gst: Amount }>
+  /// Uber Eats per venue-day (loadUberDays), this week and the 8 before
+  uber?: UberDay[]
+  /// Xero event invoices per venue-day (DailyEventSales), same span
+  events?: EventDay[]
+  /// The roster's sales forecast per venue-day this week (Tarte Shifts)
+  rosterDays?: RosterDay[]
+  /// Hourly till rows for today's weekday, the 4 weeks before: how much of
+  /// a day's takings is usually in by now
+  hourlyHistory?: Array<{ date: string; venue: Venue; hour: number; revenueIncGst: number }>
+}
+
+export interface SpendSnapshotOptions {
+  /// Public holiday dates (yyyy-mm-dd); the Queensland list by default
+  holidays?: readonly string[]
 }
 
 /** The 8 weeks of history the snapshot reads, Wed 00:00 (UTC date) to this week's start. */
@@ -139,11 +162,17 @@ function buildDailySkeleton(weekStart: Date): DailySpendCell[] {
 
 const cents = (n: number) => Math.round(n * 100) / 100
 
+/** The venues whose takings and roster make up each bucket (venueToBucket). */
+const BUCKET_VENUES: Record<SpendBucket, Venue[]> = {
+  BURLEIGH: ["BURLEIGH"],
+  CURRUMBIN: ["BEACH_HOUSE", "TEA_GARDEN"],
+}
+
 // ---------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------
 
-export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date): CurrentWeekSpendSnapshot {
+export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date, options: SpendSnapshotOptions = {}): CurrentWeekSpendSnapshot {
   const {
     invoices,
     forecasts,
@@ -151,8 +180,6 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date): CurrentW
     cogsSupplierHistory,
     unassignedRaw,
     latestInvoiceByAlias,
-    salesSummaries,
-    salesHistory,
     invoiceHistory,
   } = rows
   const { start, end } = snapshotWindow(now)
@@ -161,6 +188,15 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date): CurrentW
   weekEndTueDate.setUTCDate(weekEndTueDate.getUTCDate() - 1)
   const weekEndTue = aestDateKey(weekEndTueDate)
   const todayAest = aestDateKey(now)
+  // Public holidays this week: no deliveries (holidays.ts)
+  const holidays = weekHolidays(start.toISOString().slice(0, 10), options.holidays)
+
+  // Takings are all revenue, tills + Uber + events, the wage % basis
+  // (takings.ts). One pass over this week and the history together, then
+  // split at Wednesday, so an event-only closed day lands in its own week.
+  const allTakings = withAllRevenue([...rows.salesSummaries, ...rows.salesHistory], rows.uber ?? [], rows.events ?? [], todayAest)
+  const salesSummaries = allTakings.filter((r) => r.date.getTime() >= start.getTime())
+  const salesHistory = allTakings.filter((r) => r.date.getTime() < start.getTime())
 
   // Day-of-week within the trading week (1 = Wed ... 7 = Tue).
   const msInDay = 24 * 60 * 60 * 1000
@@ -307,7 +343,7 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date): CurrentW
     }
   }
 
-  // ------- Live revenue per bucket (POS end-of-day figures, ex GST)
+  // ------- Live revenue per bucket (tills + Uber + functions, ex GST)
   const revenueByBucketDate = new Map<string, number>()
   const revenueReportedDates: Record<SpendBucket, Set<string>> = {
     BURLEIGH: new Set(),
@@ -590,13 +626,19 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date): CurrentW
       bucket === "BURLEIGH" ? burleighTargetPct : currumbinTargetPct
     const budget = forecast == null ? null : (forecast * targetPct) / 100
     const spentToDate = Math.round(agg.spent * 100) / 100
-    // ---- Live revenue (POS end-of-day, ex GST) ----
+    // ---- Live revenue (tills + Uber + functions, ex GST) ----
     // A completed day far below its weekday average is almost always a
     // partial figure: show it, flag it, keep it out of the pace.
     const reportedDates = new Set(revenueReportedDates[bucket])
+    // The roster's takings forecast for each day, when Shifts sent the week
+    const roster = rosterWeek(rows.rosterDays ?? [], agg.daily.map((c) => c.date), BUCKET_VENUES[bucket])
     const revenueNotes: string[] = []
     for (const [i, cell] of agg.daily.entries()) {
       if (!reportedDates.has(cell.date)) continue
+      // A shut day's low takings are real: Christmas Day's $35. Shut is a day
+      // the roster has at $0, or with no roster any public holiday. A holiday
+      // the venue trades (Mon 28 Dec) is still checked for a partial figure.
+      if (roster ? roster[i] === 0 : holidays.days.has(i)) continue
       const amt = revenueByBucketDate.get(`${bucket}::${cell.date}`) ?? 0
       const avg = revenueWeekdayAvg[bucket][i]
       if (suspectRevenueDay(amt, avg)) {
@@ -633,13 +675,27 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date): CurrentW
       revenueDaysReported > 0 ? Math.round(revenueRunning * 100) / 100 : null
     const lastRevenueDate =
       revenueDaysReported > 0 ? Array.from(reportedDates).sort().pop()! : null
-    // Full-week takings: what is in plus the forecast's share for the days
-    // to come (8-wk weekday profile), see projection.ts.
+    // Full-week takings: what is in plus the roster's forecast for the days
+    // to come, else the forecast's share of them (8-wk weekday profile), see
+    // projection.ts.
     const revShare = revenueShares[bucket]
     const usual = usualHistory(historyWeeks[bucket])
     const usualWeekRevenue = usual ? usual.revenue / usual.weeks : null
+    const minutesNow = Math.floor((aestNowMs % msInDay) / 60000)
     const { projectedRevenueExGst, method: revenueProjectionMethod } =
       projectWeekRevenue({
+        roster: roster
+          ? {
+              days: roster,
+              counted: revenueDaily.map((c) => c.reported),
+              todayIdx,
+              todaySoFar,
+              shareOfDayDone: shareOfDayDone(
+                (rows.hourlyHistory ?? []).filter((h) => venueToBucket(h.venue) === bucket && h.date < todayAest),
+                minutesNow
+              ),
+            }
+          : null,
         revenueToDate: revenueToDateExGst,
         daysReported: revenueDaysReported,
         reportedShare: revShare
@@ -695,6 +751,7 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date): CurrentW
           steady,
           invoicedOn,
           dateOf: (offset) => aestDateKey(new Date(start.getTime() + offset * msInDay)),
+          holidays: holidays.days,
         })
       : { total: 0, rows: [] }
     const gapSuppliers = new Set(gap.rows.map((r) => r.supplier))
@@ -715,7 +772,8 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date): CurrentW
         ? arrivalCompleteness(
             gapSuppliers.size ? lagRows[bucket].filter((r) => !gapSuppliers.has(r.supplier)) : lagRows[bucket],
             aestNowMs - aestStartMs,
-            todayIdx
+            todayIdx,
+            holidays.days
           ) ?? 1
         : 1
     const estimatedSpentToDate = cents(
@@ -725,7 +783,7 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date): CurrentW
     const overdue = gap.total
 
     const stillToCome = usualInput
-      ? usualStillToCome({ ...usualInput, todayIdx, invoiced: agg.invoicedDays })
+      ? usualStillToCome({ ...usualInput, todayIdx, invoiced: agg.invoicedDays, holidays })
       : null
 
     // Pace: spent so far plus the overdue gap plus the same deliveries still

@@ -157,8 +157,8 @@ function BucketCard({ bucket }: { bucket: BucketSpendData }) {
     bucket.forecastRevenue && bucket.forecastRevenue > 0
       ? (bucket.projectedEndOfWeek / bucket.forecastRevenue) * 100
       : null
-  // Same, but against ACTUAL revenue pace from the POS end-of-day
-  // reports, the honest read when trade runs above/below forecast.
+  // Same, but against the week's takings pace (tills, Uber and functions,
+  // the wage % basis), the honest read when trade runs above/below forecast.
   const liveCogsPct =
     bucket.projectedRevenueExGst && bucket.projectedRevenueExGst > 0
       ? (bucket.projectedEndOfWeek / bucket.projectedRevenueExGst) * 100
@@ -315,7 +315,7 @@ function BucketCard({ bucket }: { bucket: BucketSpendData }) {
         <div>
           <div className="mb-2 flex items-baseline justify-between">
             <span className="text-xs font-medium text-muted-foreground">
-              Live revenue: POS end-of-day figures (ex GST)
+              Live revenue: tills, Uber and functions (ex GST)
             </span>
             {bucket.lastRevenueDate && (
               <span className="text-[10px] text-muted-foreground">
@@ -342,7 +342,9 @@ function BucketCard({ bucket }: { bucket: BucketSpendData }) {
                     (revenuePaceOfForecast == null
                       ? "no forecast to compare"
                       : `${Math.round(revenuePaceOfForecast)}% of ${fmt(bucket.forecastRevenue)} forecast`) +
-                    (bucket.revenueProjectionMethod === "forecast"
+                    (bucket.revenueProjectionMethod === "roster"
+                      ? " · rest of week at the roster's forecast"
+                      : bucket.revenueProjectionMethod === "forecast"
                       ? " · rest of week at forecast"
                       : bucket.revenueProjectionMethod === "usual"
                       ? " · rest of week at the 8-week average"
@@ -422,10 +424,10 @@ function BucketCard({ bucket }: { bucket: BucketSpendData }) {
                 </ul>
               )}
               <p className="mt-1 text-[10px] text-muted-foreground">
-                POS only (Lightspeed at Burleigh, Square at Currumbin): online
-                orders and event revenue land on top of these figures, so true
-                takings read slightly higher. Today&apos;s running figure is
-                shown but not counted until the day closes.
+                All revenue, the same takings as the wage %: the tills, Uber
+                Eats and Xero function invoices. The days to come are the
+                roster&apos;s forecast when Shifts sends it. Today&apos;s
+                running figure is shown but not counted until the day closes.
               </p>
             </>
           )}

@@ -34,6 +34,12 @@
  *    their older weeks stay in the 8-week usual (still to come), which is
  *    right when another supplier took their place.
  *  - suppliers not on the expected list (no usual interval to judge by).
+ *  - a public holiday (holidays.ts). On Sunday 27 Dec 2026 Pixel had sent
+ *    nothing since Wednesday, and the gap priced Thursday, Christmas Day and
+ *    Boxing Day: $1,208 at Burleigh, $1,039 at Currumbin. Nobody delivered
+ *    on the two holidays, so only the Thursday is a gap. The run of days
+ *    with no invoice still counts in calendar days, the coverage table's
+ *    rule, so a holiday never hides a working day that is overdue.
  * Pure, so the backtest and the tests run the code that ships.
  */
 
@@ -74,6 +80,8 @@ export function overdueGap(input: {
   invoicedOn: ReadonlyMap<string, ReadonlySet<number>>
   /// AEST yyyy-mm-dd of an offset, for the row's last invoice date
   dateOf?: (offset: number) => string
+  /// This week's public holidays, 0 = Wed: no delivery, so never a gap
+  holidays?: ReadonlySet<number>
 }): OverdueGap {
   const todayIdx = Math.min(6, Math.max(0, Math.floor(input.todayIdx)))
   const rows: OverdueGapRow[] = []
@@ -87,7 +95,7 @@ export function overdueGap(input: {
     let lastBefore: number | null = null
     const days: string[] = []
     for (let d = 0; d < todayIdx; d++) {
-      if (seen.has(d)) continue
+      if (seen.has(d) || input.holidays?.has(d)) continue
       // The run of days with no invoice this day sits in: from the last
       // invoice before it to the next one, or to today
       let last: number | null = null

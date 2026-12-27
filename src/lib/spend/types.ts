@@ -41,7 +41,7 @@ export interface DailyRevenueCell {
   /// AEST yyyy-mm-dd
   date: string
   dayName: string
-  /// POS revenue ex GST for this completed day (0 until the figure lands)
+  /// Takings ex GST for this completed day, tills + Uber + functions (0 until the till figure lands)
   amount: number
   cumulative: number
   /// True once at least one venue in the bucket has a final figure for the day
@@ -137,19 +137,21 @@ export interface BucketSpendData {
   projectedEndOfWeek: number
   spendProjectionMethod: "usual" | "weighted" | "flat"
   /// How projectedRevenueExGst was derived (null = no revenue yet):
-  /// "forecast" / "usual" = takings so far + that week's share for the
-  /// days to come; "weighted" / "flat" scale takings so far up
-  revenueProjectionMethod: "forecast" | "usual" | "weighted" | "flat" | null
+  /// "roster" = takings so far + the roster's forecast for the days to come
+  /// (the wage % basis); "forecast" / "usual" = takings so far + that week's
+  /// share for the days to come; "weighted" / "flat" scale takings so far up
+  revenueProjectionMethod: "roster" | "forecast" | "usual" | "weighted" | "flat" | null
   /// projectedEndOfWeek vs budget
   paceStatus: "on-track" | "watch" | "over" | "no-forecast"
   invoiceCount: number
   daily: DailySpendCell[]
   suppliers: SupplierSpendCell[]
 
-  // ---- Live revenue (POS end-of-day figures, ex GST) ----
-  /// Sum of DailySalesSummary.totalRevenueExGst for completed days that
-  /// passed the suspect-day guard. Null when none yet this week. NB: POS
-  /// misses online/event sales, so true revenue reads slightly higher.
+  // ---- Live revenue (tills + Uber + functions, ex GST) ----
+  /// All revenue ex GST, tills + Uber + Xero events (takings.ts, the wage %
+  /// basis), for completed days that passed the suspect-day guard (a shut
+  /// day always passes: the roster has it at $0, or with no roster it is a
+  /// public holiday). Null when none yet this week.
   revenueToDateExGst: number | null
   /// Number of completed trading days counted (0-7)
   revenueDaysReported: number

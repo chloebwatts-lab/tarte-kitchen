@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic"
  * Where each venue's COGS is tracking this week, for Tarte Shifts' daily
  * owner note (Chloe + Shawna, 16 Oct 2026). Same numbers as /spend and the
  * Sunday email: estimated spend to date (invoices grossed up for deliveries
- * not yet invoiced) against POS revenue to date, plus the week's pace.
+ * not yet invoiced) against takings to date (tills, Uber and functions, the
+ * wage % basis, since 27 Dec 2026), plus the week's pace.
  * leftToSpend is the /spend headline since 23 Oct 2026: budget minus spend
  * so far minus the usual deliveries still to come (usualStillToCome);
  * leftBeforeStillToCome is budget minus spend so far. Since 25 Oct 2026 both

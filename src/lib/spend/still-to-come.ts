@@ -13,7 +13,16 @@
  * invoiced for a day is done for that day: its usual for the day is not
  * added again, so a big Bidfood drop that is already in is never counted
  * twice. Pure, so the backtest and the tests run the code that ships.
+ *
+ * Since 27 Dec 2026 a public holiday has no deliveries (holidays.ts): its
+ * usual moves to the day it lands on, the next open day for a single holiday
+ * (Mon 28 Dec 2026 to Tue 29), the open day before for two or more in a row
+ * (Christmas Day and Boxing Day to Thu 24 Dec). It is still to come only
+ * while that day is, and never on the holiday as well, so it counts once.
+ * A supplier that did invoice for the holiday keeps it there, as done.
  */
+
+import { onHolidays, type WeekHolidays } from "./holidays"
 
 export const TRADING_DAY_NAMES = ["Wed", "Thu", "Fri", "Sat", "Sun", "Mon", "Tue"] as const
 
@@ -87,13 +96,16 @@ export function usualStillToCome(input: {
   todayIdx: number
   /// Supplier -> trading days of this week it has already invoiced for
   invoiced: ReadonlyMap<string, ReadonlySet<number>>
+  /// This week's public holidays and where their deliveries land
+  holidays?: WeekHolidays
 }): StillToCome | null {
   const usual = supplierWeekdayUsual(input)
   if (!usual) return null
   const todayIdx = Math.min(6, Math.max(0, Math.floor(input.todayIdx)))
   const rows: StillToComeRow[] = []
-  for (const [supplier, days] of usual) {
+  for (const [supplier, usualDays] of usual) {
     const done = input.invoiced.get(supplier)
+    const days = input.holidays ? onHolidays(usualDays, input.holidays, done) : usualDays
     const perDay = days.map((v, i) => (i < todayIdx || done?.has(i) ? 0 : v))
     const amount = cents(perDay.reduce((a, b) => a + b, 0))
     if (!(amount >= STILL_TO_COME_MIN_ROW)) continue

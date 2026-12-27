@@ -33,11 +33,21 @@ export interface ArrivalLagRow {
  * Share (0.4 to 1) of spend dated within the first `daysThroughToday` days of
  * a week that had been ingested `elapsedMs` into that week. Null when there
  * is not enough history to trust.
+ *
+ * `skipDays` (0 = Wed) are this week's public holidays: nothing is delivered
+ * on one (holidays.ts), so its usual late invoices are not waited for. On
+ * Sunday 27 Dec 2026 the profile still asked how much of a usual Wednesday
+ * to Saturday is in by Sunday, and Friday and Saturday are the late ones, so
+ * it grossed Christmas Day and Boxing Day up for deliveries that never came:
+ * Burleigh +$1,473, Currumbin +$5,339. Asked of the Wednesday and Thursday
+ * only: Burleigh +$124, Currumbin +$3,364 (most of that is Parallel
+ * Roasters' weekly invoice, which usually lands after Sunday).
  */
 export function arrivalCompleteness(
   rows: ArrivalLagRow[],
   elapsedMs: number,
-  daysThroughToday: number
+  daysThroughToday: number,
+  skipDays?: ReadonlySet<number>
 ): number | null {
   let arrived = 0
   let eventual = 0
@@ -45,6 +55,7 @@ export function arrivalCompleteness(
   for (const r of rows) {
     const dayIdx = Math.floor((r.invoiceDateMs - r.weekStartMs) / DAY_MS)
     if (dayIdx < 0 || dayIdx >= daysThroughToday) continue
+    if (skipDays?.has(dayIdx)) continue
     if (r.createdAtMs - r.invoiceDateMs > BACKFILL_AFTER_DAYS * DAY_MS) continue
     counted++
     eventual += r.amount

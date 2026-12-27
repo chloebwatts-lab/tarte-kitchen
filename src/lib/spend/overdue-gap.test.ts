@@ -114,3 +114,18 @@ test("gapDaysLabel: a run reads 'Thu to Sat', two days 'Thu and Fri', scattered 
   assert.equal(gapDaysLabel(["Wed", "Fri", "Mon"]), "Wed, Fri, Mon")
   assert.equal(gapDaysLabel([]), "")
 })
+
+test("27 Dec 2026: Pixel silent since Wednesday over Christmas, only the Thursday is a gap; the holidays never are", () => {
+  const xmas = new Set([FRI, SAT, MON])
+  const g = overdueGap({ usual, todayIdx: SUN, intervals, steady, invoicedOn: seen(WED), holidays: xmas })
+  assert.deepEqual(g.rows.map((r) => [r.amount, r.days]), [[300, ["Thu"]]])
+  // Monday, the holiday itself: Thursday and Sunday
+  assert.deepEqual(overdueGap({ usual, todayIdx: MON, intervals, steady, invoicedOn: seen(WED), holidays: xmas }).rows[0].days, ["Thu", "Sun"])
+  // Tuesday: still Thursday and Sunday, Monday is never a gap
+  assert.equal(overdueGap({ usual, todayIdx: TUE, intervals, steady, invoicedOn: seen(WED), holidays: xmas }).total, 600)
+  // The run is counted in calendar days, so Saturday morning after a Friday
+  // holiday, a Wednesday last invoice still makes Thursday overdue
+  assert.equal(overdueGap({ usual, todayIdx: SAT, intervals, steady, invoicedOn: seen(WED), holidays: new Set([FRI]) }).total, 300)
+  // Nothing invoiced since before a run of holidays that ends today: no gap at all
+  assert.equal(overdueGap({ usual, todayIdx: SAT, intervals, steady, invoicedOn: seen(WED), holidays: new Set([THU, FRI]) }).total, 0)
+})

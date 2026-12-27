@@ -150,6 +150,21 @@ test("arrival lag: an invoice that turns up more than two weeks after its date i
   assert.equal(arrivalCompleteness([...onTime, past], elapsed, 3), 1)
 })
 
+test("arrival lag: a public holiday's days are left out of the profile, so its usual late invoices are not waited for", () => {
+  const wk = WEEK_START
+  // created at 8am AEST on createdDay (a real instant, 10 hours behind the AEST wall clock)
+  const row = (day: number, createdDay: number, amount: number) => ({ weekStartMs: wk, invoiceDateMs: wk + day * DAY, createdAtMs: wk + createdDay * DAY + 8 * H - 10 * H, amount })
+  // 8 weeks of Wed $1,000 and Thu $500 in on the day, Fri $2,000 in on Sunday, Sat $800 in on Monday
+  const weeks = Array.from({ length: 8 }, () => [row(0, 0, 1000), row(1, 1, 500), row(2, 4, 2000), row(3, 5, 800)]).flat()
+  const sundayAfternoon = 4 * DAY + 17 * H // Sunday 5pm AEST, time since Wed 00:00
+  // Wednesday to Saturday: Saturday's eggs are still out, 3,500 of 4,300
+  assert.equal(arrivalCompleteness(weeks, sundayAfternoon, 4), 3500 / 4300)
+  // Christmas week, Friday and Saturday holidays: Wednesday and Thursday are all in
+  assert.equal(arrivalCompleteness(weeks, sundayAfternoon, 4, new Set([2, 3])), 1)
+  // nothing but holidays before today: no profile, so no gross-up
+  assert.equal(arrivalCompleteness(weeks, sundayAfternoon, 4, new Set([0, 1, 2, 3])), null)
+})
+
 // ------------------------------------------------ edges (test guard, 23 Oct 2026)
 // A history where every week, both venues, runs the same and every invoice
 // is on time, so a week that runs exactly to pattern has a known answer at
