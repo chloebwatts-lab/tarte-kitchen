@@ -340,3 +340,22 @@ test("guard notes: another of the guest's tables is not the set menu booking", (
   assert.equal(matchNbi(jan, [nbi({ ref: "a", date: "2027-01-11", pax: 6 }), nbi({ ref: "b", date: "2027-01-12", pax: 6 })]), null)
   assert.equal(matchNbi(jan, [nbi({ ref: "same", date: "2027-01-10", pax: 2 }), nbi({ ref: "other", date: "2027-01-11", pax: 6 })])?.ref, "same")
 })
+
+test("guard notes, round 3: friendly words do not block a booking; a move is not a cancel; May is a month; a to-do line holds", () => {
+  const sent = "2026-12-28T00:00:00Z"
+  const a = readSetMenuReply("You're all booked in for the set lunch on Saturday 9 January at 12pm for 6 guests, we can't wait to see you!", sent)
+  assert.deepEqual(a?.kind === "booked" && [a.date, a.pax], ["2027-01-09", 6])
+  const b = readSetMenuReply("Sorry for the slow reply, you're all booked in for the set lunch on Saturday 9 January at 12pm.", sent)
+  assert.equal(b?.kind, "booked")
+  assert.equal(readSetMenuReply("Sorry, we're booked in the restaurant on Saturday 9 January so the set lunch can't go ahead.", sent), null)
+
+  const at = "2026-12-28T00:00:00.000Z"
+  assert.equal(readBookingTasks(["Cancel the 12pm booking on 9 January and rebook at 1pm on the set lunch for 6."], at), null, "a move: not a cancel")
+  assert.equal(readBookingTasks(["Make sure the Sunday 9 May booking shows 12 guests on the set lunch."], at)?.kind, "booked")
+  assert.equal(readBookingTasks(["They may want the set lunch on the Sunday 9 May booking."], at), null)
+
+  const task = withTaskSetMenus([], [{ thread: "t-task", processedIso: at, tasks: ["Make sure the Saturday 9 January 12pm booking shows 14 guests on the Set Lunch."] }])[0]
+  const matched = resolveMailSetMenu(task, nbi({ date: "2027-01-09", time: "12:00:00", pax: 14, emailHash: null }))
+  const line = setMenuPastryLine(matched, "2026-12-28T07:00:00+10:00")!
+  assert.deepEqual(planSetMenuLines([resolveMailSetMenu(task, null)], [line], new Set(), "2026-12-28", "2026-12-28T07:00:00+10:00"), [], "lost its match for now: the line holds")
+})

@@ -391,6 +391,8 @@ export function planSetMenuLines(rows: readonly (NbiBookingIn | SetMenuBooking)[
     }
     // Staff's say wins, and a day gone by is not rewritten (nor moved onto one).
     if (was.source === "Manual" || was.staffStatus || was.date < today || (line.date < today && line.status !== "cancelled")) continue
+    // Not firm (an Inbox to-do that lost its Now Book It match for now): the line stays as it is.
+    if (!b.firm) continue
     const patch: Partial<PastryLine> = {}
     // A cancel only cancels: the line keeps its own words (a set brunch stays a set brunch).
     const fields = line.status === "cancelled" ? (["status"] as const) : SET_MENU_FIELDS

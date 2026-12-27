@@ -103,7 +103,7 @@ const OFFERING = /\?|\b(?:let\s+(?:us|me)\s+know|just\s+reply|reply\s+with|once\
 
 /** A sentence that says no to the set menu, or looks back: "fully booked", "isn't running", "only for groups of 10", "you were booked in". */
 const DECLINED =
-  /\b(?:can(?:'|\u2019)?t|cannot|can\s+not|unable|(?:isn|aren|wasn)(?:'|\u2019)?t\s+running|not\s+running|no\s+longer|only\s+(?:for|available|runs?|on)|fully\s+booked|booked\s+out|unfortunately|sorry|not\s+available|unavailable|were\s+booked|was\s+booked|had\s+booked)\b/i
+  /\b(?:can(?:'|\u2019)?t(?!\s+wait)|cannot(?!\s+wait)|can\s+not(?!\s+wait)|unable|(?:isn|aren|wasn)(?:'|\u2019)?t\s+running|not\s+running|no\s+longer|only\s+(?:for|available|runs?|on)|fully\s+booked|booked\s+out|unfortunately|sorry(?!\s+(?:for|about)\s+(?:the|my|our)\s+(?:slow|late|delayed)?\s*(?:reply|response|delay|wait))|not\s+available|unavailable|were\s+booked|was\s+booked|had\s+booked)\b/i
 
 const CANCELLED =
   /\b(?:(?:i|we)(?:\s+have|'ve|\u2019ve)\s+(?:now\s+)?cancel(?:l)?ed|cancel(?:l)?ed\s+(?:your|the|this)\s+(?:booking|reservation|table)|(?:booking|reservation|table)\s+(?:is|has\s+been|was)\s+(?:now\s+)?cancel(?:l)?ed)\b/i
@@ -250,7 +250,7 @@ export function readBookingTasks(tasks: readonly string[], processedIso: string)
     if (!t) continue
     const mention = MENTION.exec(t)
     if (/^(?:cancel|remove|delete)\b/i.test(t)) {
-      if ((mention || /\bbooking\b/i.test(t)) && !/\b(?:duplicate|double|extra|second|hold\s+only|if\s+one\s+was)\b/i.test(t)) cancelled = true
+      if ((mention || /\bbooking\b/i.test(t)) && !/\b(?:duplicate|double|extra|second|hold\s+only|if\s+one\s+was|re-?book\w*|move\w*|chang\w*|instead|swap\w*|replac\w*)\b/i.test(t)) cancelled = true
       continue
     }
     if (!mention || DENIED.test(t) || DECLINED.test(t) || TASK_UNSURE.test(t) || !/\bbooking\b/i.test(t)) continue
@@ -263,7 +263,7 @@ export function readBookingTasks(tasks: readonly string[], processedIso: string)
 }
 
 /** A to-do that is not settled yet: asks, checks, ifs, pending, offers. */
-const TASK_UNSURE = /\?|\b(?:ask|asks|check|confirm|confirms|confirming|confirmation|whether|if|pending|once|offer|suggest|enquir\w*|unless|might|maybe|may)\b/i
+const TASK_UNSURE = /\?|\b(?:ask|asks|check|confirm|confirms|confirming|confirmation|whether|if|pending|once|offer|suggest|enquir\w*|unless|might|maybe)\b|\bmay\b(?!\s+\d)(?<!\d(?:st|nd|rd|th)?\s+may)/i
 
 /** "(Jo Bloggs)" or "for Jo Bloggs" in a task. */
 export function nameInTask(task: string): string | null {
