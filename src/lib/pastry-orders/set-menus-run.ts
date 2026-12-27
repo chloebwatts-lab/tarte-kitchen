@@ -16,7 +16,7 @@
 import { db } from "@/lib/db"
 import type { PastryOrder } from "@/generated/prisma/client"
 import { readBookingsByRef, readSetMenuBookings } from "@/lib/set-menus/data"
-import { SET_MENU_BY, SET_MENU_ORDER_PREFIX, planSetMenuLines } from "@/lib/set-menus/rules"
+import { SET_MENU_BY, SET_MENU_ORDER_PREFIX, planSetMenuLines, scanLineIsSetMenuPastry, setMenuOrder } from "@/lib/set-menus/rules"
 import { addDays, brisbaneDay, brisbaneIso, logId, type PastryLine } from "./shared"
 
 /** How far ahead bookings are brought in. */
@@ -43,7 +43,12 @@ export async function syncSetMenuPastry(opts: { dryRun?: boolean; now?: Date } =
   const found = await readSetMenuBookings(today, addDays(today, SET_MENU_AHEAD_DAYS))
   // Our own lines still to come: their bookings are read too, so one that was
   // moved, or no longer says set lunch, updates or cancels the line.
-  const mine = (await db.pastryOrder.findMany({ where: { order: { startsWith: SET_MENU_ORDER_PREFIX }, date: { gte: today } } })).map(toLine)
+  // (and the lines of the bookings found, whatever their day, so none is made twice).
+  const mine = (
+    await db.pastryOrder.findMany({
+      where: { order: { startsWith: SET_MENU_ORDER_PREFIX }, OR: [{ date: { gte: today } }, { order: { in: found.map((r) => setMenuOrder(r.ref)) } }] },
+    })
+  ).map(toLine)
   const have = new Set(found.map((r) => r.ref))
   const missing = [...new Set(mine.map((l) => l.order.slice(SET_MENU_ORDER_PREFIX.length)).filter((ref) => ref && !have.has(ref)))]
   const rows = [...found, ...(await readBookingsByRef(missing))]
@@ -51,8 +56,8 @@ export async function syncSetMenuPastry(opts: { dryRun?: boolean; now?: Date } =
   if (!rows.length) return report
 
   const refs = [...new Set(rows.map((r) => r.ref))]
-  const scan = await db.pastryOrder.findMany({ where: { order: { in: refs.map((r) => `NBI-${r}`) } }, select: { order: true } })
-  const actions = planSetMenuLines(rows, mine, new Set(scan.map((s) => s.order)), today, nowIso)
+  const scan = await db.pastryOrder.findMany({ where: { order: { in: refs.map((r) => `NBI-${r}`) }, status: { not: "cancelled" } }, select: { order: true, item: true } })
+  const actions = planSetMenuLines(rows, mine, new Set(scan.filter((s) => scanLineIsSetMenuPastry(s.item)).map((s) => s.order)), today, nowIso)
   if (!actions.length) return report
 
   let tick = 0
@@ -65,9 +70,9 @@ export async function syncSetMenuPastry(opts: { dryRun?: boolean; now?: Date } =
 
   for (const a of actions) {
     if (a.kind === "add") {
-      report.details.push(`${a.line.order}: ${opts.dryRun ? "would add" : "added"} ${a.line.qty} on ${a.line.date}`)
       if (opts.dryRun) {
         report.added++
+        report.details.push(`${a.line.order}: would add ${a.line.qty} on ${a.line.date}`)
         continue
       }
       // An id a second run just made is left alone.
@@ -77,11 +82,12 @@ export async function syncSetMenuPastry(opts: { dryRun?: boolean; now?: Date } =
       )
       if (!made) continue
       report.added++
+      report.details.push(`${a.line.order}: added ${a.line.qty} on ${a.line.date}`)
       await log(a.line.order, a.line.customer, "Added", a.detail)
       continue
     }
-    report.details.push(`${a.order}: ${opts.dryRun ? "would update" : "updated"} (${a.detail})`)
     if (opts.dryRun) {
+      report.details.push(`${a.order}: would update (${a.detail})`)
       if (a.cancelled) report.cancelled++
       else report.updated++
       continue
@@ -89,6 +95,7 @@ export async function syncSetMenuPastry(opts: { dryRun?: boolean; now?: Date } =
     // Only while staff have not taken the line out themselves in the meantime.
     const r = await db.pastryOrder.updateMany({ where: { id: a.id, staffStatus: "", NOT: { source: "Manual" } }, data: a.patch })
     if (!r.count) continue
+    report.details.push(`${a.order}: updated (${a.detail})`)
     if (a.cancelled) report.cancelled++
     else report.updated++
     await log(a.order, a.customer, a.cancelled ? "Cancelled" : a.restored ? "Restored" : "Changed", a.detail)

@@ -50,7 +50,10 @@ export interface NbiBookingIn {
 }
 
 const MENTION = /\bset[\s-]*(lunch|brunch)(?:es)?\b|\b(lunch|brunch)\s+set[\s-]*menus?\b/gi
-const DENIED = /\b(?:no|not|without|instead\s+of|rather\s+than|(?:do|does|did)\s*n[o']?t\s+want|don'?t\s+need)\s+(?:the\s+|a\s+|any\s+)?set[\s-]*(?:lunch|brunch)(?:es)?\b/gi
+const DENIED =
+  /\b(?:no(?:\s+to)?|not(?:\s+(?:doing|having|getting|booking))?|without|instead\s+of|rather\s+than|cancel(?:l?ed|s)?|changed?\s+from|(?:do|does|did)\s*(?:n[o'\u2019]?t|not)\s+(?:want|need)|don[\u2019']?t\s+(?:want|need))\s+(?:the\s+|a\s+|any\s+|our\s+)?set[\s-]*(?:lunch|brunch)(?:es)?\b/gi
+/** A question that is really an ask: "Can we please have the set lunch?" */
+const ASKING = /\bplease\b|^\s*(?:can|could|may)\s+(?:we|i)\s+(?:\w+\s+)?(?:have|get|book|do|pre-?order)\b/i
 
 /** The text with "no set lunch" and the like taken out. */
 function withoutDenials(text: string): string {
@@ -66,7 +69,7 @@ function sentences(text: string): string[] {
 function menuIn(text: string | null | undefined, allowQuestions: boolean): SetMenu | null {
   if (!text) return null
   for (const s of sentences(withoutDenials(text))) {
-    if (!allowQuestions && /\?\s*$/.test(s)) continue
+    if (!allowQuestions && /\?\s*$/.test(s) && !ASKING.test(s)) continue
     MENTION.lastIndex = 0
     const m = MENTION.exec(s)
     if (m) return (m[1] ?? m[2]).toLowerCase() === "brunch" ? "brunch" : "lunch"
@@ -92,11 +95,17 @@ export function venueOf(b: Pick<NbiBookingIn, "service" | "seat">): SetMenuVenue
   return "BEACH_HOUSE"
 }
 
-/** No phone numbers or emails leave this database, even inside a note. */
+const DATE_RE = /\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\b/g
+
+/** No phone numbers or emails leave this database, even inside a note. Dates (2026-12-26, 26/12/2026) stay. */
 export function scrubContact(text: string): string {
+  const dates: string[] = []
   return text
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(DATE_RE, (d) => `\u0000${dates.push(d) - 1}\u0000`)
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "(email taken out)")
-    .replace(/(?:\+?\d[\s()-]*){8,}\d/g, "(number taken out)")
+    .replace(/\+?\d(?:[\s().-]*\d){7,}/g, "(number taken out)")
+    .replace(/\u0000(\d+)\u0000/g, (_, i: string) => dates[Number(i)])
 }
 
 /** Display text without long dashes (house rule), one line. */
@@ -183,6 +192,15 @@ export function setMenuFeedItems(rows: readonly NbiBookingIn[], from: string, to
 
 /** Who the activity log says added it. */
 export const SET_MENU_BY = "Now Book It"
+/**
+ * A line Shawna's inbox scan made for the same booking (NBI-<ref>) stops a
+ * set menu line only when it is already the set menu pastries; a cake asked
+ * for in the booking's notes is something else and both stay.
+ */
+export function scanLineIsSetMenuPastry(item: string): boolean {
+  return /assort|pastr|set[\s-]*(?:lunch|brunch)|set\s*menu/i.test(item) && !/\bcake\b/i.test(item)
+}
+
 /** The order number prefix for these lines (Shawna's scan uses NBI-<ref> for its own). */
 export const SET_MENU_ORDER_PREFIX = "NBISET-"
 /** One line per booking. */
@@ -264,9 +282,9 @@ const dayWords = (iso: string): string => {
 
 /**
  * What to do in Pastry Orders for these bookings (from today on), given the
- * set menu lines already there (`existing`) and every order number Shawna's
- * scan already holds for a booking (`scanOrders`, NBI-<ref>): a booking the
- * scan already put in Pastry Orders is never added twice. A new set menu is
+ * set menu lines already there (`existing`) and the order numbers Shawna's
+ * scan already holds as set menu pastries (`scanOrders`, NBI-<ref>, see
+ * scanLineIsSetMenuPastry): those pastries are never added twice. A new set menu is
  * added; a change of day, time, guests or notes updates our own line; a
  * cancel marks it cancelled (never deleted); a line staff took out
  * themselves (cancelled, refunded, duplicate in Staff tools) is left alone.
@@ -286,10 +304,12 @@ export function planSetMenuLines(rows: readonly NbiBookingIn[], existing: readon
       out.push({ kind: "add", line, detail: `${line.customer.split(":")[0]} for ${line.qty} guest${line.qty === 1 ? "" : "s"}, ${dayWords(line.date)}: ${line.qty} assorted pastr${line.qty === 1 ? "y" : "ies"}` })
       continue
     }
-    // Staff's say wins, and a day gone by is not rewritten.
-    if (was.source === "Manual" || was.staffStatus || was.date < today) continue
+    // Staff's say wins, and a day gone by is not rewritten (nor moved onto one).
+    if (was.source === "Manual" || was.staffStatus || was.date < today || line.date < today) continue
     const patch: Partial<PastryLine> = {}
-    for (const k of SET_MENU_FIELDS) if (was[k] !== line[k]) (patch as Record<string, unknown>)[k] = line[k]
+    // A cancel only cancels: the line keeps its own words (a set brunch stays a set brunch).
+    const fields = line.status === "cancelled" ? (["status"] as const) : SET_MENU_FIELDS
+    for (const k of fields) if (was[k] !== line[k]) (patch as Record<string, unknown>)[k] = line[k]
     if (!Object.keys(patch).length) continue
     patch.updatedAt = nowIso
     const cancelled = was.status !== "cancelled" && line.status === "cancelled"
@@ -302,7 +322,7 @@ export function planSetMenuLines(rows: readonly NbiBookingIn[], existing: readon
       kind: "update",
       id: line.id,
       order: line.order,
-      customer: line.customer,
+      customer: patch.customer ?? was.customer,
       patch,
       cancelled,
       restored,

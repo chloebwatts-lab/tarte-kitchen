@@ -7,6 +7,7 @@ import {
   isSetMenuOrder,
   minutesOf,
   planSetMenuLines,
+  scanLineIsSetMenuPastry,
   scrubContact,
   setMenuFeedItems,
   setMenuOf,
@@ -192,4 +193,42 @@ test("pastry plan: changes and cancels follow the booking; staff's own say and p
   assert.deepEqual(planSetMenuLines([{ ...lunch, pax: 6 }], [{ ...was, staffStatus: "cancelled" }], new Set(), today, NOW_ISO), [])
   assert.deepEqual(planSetMenuLines([{ ...lunch, pax: 6 }], [{ ...was, source: "Manual" }], new Set(), today, NOW_ISO), [])
   assert.deepEqual(planSetMenuLines([{ ...lunch, pax: 6 }], [was], new Set(), "2026-12-27", NOW_ISO), [], "a day gone by is not rewritten")
+})
+
+test("set menu: iPhone apostrophes, changed or cancelled set menus, and polite asks", () => {
+  const n = (notes: string) => setMenuOf({ service: "Restaurant - Currumbin", notes, tags: null })
+  assert.equal(n("We don\u2019t want the set brunch"), null)
+  assert.equal(n("We are not doing the set lunch, a la carte instead"), null)
+  assert.equal(n("Cancelled set lunch, ordering off the menu"), null)
+  assert.equal(n("Changed from set lunch to a la carte"), null)
+  assert.equal(n("No to the set lunch thanks"), null)
+  assert.equal(n("Can we please have the set lunch?"), "lunch")
+  assert.equal(n("Could we book the set brunch for everyone?"), "brunch")
+  assert.equal(n("Is the set lunch available on Sundays?"), null)
+})
+
+test("contact scrub: dots, eight digit numbers and long dashes go; dates and times stay", () => {
+  assert.equal(scrubContact("Mob 0412.345.678"), "Mob (number taken out)")
+  assert.equal(scrubContact("Home 5555 1234"), "Home (number taken out)")
+  assert.equal(scrubContact("Call 0412\u2013345\u2013678"), "Call (number taken out)")
+  assert.equal(scrubContact("Arriving 2026-12-26 13:00 for 4"), "Arriving 2026-12-26 13:00 for 4")
+  assert.equal(scrubContact("Booked 26.12.2026, 12 people"), "Booked 26.12.2026, 12 people")
+})
+
+test("pastry plan: a cancel keeps the line's own words; a booking moved onto a day gone by is left", () => {
+  const today = "2026-12-26"
+  const was = setMenuPastryLine(brunch, "2026-12-20T09:00:00+10:00")!
+  const [gone] = planSetMenuLines([{ ...brunch, tags: "Birthday" }], [was], new Set(), today, NOW_ISO)
+  assert.equal(gone.kind, "update")
+  if (gone.kind !== "update") return
+  assert.deepEqual(Object.keys(gone.patch).sort(), ["status", "updatedAt"])
+  assert.equal(gone.customer, "Set brunch: Sam Example")
+  assert.deepEqual(planSetMenuLines([{ ...brunch, date: "2026-12-24" }], [was], new Set(), today, NOW_ISO), [])
+})
+
+test("pastry plan: only the scan's own set menu pastries stop a line, never its cake requests", () => {
+  assert.equal(scanLineIsSetMenuPastry("Assorted Tarte pastries (one each for 12 guests)"), true)
+  assert.equal(scanLineIsSetMenuPastry("Set lunch dessert pastries x4"), true)
+  assert.equal(scanLineIsSetMenuPastry("Celebration cake request (chocolate, not confirmed)"), false)
+  assert.equal(scanLineIsSetMenuPastry("Pastry order (cake to be confirmed)"), false)
 })
