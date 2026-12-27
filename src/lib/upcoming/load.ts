@@ -1,6 +1,6 @@
 /** Set lunches and brunches booked in Now Book It, as feed items (Shawna, 26 Dec 2026). */
 export async function readSetMenus(range: FeedRange): Promise<FeedItem[]> {
-  return setMenuFeedItems(await readSetMenuBookings(range.from, range.to), range.from, range.to)
+  return setMenuFeedItems(await loadSetMenuBookings(range.from, range.to), range.from, range.to)
 }
 
 /**
@@ -14,7 +14,7 @@ import { CAKE_ORDERS_RETIRED } from "@/lib/cakes/shared"
 import { Prisma } from "@/generated/prisma/client"
 import { getTeamCalendarEvents } from "@/lib/functions/calendar"
 import { pastryFeedRows, type PastryFeedRow, type PastryLine } from "@/lib/pastry-orders/shared"
-import { readSetMenuBookings } from "@/lib/set-menus/data"
+import { loadSetMenuBookings } from "@/lib/set-menus/data"
 import { setMenuFeedItems } from "@/lib/set-menus/rules"
 import { buildFeed, type CakeRowIn, type FeedItem, type FeedRange, type InvoiceRowIn } from "./merge"
 

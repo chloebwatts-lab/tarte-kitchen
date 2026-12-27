@@ -1,0 +1,255 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import {
+  applyReply,
+  dayIn,
+  emptyStore,
+  guestOf,
+  guestsIn,
+  matchNbi,
+  nameInTask,
+  readBookingTasks,
+  withTaskSetMenus,
+  ownText,
+  parseStore,
+  pruneStore,
+  readSetMenuReply,
+  resolveMailSetMenu,
+  timeIn,
+  type MailSetMenu,
+} from "./mail"
+import { mergeSetMenus, planSetMenuLines, setMenuFeedItems, setMenuPastryLine, type NbiBookingIn } from "./rules"
+import { setMenusNotFunctions, type FeedItem } from "@/lib/upcoming/merge"
+
+// Made-up guests only: this repo is public.
+const SENT = "2026-12-22T06:19:00Z" // Tue 22 Dec, 4:19pm Brisbane
+
+test("hello@ reply: Shawna's Boxing Day example books a set lunch for 4 at 1pm", () => {
+  const body = [
+    "Hi Jo,",
+    "",
+    "Yes, we got it, thanks so much for following up! We'll get the four of you booked in for 1pm on Boxing Day, Saturday 26 December, with the set lunch",
+    "and bottomless mimosas. We'll also let the team know it's a family reunion.",
+    "",
+    "The bottomless mimosas run for 75 minutes.",
+    "",
+    "On Tue, 22 Dec 2026 at 7:21 am, Jo Bloggs <jo@example.com>",
+    "wrote:",
+    "> Can we go ahead with 1pm- 3pm on Boxing Day for all four of us, with the $65 set lunch?",
+  ].join("\n")
+  const r = readSetMenuReply(body, SENT)
+  assert.equal(r?.kind, "booked")
+  if (r?.kind !== "booked") return
+  assert.deepEqual([r.menu, r.date, r.startMinutes, r.pax, r.venue, r.space], ["lunch", "2026-12-26", 780, 4, "BEACH_HOUSE", null])
+  assert.match(r.sentence, /booked in for 1pm on Boxing Day/)
+})
+
+test("hello@ reply: the ways the team books a set menu", () => {
+  const book = (s: string, sent = "2026-10-22T01:46:00Z") => readSetMenuReply(s, sent)
+  const a = book("I am pleased to confirm you are all booked in for 13 people with the set lunch for Saturday the 24th of October at 12:00pm.")
+  assert.deepEqual(a?.kind === "booked" && [a.menu, a.date, a.startMinutes, a.pax], ["lunch", "2026-10-24", 720, 13])
+  const b = book("Hey Sam,\n\nPerfect \u2013 we'll lock in 1:30pm on Saturday 5th December for 18 guests on the Set Lunch at $65pp.", "2026-10-14T02:46:00Z")
+  assert.deepEqual(b?.kind === "booked" && [b.date, b.startMinutes, b.pax], ["2026-12-05", 810, 18])
+  assert.doesNotMatch(b?.kind === "booked" ? b.sentence : "", /[\u2013\u2014]/)
+  const c = book("Thanks for confirming - 21 adults and 3 high chairs all noted for Saturday 10 October at 12pm on the $65pp set lunch.", "2026-10-06T00:17:00Z")
+  assert.deepEqual(c?.kind === "booked" && [c.date, c.startMinutes, c.pax], ["2026-10-10", 720, 21])
+  const d = book("Lovely, you're all booked in for the Set Brunch in the Tea Garden on Sunday 10 January at 9am for 16 guests.", "2026-12-09T05:11:00Z")
+  assert.deepEqual(d?.kind === "booked" && [d.menu, d.date, d.startMinutes, d.pax, d.venue, d.space], ["brunch", "2027-01-10", 540, 16, "TEA_GARDEN", "Tea Garden"])
+  // Day in one sentence, the set menu in the next.
+  const e = book("We have you down for Friday 8 January at 11.30am for six people. We've booked you in on the set brunch too.", "2026-12-28T00:00:00Z")
+  assert.deepEqual(e?.kind === "booked" && [e.menu, e.date, e.startMinutes, e.pax], ["brunch", "2027-01-08", 690, 6])
+})
+
+test("hello@ reply: offers, questions, quotes and denials book nothing", () => {
+  const none = (s: string) => assert.equal(readSetMenuReply(s, SENT), null, s)
+  none("Our private room, The Hideout, is already booked that day, but we would love to host you in the Tea Garden instead with one of these set options: - Set Brunch in the Tea Garden $50pp - Set Lunch in the Tea Garden $60pp.")
+  none("Given the 8:30am start, the Set Brunch is likely the right fit - but let us know which suits and we'll get it all noted down.")
+  none("Would you like us to book you in for the set lunch on Saturday 9 January?")
+  none("We have availability for the set lunch on Saturday 9 January at 1pm, just reply with your numbers and we'll get you booked in.")
+  none("Thanks so much!\n\nOn Mon, 21 Dec 2026 at 9:00 am, Sam Example <sam@example.com> wrote:\n> We're booked in for the set lunch on 26 December at 1pm for 4.")
+  none("No worries, we've booked you in for Saturday 9 January at 1pm without the set lunch, ordering from the menu on the day.")
+  none("You're booked in for the set lunch, see you soon.") // no day named anywhere
+})
+
+test("hello@ reply: a cancel", () => {
+  assert.deepEqual(readSetMenuReply("No worries at all, I've cancelled your booking for Saturday. Hope to see you another time.", SENT), { kind: "cancelled" })
+  assert.equal(readSetMenuReply("Bookings can be cancelled up to 24 hours before without a charge.", SENT), null)
+})
+
+test("days, times and guests", () => {
+  assert.equal(dayIn("Saturday 9 January", "2026-12-20"), "2027-01-09", "next January")
+  assert.equal(dayIn("Saturday 19 December", "2026-12-22"), "2026-12-19", "a late reply about the weekend just gone")
+  assert.equal(dayIn("December 31st", "2026-12-01"), "2026-12-31")
+  assert.equal(dayIn("on 9/1/2027", "2026-12-01"), "2027-01-09")
+  assert.equal(dayIn("New Year's Day", "2026-12-20"), "2027-01-01")
+  assert.equal(dayIn("31 February", "2026-12-20"), null)
+  assert.equal(dayIn("next week", "2026-12-20"), null)
+  assert.equal(timeIn("at 12pm"), 720)
+  assert.equal(timeIn("at 12am"), 0)
+  assert.equal(timeIn("from 9.30am"), 570)
+  assert.equal(timeIn("at midday"), 720)
+  assert.equal(timeIn("for 75 minutes"), null)
+  assert.equal(guestsIn("the twelve of you"), 12)
+  assert.equal(guestsIn("a table for 8"), 8)
+  assert.equal(guestsIn("21 adults and 3 high chairs"), 21)
+  assert.equal(guestsIn("the bottomless mimosas run for 75 minutes"), null)
+})
+
+test("own words only: quoted and forwarded text is cut off", () => {
+  const t = ownText("Thanks!\n\n-----Original Message-----\nFrom: someone\n\nbooked in for the set lunch")
+  assert.equal(t, "Thanks!")
+  assert.equal(ownText("Line one\nwraps here.\n\n> quoted\nNext para."), "Line one wraps here.\nNext para.")
+})
+
+test("the guest is the first address that is not ours", () => {
+  assert.deepEqual(guestOf('"Jo Bloggs" <Jo.Bloggs@Example.com>, hello@tarte.com.au'), { email: "jo.bloggs@example.com", name: "Jo Bloggs" })
+  assert.deepEqual(guestOf("hello@tarte.com.au, sam@example.com"), { email: "sam@example.com", name: null })
+  assert.equal(guestOf("Shawna <shawna@tarte.com.au>"), null)
+  assert.equal(guestOf(""), null)
+})
+
+const rec: MailSetMenu = {
+  thread: "18f0a1b2c3d4e5f6",
+  msg: "18f0a1b2c3d4e5f7",
+  sentAt: "2026-12-22T06:19:00.000Z",
+  menu: "lunch",
+  date: "2026-12-26",
+  startMinutes: 780,
+  pax: 4,
+  name: "Jo Bloggs",
+  venue: "BEACH_HOUSE",
+  space: null,
+  emailHash: "abc123",
+  sentence: "We'll get the four of you booked in for 1pm on Boxing Day, Saturday 26 December, with the set lunch and bottomless mimosas.",
+  cancelledAt: null,
+}
+const nbi = (over: Partial<NbiBookingIn & { emailHash: string | null }>): NbiBookingIn & { emailHash: string | null } => ({
+  ref: "60000001",
+  date: "2026-12-26",
+  time: "13:30:00",
+  service: "Restaurant - Currumbin",
+  pax: 5,
+  firstName: "Jo",
+  lastName: "Bloggs",
+  notes: null,
+  tags: null,
+  status: "Confirmed",
+  seat: "Main Dining Room",
+  emailHash: "abc123",
+  ...over,
+})
+
+test("matching to Now Book It: the same address nearest the day, else the surname on the day; never a high tea", () => {
+  assert.equal(matchNbi(rec, [nbi({ ref: "1", date: "2026-12-30" }), nbi({ ref: "2" })])?.ref, "2")
+  assert.equal(matchNbi(rec, [nbi({ ref: "1", date: "2027-01-10" })]), null, "more than a week away")
+  assert.equal(matchNbi(rec, [nbi({ ref: "3", emailHash: null })])?.ref, "3", "by surname on the day")
+  assert.equal(matchNbi(rec, [nbi({ ref: "4", emailHash: null, lastName: "Example" })]), null)
+  assert.equal(matchNbi(rec, [nbi({ ref: "5", service: "Tea Garden High Tea" })]), null)
+  assert.equal(matchNbi(rec, [nbi({ ref: "6", emailHash: null, pax: 4 }), nbi({ ref: "7", emailHash: null, pax: 2 })])?.ref, "6", "two of the surname: the one with the guests")
+  // No name to go on (a booking task): the one booking of that size at that time.
+  const task = { ...rec, name: "hello@ booking", emailHash: null, pax: 16, startMinutes: 540, date: "2027-01-10" }
+  const shape = (over: Partial<NbiBookingIn & { emailHash: string | null }>) => nbi({ emailHash: null, lastName: "Sample", date: "2027-01-10", time: "09:15:00", pax: 15, ...over })
+  assert.equal(matchNbi(task, [shape({ ref: "8" }), shape({ ref: "9", pax: 4 })])?.ref, "8")
+  assert.equal(matchNbi(task, [shape({ ref: "8" }), shape({ ref: "10", pax: 16 })]), null, "two that fit: neither")
+  assert.equal(matchNbi(task, [shape({ ref: "8", time: "11:00:00" })]), null, "too far from 9am")
+  assert.equal(matchNbi(task, [shape({ ref: "8", status: "Cancelled" })]), null)
+  // A named guest of 12: the one table of 12 at that time even under another surname.
+  assert.equal(matchNbi({ ...rec, pax: 12 }, [nbi({ ref: "11", emailHash: null, lastName: "Example", pax: 12 })])?.ref, "11")
+})
+
+test("booking tasks: a set menu noted on a booking counts, a cancel cancels, a reply wins", () => {
+  const at = "2026-12-09T05:11:00.000Z"
+  const r = readBookingTasks(["Make sure the Sunday 10 January 2027, 9am Tea Garden booking shows 16 guests on the Set Brunch.", "Note the baby shower on the booking."], at)
+  assert.deepEqual(r?.kind === "booked" && [r.menu, r.date, r.startMinutes, r.pax, r.venue], ["brunch", "2027-01-10", 540, 16, "TEA_GARDEN"])
+  const r2 = readBookingTasks(["Note Set Lunch $69pp for 12 guests on the Tue 22 Dec 1pm booking (Sam Example), pending her confirmation."], "2026-12-21T23:36:00.000Z")
+  assert.deepEqual(r2?.kind === "booked" && [r2.menu, r2.date, r2.startMinutes, r2.pax], ["lunch", "2026-12-22", 780, 12])
+  assert.deepEqual(readBookingTasks(["Cancel any booking or hold entered for Sam Example (about 25 guests, set brunch) on Thu 19/11 at 11am, if one was made."], at), { kind: "cancelled" })
+  assert.equal(readBookingTasks(["Ask whether they want the set lunch on Saturday 9 January."], at), null, "not about a booking")
+  assert.equal(readBookingTasks(["Note on the Saturday 9 January booking: no set lunch, a la carte."], at), null)
+  assert.equal(nameInTask("Note Set Lunch for 12 guests on the Tue 22 Dec 1pm booking (Sam Example), pending."), "Sam Example")
+  assert.equal(nameInTask("Make sure the booking shows 16 guests"), null)
+
+  const merged = withTaskSetMenus([rec], [
+    { thread: "t-task", processedIso: at, tasks: ["Note Set Lunch $69pp for 12 guests on the Tue 22 Dec 1pm booking (Sam Example)."] },
+    { thread: rec.thread, processedIso: "2026-12-25T00:00:00.000Z", tasks: ["Make sure the Saturday 2 January booking shows 6 guests on the Set Brunch."] },
+  ])
+  assert.deepEqual(merged.map((m) => [m.thread, m.menu, m.date, m.name]), [
+    [rec.thread, "lunch", "2026-12-26", "Jo Bloggs"],
+    ["t-task", "lunch", "2026-12-22", "Sam Example"],
+  ])
+  const cancelled = withTaskSetMenus([rec], [{ thread: rec.thread, processedIso: "2026-12-24T00:00:00.000Z", tasks: ["Cancel the Boxing Day booking for 4."] }])
+  assert.equal(cancelled[0].cancelledAt, "2026-12-24T00:00:00.000Z")
+  const before = withTaskSetMenus([rec], [{ thread: rec.thread, processedIso: "2026-12-20T00:00:00.000Z", tasks: ["Cancel the Boxing Day booking for 4."] }])
+  assert.equal(before[0].cancelledAt, null, "a cancel before the reply that booked it")
+})
+
+test("resolved: Now Book It gives the time, guests and status; without it the email stands and says so", () => {
+  const m = resolveMailSetMenu(rec, nbi({}))
+  assert.deepEqual([m.feedId, m.nbiRef, m.date, m.startMinutes, m.pax, m.live, m.source, m.space], ["mail:18f0a1b2c3d4e5f6", "60000001", "2026-12-26", 810, 5, true, "hello_email", "Main Dining Room"])
+  assert.match(m.notes ?? "", /^Set lunch agreed by email on hello@\./)
+  assert.equal(resolveMailSetMenu(rec, nbi({ status: "Cancelled" })).live, false)
+  assert.equal(resolveMailSetMenu({ ...rec, cancelledAt: "2026-12-24T00:00:00.000Z" }, nbi({})).live, false)
+  const alone = resolveMailSetMenu(rec, null)
+  assert.deepEqual([alone.nbiRef, alone.date, alone.startMinutes, alone.pax, alone.name, alone.live], [null, "2026-12-26", 780, 4, "Jo Bloggs", true])
+  assert.match(alone.notes ?? "", /Not found in Now Book It yet/)
+
+  const [item] = setMenuFeedItems([alone], "2026-12-26", "2026-12-26")
+  assert.deepEqual([item.id, item.kind, item.status, item.time, item.guests, item.source], ["mail:18f0a1b2c3d4e5f6", "set", "lunch", "1:00pm", 4, "hello_email"])
+  const line = setMenuPastryLine(alone, "2026-12-22T17:00:00+10:00")!
+  assert.deepEqual([line.id, line.qty, line.date, line.time, line.customer], ["NBISET-M18f0a1b2c3d4e5f6-1", 4, "2026-12-26", "13:00", "Set lunch: Jo Bloggs"])
+})
+
+test("one booking, one card: the email wins over the same booking's own note, and a function the same day wins over both", () => {
+  const noted = { ...nbi({}), notes: "set lunch x5" }
+  const merged = mergeSetMenus([noted], [resolveMailSetMenu(rec, nbi({}))])
+  assert.deepEqual(merged.map((b) => b.feedId), ["mail:18f0a1b2c3d4e5f6"])
+  assert.equal(mergeSetMenus([noted], []).length, 1)
+
+  const sets = setMenuFeedItems(merged, "2026-12-26", "2026-12-26") as FeedItem[]
+  const fn = { ...sets[0], id: "fn:TARTE-0001", kind: "function", title: "Bloggs family lunch", source: "invoice", status: "deposit_paid" } as FeedItem
+  assert.deepEqual(setMenusNotFunctions(sets, [fn]), [])
+  assert.equal(setMenusNotFunctions(sets, [{ ...fn, title: "Example baby shower" }]).length, 1)
+  assert.equal(setMenusNotFunctions(sets, [{ ...fn, venue: "BURLEIGH" }]).length, 1)
+  assert.equal(setMenusNotFunctions([{ ...sets[0], title: "hello@ booking" }], [{ ...fn, title: "Booking for the hello team" }]).length, 1, "a stand in name names no one")
+})
+
+test("pastry plan: a set menu booked by email is added once, and a cancel by email cancels it", () => {
+  const today = "2026-12-23"
+  const nowIso = "2026-12-23T07:00:00+10:00"
+  const alone = resolveMailSetMenu(rec, null)
+  const [add] = planSetMenuLines([alone], [], new Set(), today, nowIso)
+  assert.equal(add.kind, "add")
+  const was = setMenuPastryLine(alone, nowIso)!
+  assert.deepEqual(planSetMenuLines([alone], [was], new Set(), today, nowIso), [])
+  const [gone] = planSetMenuLines([resolveMailSetMenu({ ...rec, cancelledAt: "2026-12-23T01:00:00.000Z" }, null)], [was], new Set(), today, nowIso)
+  assert.equal(gone.kind === "update" && gone.cancelled, true)
+  // Found in Now Book It later: the same line, now at Now Book It's time and guests.
+  const [moved] = planSetMenuLines([resolveMailSetMenu(rec, nbi({}))], [was], new Set(), today, nowIso)
+  assert.deepEqual(moved.kind === "update" && [moved.patch.qty, moved.patch.time], [5, "13:30"])
+})
+
+test("store: later replies win, a cancel only after its booking, a new booking lifts a cancel; old days let go", () => {
+  const s = emptyStore()
+  const guest = { name: "Jo Bloggs", emailHash: "abc123" }
+  const booked = readSetMenuReply("We'll get the four of you booked in for 1pm on Saturday 26 December with the set lunch.", "2026-12-20T00:00:00Z")
+  const moved = readSetMenuReply("All updated, you're booked in for 12pm on Sunday 27 December with the set lunch.", "2026-12-21T00:00:00Z")
+  assert.equal(applyReply(s, { id: "m2", thread: "t1", sentIso: "2026-12-21T00:00:00.000Z", guest }, moved), "booked")
+  assert.equal(applyReply(s, { id: "m1", thread: "t1", sentIso: "2026-12-20T00:00:00.000Z", guest }, booked), null, "an older reply does not undo the move")
+  assert.deepEqual([s.threads.t1.date, s.threads.t1.startMinutes], ["2026-12-27", 720])
+  assert.equal(applyReply(s, { id: "m0", thread: "t1", sentIso: "2026-12-19T00:00:00.000Z", guest }, { kind: "cancelled" }), null)
+  assert.equal(applyReply(s, { id: "m3", thread: "t1", sentIso: "2026-12-22T00:00:00.000Z", guest }, { kind: "cancelled" }), "cancelled")
+  assert.equal(s.threads.t1.cancelledAt, "2026-12-22T00:00:00.000Z")
+  applyReply(s, { id: "m4", thread: "t1", sentIso: "2026-12-23T00:00:00.000Z", guest }, moved)
+  assert.equal(s.threads.t1.cancelledAt, null)
+  assert.equal(applyReply(s, { id: "m5", thread: "t2", sentIso: "2026-12-23T00:00:00.000Z", guest }, null), null)
+  assert.deepEqual(Object.keys(s.seen).sort(), ["m0", "m1", "m2", "m3", "m4", "m5"])
+  assert.equal(applyReply(s, { id: "m6", thread: "t9", sentIso: "2026-12-23T00:00:00.000Z", guest: { name: null, emailHash: null } }, moved), "booked")
+  assert.equal(s.threads.t9.name, "hello@ booking")
+
+  const kept = pruneStore(s, "2027-01-20", Date.parse("2027-01-20T00:00:00Z"), 120)
+  assert.deepEqual(Object.keys(kept.threads), [])
+  assert.equal(Object.keys(kept.seen).length, 7, "replies inside the window stay read")
+  assert.deepEqual(parseStore(JSON.stringify(kept)), kept)
+  assert.deepEqual(parseStore("not json"), emptyStore())
+  assert.deepEqual(parseStore(null), emptyStore())
+})

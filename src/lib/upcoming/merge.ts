@@ -29,7 +29,7 @@ export type FeedVenue = "BEACH_HOUSE" | "TEA_GARDEN" | "BURLEIGH"
 export type FeedStatus = "booked" | "deposit_paid" | "paid" | "tbc" | "new" | "seen" | "ready" | "lunch" | "brunch"
 
 export interface FeedItem {
-  /** "fn:<TARTE invoice number>" | "cal:<google event id>" | "cake:<CakeOrder.id>" | "pastry:<order number>:<day>" | "nbi:<booking ref>" */
+  /** "fn:<TARTE invoice number>" | "cal:<google event id>" | "cake:<CakeOrder.id>" | "pastry:<order number>:<day>" | "nbi:<booking ref>" | "mail:<hello@ thread id>" */
   id: string
   /** "set": a set lunch or brunch from Now Book It, status "lunch" or "brunch". */
   kind: "function" | "cake" | "set"
@@ -45,7 +45,7 @@ export interface FeedItem {
   space: string | null
   status: FeedStatus
   notes: string | null
-  source: "invoice" | "calendar" | "cake_order" | "pastry_order" | "now_book_it"
+  source: "invoice" | "calendar" | "cake_order" | "pastry_order" | "now_book_it" | "hello_email"
   /** Invoice functions: was a matching hello@ calendar entry found. Calendar items true, cakes null. */
   onCalendar: boolean | null
   /** Invoice functions only: the invoice amount ex GST (invoice total / 1.1, catering is taxable), so Tarte Shifts can
@@ -520,5 +520,17 @@ export function buildFeed(input: {
     input.calendar !== null
   )
   const cakes = cakesNotInPastry(input.cakes, input.pastryOrderNumbers ?? [])
-  return sortFeed([...fns, ...cakeItems(cakes, input.range), ...pastryItems(input.pastry ?? []), ...(input.setMenus ?? [])])
+  return sortFeed([...fns, ...cakeItems(cakes, input.range), ...pastryItems(input.pastry ?? []), ...setMenusNotFunctions(input.setMenus ?? [], fns)])
+}
+
+/**
+ * A group set menu booked as a function (invoice or calendar) already shows
+ * as that function: the set menu card is left out when a function the same
+ * day at Currumbin names the same guest.
+ */
+export function setMenusNotFunctions(sets: FeedItem[], fns: FeedItem[]): FeedItem[] {
+  const site = (v: FeedVenue) => (v === "BURLEIGH" ? "B" : "C")
+  // A stand in name ("hello@ booking") names no one.
+  const named = (t: string) => !/^(?:hello@ booking|now book it booking)$/i.test(t.trim())
+  return sets.filter((s) => !(named(s.title) && fns.some((f) => f.kind === "function" && f.date === s.date && site(f.venue) === site(s.venue) && looseNameLink(f.title, titleWords(s.title)))))
 }

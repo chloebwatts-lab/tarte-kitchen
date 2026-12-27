@@ -15,6 +15,15 @@
  * The Daily Summary has no upsell items, so a set menu chosen only as an
  * upsell, with nothing in the notes or tags, cannot be seen here.
  *
+ * The team rarely writes it on the booking (28 Dec 2026: none of 163
+ * bookings for the next two weeks did, and the 22 and 26 Dec set lunches
+ * were entered with no note), because set menus are agreed by email on
+ * hello@. So the hello@ replies that book one ("We'll get the four of you
+ * booked in for 1pm on Boxing Day, Saturday 26 December, with the set
+ * lunch") are read too (./mail.ts), and matched to their Now Book It
+ * booking by the guest's email address or name on the day, which then
+ * gives the time, guests and status.
+ *
  * Each one goes two places, from the same rows:
  *  1. the upcoming events feed for Tarte Shifts, kind "set", status "lunch"
  *     or "brunch" (name, time, guests, venue, space, notes; never a phone
@@ -155,33 +164,91 @@ export interface SetMenuFeedItem {
   space: string | null
   status: SetMenu
   notes: string | null
-  source: "now_book_it"
+  source: "now_book_it" | "hello_email"
   onCalendar: null
 }
 
+/**
+ * One set menu booking, whichever way it was found: from a Now Book It
+ * booking's own notes, or from a hello@ reply that booked it (./mail.ts).
+ */
+export interface SetMenuBooking {
+  /** Stable key: the Now Book It ref, or "M" + the hello@ thread id. */
+  key: string
+  /** Feed id: "nbi:<ref>" or "mail:<thread id>". */
+  feedId: string
+  /** The Now Book It booking it is, when known. */
+  nbiRef: string | null
+  /** Null: no longer a set menu. */
+  menu: SetMenu | null
+  /** False: cancelled or a no show. */
+  live: boolean
+  date: string
+  startMinutes: number | null
+  pax: number
+  name: string
+  venue: SetMenuVenue
+  space: string | null
+  /** For staff, contact details already taken out. */
+  notes: string | null
+  source: "now_book_it" | "hello_email"
+}
+
+/** Order numbers and line ids are one path segment: letters, digits, _ - . ~ : @ + only. */
+export const safeRef = (ref: string): string => ref.replace(/[^A-Za-z0-9_\-.~:@+]/g, "").slice(0, 60)
+
+/** A Now Book It booking as a set menu booking (menu null when its notes do not say so). */
+export function fromNbi(b: NbiBookingIn): SetMenuBooking {
+  const ref = safeRef(b.ref)
+  return {
+    key: ref,
+    feedId: `nbi:${ref}`,
+    nbiRef: b.ref,
+    menu: setMenuOf(b),
+    live: isLiveBooking(b.status),
+    date: b.date,
+    startMinutes: minutesOf(b.time),
+    pax: Math.max(0, Math.round(Number(b.pax) || 0)),
+    name: bookingName(b),
+    venue: venueOf(b),
+    space: b.seat?.trim() ? plain(b.seat, 80) : null,
+    notes: staffNotes(b),
+    source: "now_book_it",
+  }
+}
+
+const asBooking = (x: NbiBookingIn | SetMenuBooking): SetMenuBooking => ("key" in x ? x : fromNbi(x))
+
+/**
+ * Both kinds together: a Now Book It booking a hello@ reply already stands
+ * for is left to that one (the email says what was agreed).
+ */
+export function mergeSetMenus(fromNotes: readonly NbiBookingIn[], fromMail: readonly SetMenuBooking[]): SetMenuBooking[] {
+  const taken = new Set(fromMail.map((m) => m.nbiRef).filter(Boolean))
+  return [...fromMail, ...fromNotes.filter((b) => !taken.has(b.ref)).map(fromNbi)]
+}
+
 /** The set menu bookings in a day range, as feed items for Tarte Shifts. */
-export function setMenuFeedItems(rows: readonly NbiBookingIn[], from: string, to: string): SetMenuFeedItem[] {
+export function setMenuFeedItems(rows: readonly (NbiBookingIn | SetMenuBooking)[], from: string, to: string): SetMenuFeedItem[] {
   const out: SetMenuFeedItem[] = []
   const seen = new Set<string>()
-  for (const b of rows) {
-    if (!b.ref || seen.has(b.ref) || !b.date || b.date < from || b.date > to || !isLiveBooking(b.status)) continue
-    const menu = setMenuOf(b)
-    if (!menu) continue
-    seen.add(b.ref)
-    const start = minutesOf(b.time)
+  for (const x of rows) {
+    const b = asBooking(x)
+    if (!b.key || seen.has(b.key) || !b.date || b.date < from || b.date > to || !b.live || !b.menu) continue
+    seen.add(b.key)
     out.push({
-      id: `nbi:${b.ref}`,
+      id: b.feedId,
       kind: "set",
-      venue: venueOf(b),
+      venue: b.venue,
       date: b.date,
-      time: start === null ? null : clockText(start),
-      startMinutes: start,
-      title: bookingName(b),
+      time: b.startMinutes === null ? null : clockText(b.startMinutes),
+      startMinutes: b.startMinutes,
+      title: b.name,
       guests: b.pax > 0 ? b.pax : null,
-      space: b.seat?.trim() ? plain(b.seat, 80) : null,
-      status: menu,
-      notes: staffNotes(b),
-      source: "now_book_it",
+      space: b.space,
+      status: b.menu,
+      notes: b.notes,
+      source: b.source,
       onCalendar: null,
     })
   }
@@ -211,30 +278,28 @@ export const isSetMenuOrder = (order: string): boolean => order.startsWith(SET_M
 /** What the pastry team makes: one per guest, all set menus on one line of the make list. */
 export const SET_MENU_ITEM = "Assorted pastry, normal size (set menu dessert)"
 
-/** Order numbers and line ids are one path segment: letters, digits, _ - . ~ : @ + only. */
-const safeRef = (ref: string): string => ref.replace(/[^A-Za-z0-9_\-.~:@+]/g, "").slice(0, 60)
-
 /**
  * The Pastry Orders line a booking stands for, or null when it is not a set
  * menu. `active` false (cancelled, no show, or no longer a set menu) keeps
  * the line but as cancelled, so it drops out of every total.
  */
-export function setMenuPastryLine(b: NbiBookingIn, nowIso: string): PastryLine | null {
-  const ref = safeRef(b.ref)
+export function setMenuPastryLine(x: NbiBookingIn | SetMenuBooking, nowIso: string): PastryLine | null {
+  const b = asBooking(x)
+  const ref = safeRef(b.key)
   if (!ref || !b.date) return null
-  const menu = setMenuOf(b)
-  const live = !!menu && isLiveBooking(b.status) && b.pax > 0
-  const start = minutesOf(b.time)
+  const menu = b.menu
+  const live = !!menu && b.live && b.pax > 0
+  const start = b.startMinutes
   const word = menuWord(menu ?? "lunch")
   const notes = [
     `${word} for ${b.pax} guest${b.pax === 1 ? "" : "s"}: 1 normal size assorted pastry each${menu === "brunch" ? "" : " for dessert"}.`,
-    staffNotes(b),
+    b.notes,
   ].filter(Boolean)
   return {
     id: setMenuLineId(ref),
     order: setMenuOrder(ref),
-    customer: `${word}: ${bookingName(b)}`,
-    venue: venueOf(b) === "BURLEIGH" ? "Burleigh" : "Currumbin",
+    customer: `${word}: ${b.name}`,
+    venue: b.venue === "BURLEIGH" ? "Burleigh" : "Currumbin",
     date: b.date,
     time: start === null ? "" : `${String(Math.floor(start / 60)).padStart(2, "0")}:${String(start % 60).padStart(2, "0")}`,
     item: SET_MENU_ITEM,
@@ -290,18 +355,19 @@ const dayWords = (iso: string): string => {
  * cancel marks it cancelled (never deleted); a line staff took out
  * themselves (cancelled, refunded, duplicate in Staff tools) is left alone.
  */
-export function planSetMenuLines(rows: readonly NbiBookingIn[], existing: readonly PastryLine[], scanOrders: ReadonlySet<string>, today: string, nowIso: string): SetMenuAction[] {
+export function planSetMenuLines(rows: readonly (NbiBookingIn | SetMenuBooking)[], existing: readonly PastryLine[], scanOrders: ReadonlySet<string>, today: string, nowIso: string): SetMenuAction[] {
   const have = new Map(existing.map((l) => [l.id, l]))
   const out: SetMenuAction[] = []
   const done = new Set<string>()
-  for (const b of rows) {
+  for (const x of rows) {
+    const b = asBooking(x)
     const line = setMenuPastryLine(b, nowIso)
     if (!line || done.has(line.id)) continue
     done.add(line.id)
     const was = have.get(line.id)
     if (!was) {
       // Only live set menus from today on are added; the scan's own copy of the booking wins.
-      if (line.status !== "active" || line.date < today || scanOrders.has(`NBI-${safeRef(b.ref)}`)) continue
+      if (line.status !== "active" || line.date < today || (b.nbiRef !== null && scanOrders.has(`NBI-${safeRef(b.nbiRef)}`))) continue
       out.push({ kind: "add", line, detail: `${line.customer.split(":")[0]} for ${line.qty} guest${line.qty === 1 ? "" : "s"}, ${dayWords(line.date)}: ${line.qty} assorted pastr${line.qty === 1 ? "y" : "ies"}` })
       continue
     }

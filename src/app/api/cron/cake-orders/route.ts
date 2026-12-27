@@ -5,13 +5,15 @@ import { importWebsiteCakeOrders, sendCakeMorning, sendCakeReminders } from "@/l
 import { CAKE_ORDERS_RETIRED } from "@/lib/cakes/shared"
 import { crossCheckCakeOrders } from "@/lib/pastry-orders/cross-check-run"
 import { syncSetMenuPastry } from "@/lib/pastry-orders/set-menus-run"
+import { scanSetMenuMail } from "@/lib/set-menus/mail-run"
 
 /**
  * Cake orders (Shawna, 26 Nov 2026), see src/lib/cakes/import.ts.
  *   ?kind=import (default, every 10 min): website orders in, then the Pastry
  *     Orders cross-check (any upcoming cake missing there, or on a different
- *     day, venue or time, lands there flagged), then the set lunch and
- *     brunch desserts from Now Book It (src/lib/pastry-orders/set-menus-run.ts),
+ *     day, venue or time, lands there flagged), then hello@'s set menu
+ *     bookings (src/lib/set-menus/mail-run.ts) and the set lunch and brunch
+ *     desserts (src/lib/pastry-orders/set-menus-run.ts),
  *     then reminders
  *   ?kind=morning (6am AEST): today's list to pastry
  * Once CAKE_ORDERS_RETIRED is true the import and cross-check carry on
@@ -42,16 +44,20 @@ export async function GET(request: Request) {
       console.error("[cake-orders] cross-check", e)
       return { checked: 0, added: 0, flagged: 0, details: [`failed: ${e instanceof Error ? e.message.slice(0, 120) : String(e)}`] }
     })
-    // Its own try too: Now Book It never stops the rest.
+    // Their own tries too: hello@ and Now Book It never stop the rest.
+    const setMail = await scanSetMenuMail({ dryRun }).catch((e: unknown) => {
+      console.error("[cake-orders] set menu mail", e)
+      return { ok: false, reason: e instanceof Error ? e.message.slice(0, 120) : String(e), found: 0, fetched: 0, booked: 0, cancelled: 0, held: 0 }
+    })
     const sets = await syncSetMenuPastry({ dryRun }).catch((e: unknown) => {
       console.error("[cake-orders] set menus", e)
       return { bookings: 0, added: 0, updated: 0, cancelled: 0, details: [`failed: ${e instanceof Error ? e.message.slice(0, 120) : String(e)}`] }
     })
     const rem = dryRun || CAKE_ORDERS_RETIRED ? { due: 0, sent: 0 } : await sendCakeReminders()
     console.log(
-      `[cake-orders] import${dryRun ? " DRY RUN" : ""}: found ${imp.found}, fetched ${imp.fetched}, added ${imp.created}, skipped ${imp.skipped}, alerts ${imp.alerts}${imp.reason ? `, ${imp.reason}` : ""}; pastry cross-check ${cross.added} added, ${cross.flagged} flagged; set menus ${sets.added} added, ${sets.updated} updated, ${sets.cancelled} cancelled; reminders ${rem.due}`
+      `[cake-orders] import${dryRun ? " DRY RUN" : ""}: found ${imp.found}, fetched ${imp.fetched}, added ${imp.created}, skipped ${imp.skipped}, alerts ${imp.alerts}${imp.reason ? `, ${imp.reason}` : ""}; pastry cross-check ${cross.added} added, ${cross.flagged} flagged; set menu mail ${setMail.fetched} read, ${setMail.held} held; set menus ${sets.added} added, ${sets.updated} updated, ${sets.cancelled} cancelled; reminders ${rem.due}`
     )
-    return Response.json({ ...imp, crossCheck: cross, setMenus: sets, reminders: rem }, { status: imp.ok ? 200 : 500 })
+    return Response.json({ ...imp, crossCheck: cross, setMenuMail: setMail, setMenus: sets, reminders: rem }, { status: imp.ok ? 200 : 500 })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error("[cake-orders]", err)

@@ -15,8 +15,8 @@
 
 import { db } from "@/lib/db"
 import type { PastryOrder } from "@/generated/prisma/client"
-import { readBookingsByRef, readSetMenuBookings } from "@/lib/set-menus/data"
-import { SET_MENU_BY, SET_MENU_ORDER_PREFIX, planSetMenuLines, scanLineIsSetMenuPastry, setMenuOrder } from "@/lib/set-menus/rules"
+import { loadSetMenuBookings, readBookingsByRef } from "@/lib/set-menus/data"
+import { SET_MENU_BY, SET_MENU_ORDER_PREFIX, fromNbi, planSetMenuLines, scanLineIsSetMenuPastry, setMenuOrder, type SetMenuBooking } from "@/lib/set-menus/rules"
 import { addDays, brisbaneDay, brisbaneIso, logId, type PastryLine } from "./shared"
 
 /** How far ahead bookings are brought in. */
@@ -40,22 +40,23 @@ export async function syncSetMenuPastry(opts: { dryRun?: boolean; now?: Date } =
   const now = opts.now ?? new Date()
   const today = brisbaneDay(now)
   const nowIso = brisbaneIso(now)
-  const found = await readSetMenuBookings(today, addDays(today, SET_MENU_AHEAD_DAYS))
+  const found = await loadSetMenuBookings(today, addDays(today, SET_MENU_AHEAD_DAYS))
   // Our own lines still to come: their bookings are read too, so one that was
   // moved, or no longer says set lunch, updates or cancels the line.
   // (and the lines of the bookings found, whatever their day, so none is made twice).
   const mine = (
     await db.pastryOrder.findMany({
-      where: { order: { startsWith: SET_MENU_ORDER_PREFIX }, OR: [{ date: { gte: today } }, { order: { in: found.map((r) => setMenuOrder(r.ref)) } }] },
+      where: { order: { startsWith: SET_MENU_ORDER_PREFIX }, OR: [{ date: { gte: today } }, { order: { in: found.map((r) => setMenuOrder(r.key)) } }] },
     })
   ).map(toLine)
-  const have = new Set(found.map((r) => r.ref))
-  const missing = [...new Set(mine.map((l) => l.order.slice(SET_MENU_ORDER_PREFIX.length)).filter((ref) => ref && !have.has(ref)))]
-  const rows = [...found, ...(await readBookingsByRef(missing))]
-  const report: SetMenuSyncReport = { bookings: found.length, added: 0, updated: 0, cancelled: 0, details: [] }
+  const have = new Set(found.map((r) => r.key))
+  // A Now Book It line whose booking no longer says set lunch (an email one is always in `found`).
+  const missing = [...new Set(mine.map((l) => l.order.slice(SET_MENU_ORDER_PREFIX.length)).filter((key) => key && !key.startsWith("M") && !have.has(key)))]
+  const rows: SetMenuBooking[] = [...found, ...(await readBookingsByRef(missing)).map(fromNbi)]
+  const report: SetMenuSyncReport = { bookings: found.filter((b) => b.menu && b.live && b.date >= today).length, added: 0, updated: 0, cancelled: 0, details: [] }
   if (!rows.length) return report
 
-  const refs = [...new Set(rows.map((r) => r.ref))]
+  const refs = [...new Set(rows.map((r) => r.nbiRef).filter((r): r is string => !!r))]
   const scan = await db.pastryOrder.findMany({ where: { order: { in: refs.map((r) => `NBI-${r}`) }, status: { not: "cancelled" } }, select: { order: true, item: true } })
   const actions = planSetMenuLines(rows, mine, new Set(scan.filter((s) => scanLineIsSetMenuPastry(s.item)).map((s) => s.order)), today, nowIso)
   if (!actions.length) return report
