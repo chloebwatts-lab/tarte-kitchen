@@ -1,5 +1,10 @@
+/** Set lunches and brunches booked in Now Book It, as feed items (Shawna, 26 Dec 2026). */
+export async function readSetMenus(range: FeedRange): Promise<FeedItem[]> {
+  return setMenuFeedItems(await readSetMenuBookings(range.from, range.to), range.from, range.to)
+}
+
 /**
- * Reads what the upcoming events feed needs. Read only: two SELECTs and one
+ * Reads what the upcoming events feed needs. Read only: a few SELECTs and one
  * Google Calendar read (the hello@ token helper may refresh the shared token
  * row, as every hello@ reader does). The merge rules are in ./merge.ts.
  */
@@ -9,6 +14,8 @@ import { CAKE_ORDERS_RETIRED } from "@/lib/cakes/shared"
 import { Prisma } from "@/generated/prisma/client"
 import { getTeamCalendarEvents } from "@/lib/functions/calendar"
 import { pastryFeedRows, type PastryFeedRow, type PastryLine } from "@/lib/pastry-orders/shared"
+import { readSetMenuBookings } from "@/lib/set-menus/data"
+import { setMenuFeedItems } from "@/lib/set-menus/rules"
 import { buildFeed, type CakeRowIn, type FeedItem, type FeedRange, type InvoiceRowIn } from "./merge"
 
 interface InvoiceSql {
@@ -106,7 +113,7 @@ export async function readPastryOrders(range: FeedRange): Promise<{ rows: Pastry
 
 export async function loadUpcomingFeed(range: FeedRange): Promise<{ items: FeedItem[]; warnings: string[] }> {
   const warnings: string[] = []
-  const [invoices, calendar, cakes, pastry] = await Promise.all([
+  const [invoices, calendar, cakes, pastry, setMenus] = await Promise.all([
     readFunctionInvoices(range),
     getTeamCalendarEvents(range.from, range.to).catch(() => null),
     readCakePickups(range),
@@ -115,8 +122,14 @@ export async function loadUpcomingFeed(range: FeedRange): Promise<{ items: FeedI
       console.error("[upcoming-events] pastry orders", e instanceof Error ? e.message : e)
       return null
     }),
+    // Nor the Now Book It set menus.
+    readSetMenus(range).catch((e) => {
+      console.error("[upcoming-events] set menus", e instanceof Error ? e.message : e)
+      return null
+    }),
   ])
   if (pastry === null) warnings.push("pastry orders not readable this time")
+  if (setMenus === null) warnings.push("Now Book It set menus not readable this time")
   if (calendar === null) warnings.push("hello@ calendar not readable this time: calendar-only entries missing, onCalendar is null")
-  return { items: buildFeed({ range, invoices, calendar, cakes, pastry: pastry?.rows, pastryOrderNumbers: pastry?.orderNumbers }), warnings }
+  return { items: buildFeed({ range, invoices, calendar, cakes, pastry: pastry?.rows, pastryOrderNumbers: pastry?.orderNumbers, setMenus: setMenus ?? [] }), warnings }
 }

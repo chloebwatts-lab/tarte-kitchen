@@ -17,18 +17,22 @@
  * is inside Gemma) and nothing is against it (TBC hold, other space, other
  * numbers). Otherwise both stay: shown twice beats hidden.
  * Everything else on the calendar comes through as its own item.
+ *
+ * Set lunches and set brunches booked in Now Book It (Shawna, 26 Dec 2026)
+ * come in as kind "set", status "lunch" or "brunch" (src/lib/set-menus).
  */
 
 import { isTeamBooking, toFunctionEvent, type RawCalendarEvent } from "@/lib/functions/calendar"
 import type { PastryFeedRow } from "@/lib/pastry-orders/shared"
 
 export type FeedVenue = "BEACH_HOUSE" | "TEA_GARDEN" | "BURLEIGH"
-export type FeedStatus = "booked" | "deposit_paid" | "paid" | "tbc" | "new" | "seen" | "ready"
+export type FeedStatus = "booked" | "deposit_paid" | "paid" | "tbc" | "new" | "seen" | "ready" | "lunch" | "brunch"
 
 export interface FeedItem {
-  /** "fn:<TARTE invoice number>" | "cal:<google event id>" | "cake:<CakeOrder.id>" | "pastry:<order number>:<day>" */
+  /** "fn:<TARTE invoice number>" | "cal:<google event id>" | "cake:<CakeOrder.id>" | "pastry:<order number>:<day>" | "nbi:<booking ref>" */
   id: string
-  kind: "function" | "cake"
+  /** "set": a set lunch or brunch from Now Book It, status "lunch" or "brunch". */
+  kind: "function" | "cake" | "set"
   venue: FeedVenue
   /** Brisbane day, YYYY-MM-DD */
   date: string
@@ -41,7 +45,7 @@ export interface FeedItem {
   space: string | null
   status: FeedStatus
   notes: string | null
-  source: "invoice" | "calendar" | "cake_order" | "pastry_order"
+  source: "invoice" | "calendar" | "cake_order" | "pastry_order" | "now_book_it"
   /** Invoice functions: was a matching hello@ calendar entry found. Calendar items true, cakes null. */
   onCalendar: boolean | null
   /** Invoice functions only: the invoice amount ex GST (invoice total / 1.1, catering is taxable), so Tarte Shifts can
@@ -485,13 +489,15 @@ export function cakesNotInPastry(cakes: CakeRowIn[], pastryOrderNumbers: Iterabl
   return cakes.filter((c) => !c.orderRef || !held.has(c.orderRef))
 }
 
-/** Day, then time (no time first, like an all-day entry), functions before cakes. */
+const KIND_ORDER: Record<FeedItem["kind"], number> = { function: 0, set: 1, cake: 2 }
+
+/** Day, then time (no time first, like an all-day entry), functions, then set menus, then cakes. */
 export function sortFeed(items: FeedItem[]): FeedItem[] {
   return [...items].sort(
     (a, b) =>
       a.date.localeCompare(b.date) ||
       (a.startMinutes ?? -1) - (b.startMinutes ?? -1) ||
-      (a.kind === b.kind ? 0 : a.kind === "function" ? -1 : 1) ||
+      KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
       a.title.localeCompare(b.title) ||
       a.id.localeCompare(b.id)
   )
@@ -505,6 +511,8 @@ export function buildFeed(input: {
   /** Pastry Orders rows in range, and every order number Pastry Orders holds. */
   pastry?: PastryFeedRow[]
   pastryOrderNumbers?: Iterable<string>
+  /** Set lunches and brunches from Now Book It, already in range (src/lib/set-menus/rules.ts). */
+  setMenus?: FeedItem[]
 }): FeedItem[] {
   const fns = mergeFunctions(
     functionsFromInvoices(input.invoices, input.range),
@@ -512,5 +520,5 @@ export function buildFeed(input: {
     input.calendar !== null
   )
   const cakes = cakesNotInPastry(input.cakes, input.pastryOrderNumbers ?? [])
-  return sortFeed([...fns, ...cakeItems(cakes, input.range), ...pastryItems(input.pastry ?? [])])
+  return sortFeed([...fns, ...cakeItems(cakes, input.range), ...pastryItems(input.pastry ?? []), ...(input.setMenus ?? [])])
 }

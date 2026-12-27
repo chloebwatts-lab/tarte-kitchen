@@ -9,6 +9,7 @@
  */
 
 import { groupTotals, type ItemMerge } from "./item-names"
+import { isSetMenuOrder } from "@/lib/set-menus/rules"
 
 export interface PastryLine {
   id: string
@@ -847,7 +848,8 @@ export function isPaidInFull(l: Pick<PastryLine, "source" | "payment">): boolean
 }
 
 export function pastryFeedRows(lines: PastryLine[], from: string, to: string): PastryFeedRow[] {
-  const cards = groupCards(lines.filter((l) => l.status !== "cancelled" && !isHiddenItem(l.item) && l.date >= from && l.date <= to && !!l.date))
+  // Set menu desserts are not cake pickups: the booking itself is in Tarte Shifts as a set menu.
+  const cards = groupCards(lines.filter((l) => l.status !== "cancelled" && !isHiddenItem(l.item) && !isSetMenuOrder(l.order) && l.date >= from && l.date <= to && !!l.date))
   const out: PastryFeedRow[] = []
   for (const c of cards) {
     if (!counted(c) || c.state === "pickedup" || c.state === "notcollected") continue
