@@ -108,7 +108,7 @@ export async function loadSetMenuBookings(from: string, to: string): Promise<Set
     if (!String(e).includes("inbox_nbi_bookings")) throw e
   }
   const nbi = rows.map((r) => ({ ...toBooking(r), emailHash: r.email_hash }))
-  return mergeSetMenus(notes, recs.map((r) => resolveMailSetMenu(r, matchNbi(r, nbi))))
+  return mergeSetMenus(notes, recs.map((r) => ({ ...resolveMailSetMenu(r, matchNbi(r, nbi)), sentAt: r.sentAt })))
 }
 
 /** Tarte Inbox's booking tasks that name a set menu, from threads seen in the last 120 days. */

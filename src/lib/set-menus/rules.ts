@@ -181,8 +181,10 @@ export interface SetMenuBooking {
   nbiRef: string | null
   /** Null: no longer a set menu. */
   menu: SetMenu | null
-  /** False: cancelled or a no show. */
+  /** False: cancelled or a no show (or another card stands for this booking). */
   live: boolean
+  /** False: shown to check, no pastries yet (an Inbox to-do with no Now Book It booking behind it). */
+  firm: boolean
   date: string
   startMinutes: number | null
   pax: number
@@ -206,6 +208,7 @@ export function fromNbi(b: NbiBookingIn): SetMenuBooking {
     nbiRef: b.ref,
     menu: setMenuOf(b),
     live: isLiveBooking(b.status),
+    firm: true,
     date: b.date,
     startMinutes: minutesOf(b.time),
     pax: Math.max(0, Math.round(Number(b.pax) || 0)),
@@ -220,12 +223,27 @@ export function fromNbi(b: NbiBookingIn): SetMenuBooking {
 const asBooking = (x: NbiBookingIn | SetMenuBooking): SetMenuBooking => ("key" in x ? x : fromNbi(x))
 
 /**
- * Both kinds together: a Now Book It booking a hello@ reply already stands
- * for is left to that one (the email says what was agreed).
+ * Both kinds together, one live card per Now Book It booking:
+ *  - two hello@ threads about the same booking: the later reply stands, the
+ *    other is kept but not live (so a line it made is cancelled);
+ *  - a booking whose own note says set lunch and that a reply stands for:
+ *    the reply wins, the note's own booking is kept but not live.
+ * `fromMail` comes with when each reply was sent.
  */
-export function mergeSetMenus(fromNotes: readonly NbiBookingIn[], fromMail: readonly SetMenuBooking[]): SetMenuBooking[] {
-  const taken = new Set(fromMail.map((m) => m.nbiRef).filter(Boolean))
-  return [...fromMail, ...fromNotes.filter((b) => !taken.has(b.ref)).map(fromNbi)]
+export function mergeSetMenus(fromNotes: readonly NbiBookingIn[], fromMail: readonly (SetMenuBooking & { sentAt?: string })[]): SetMenuBooking[] {
+  const latest = new Map<string, SetMenuBooking & { sentAt?: string }>()
+  for (const m of fromMail) {
+    if (!m.nbiRef) continue
+    const was = latest.get(m.nbiRef)
+    if (!was || (m.sentAt ?? "") > (was.sentAt ?? "") || ((m.sentAt ?? "") === (was.sentAt ?? "") && m.key > was.key)) latest.set(m.nbiRef, m)
+  }
+  const mail = fromMail.map((m): SetMenuBooking => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { sentAt, ...b } = m
+    return m.nbiRef && latest.get(m.nbiRef) !== m ? { ...b, live: false, notes: "Another hello@ email stands for this booking." } : b
+  })
+  const taken = new Set(latest.keys())
+  return [...mail, ...fromNotes.map((b) => (taken.has(b.ref) ? { ...fromNbi(b), live: false, notes: "A hello@ email stands for this booking." } : fromNbi(b)))]
 }
 
 /** The set menu bookings in a day range, as feed items for Tarte Shifts. */
@@ -288,7 +306,7 @@ export function setMenuPastryLine(x: NbiBookingIn | SetMenuBooking, nowIso: stri
   const ref = safeRef(b.key)
   if (!ref || !b.date) return null
   const menu = b.menu
-  const live = !!menu && b.live && b.pax > 0
+  const live = !!menu && b.live && b.firm && b.pax > 0
   const start = b.startMinutes
   const word = menuWord(menu ?? "lunch")
   const notes = [

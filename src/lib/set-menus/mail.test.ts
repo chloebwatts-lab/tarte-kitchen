@@ -161,9 +161,10 @@ test("booking tasks: a set menu noted on a booking counts, a cancel cancels, a r
   const at = "2026-12-09T05:11:00.000Z"
   const r = readBookingTasks(["Make sure the Sunday 10 January 2027, 9am Tea Garden booking shows 16 guests on the Set Brunch.", "Note the baby shower on the booking."], at)
   assert.deepEqual(r?.kind === "booked" && [r.menu, r.date, r.startMinutes, r.pax, r.venue], ["brunch", "2027-01-10", 540, 16, "TEA_GARDEN"])
-  const r2 = readBookingTasks(["Note Set Lunch $69pp for 12 guests on the Tue 22 Dec 1pm booking (Sam Example), pending her confirmation."], "2026-12-21T23:36:00.000Z")
+  const r2 = readBookingTasks(["Note Set Lunch $69pp for 12 guests on the Tue 22 Dec 1pm booking (Sam Example)."], "2026-12-21T23:36:00.000Z")
   assert.deepEqual(r2?.kind === "booked" && [r2.menu, r2.date, r2.startMinutes, r2.pax], ["lunch", "2026-12-22", 780, 12])
-  assert.deepEqual(readBookingTasks(["Cancel any booking or hold entered for Sam Example (about 25 guests, set brunch) on Thu 19/11 at 11am, if one was made."], at), { kind: "cancelled" })
+  assert.deepEqual(readBookingTasks(["Cancel the Saturday 9 January booking for Sam Example (set lunch)."], at), { kind: "cancelled" })
+  assert.equal(readBookingTasks(["Cancel any booking or hold entered for Sam Example (about 25 guests, set brunch) on Thu 19/11 at 11am, if one was made."], at), null, "a maybe")
   assert.equal(readBookingTasks(["Ask whether they want the set lunch on Saturday 9 January."], at), null, "not about a booking")
   assert.equal(readBookingTasks(["Note on the Saturday 9 January booking: no set lunch, a la carte."], at), null)
   assert.equal(nameInTask("Note Set Lunch for 12 guests on the Tue 22 Dec 1pm booking (Sam Example), pending."), "Sam Example")
@@ -202,7 +203,7 @@ test("resolved: Now Book It gives the time, guests and status; without it the em
 test("one booking, one card: the email wins over the same booking's own note, and a function the same day wins over both", () => {
   const noted = { ...nbi({}), notes: "set lunch x5" }
   const merged = mergeSetMenus([noted], [resolveMailSetMenu(rec, nbi({}))])
-  assert.deepEqual(merged.map((b) => b.feedId), ["mail:18f0a1b2c3d4e5f6"])
+  assert.deepEqual(merged.map((b) => [b.feedId, b.live]), [["mail:18f0a1b2c3d4e5f6", true], ["nbi:60000001", false]])
   assert.equal(mergeSetMenus([noted], []).length, 1)
 
   const sets = setMenuFeedItems(merged, "2026-12-26", "2026-12-26") as FeedItem[]
@@ -252,4 +253,90 @@ test("store: later replies win, a cancel only after its booking, a new booking l
   assert.deepEqual(parseStore(JSON.stringify(kept)), kept)
   assert.deepEqual(parseStore("not json"), emptyStore())
   assert.deepEqual(parseStore(null), emptyStore())
+})
+
+test("guard notes: a cancel read before its booking still cancels it", () => {
+  const s = emptyStore()
+  const guest = { name: "Jo Bloggs", emailHash: "abc123" }
+  const booked = readSetMenuReply("We'll get the four of you booked in for 1pm on Saturday 9 January with the set lunch.", "2026-12-20T00:00:00Z")
+  // Newest first: the cancel (21 Dec) is read before the booking (20 Dec).
+  assert.equal(applyReply(s, { id: "c", thread: "t1", sentIso: "2026-12-21T00:00:00.000Z", guest }, { kind: "cancelled" }), null)
+  assert.equal(applyReply(s, { id: "b", thread: "t1", sentIso: "2026-12-20T00:00:00.000Z", guest }, booked), "booked")
+  assert.equal(s.threads.t1.cancelledAt, "2026-12-21T00:00:00.000Z")
+  assert.equal(resolveMailSetMenu(s.threads.t1, null).live, false)
+  // A booking reply after the cancel puts it back on.
+  applyReply(s, { id: "b2", thread: "t1", sentIso: "2026-12-22T00:00:00.000Z", guest }, booked)
+  assert.equal(s.threads.t1.cancelledAt, null)
+  const kept = pruneStore(s, "2026-12-28", Date.parse("2026-12-28T00:00:00Z"), 120)
+  assert.deepEqual(kept.cancels, { t1: "2026-12-21T00:00:00.000Z" })
+  assert.deepEqual(parseStore(JSON.stringify({ v: 1, seen: {}, threads: {} })).cancels, {}, "a store from before cancels were kept")
+})
+
+test("guard notes: one booking, one pastry line, however many emails or notes", () => {
+  const today = "2026-12-23"
+  const nowIso = "2026-12-23T07:00:00+10:00"
+  const t1 = { ...resolveMailSetMenu(rec, nbi({})), sentAt: "2026-12-20T00:00:00.000Z" }
+  const t2 = { ...resolveMailSetMenu({ ...rec, thread: "18f0a1b2c3d4e5f9", pax: 6 }, nbi({ pax: 6 })), sentAt: "2026-12-22T00:00:00.000Z" }
+  const both = mergeSetMenus([], [t1, t2])
+  assert.deepEqual(both.map((b) => [b.feedId, b.live]), [["mail:18f0a1b2c3d4e5f6", false], ["mail:18f0a1b2c3d4e5f9", true]])
+  assert.equal(setMenuFeedItems(both, "2026-12-26", "2026-12-26").length, 1)
+  const oldLine = setMenuPastryLine(resolveMailSetMenu(rec, nbi({})), nowIso)!
+  const plan = planSetMenuLines(both, [oldLine], new Set(), today, nowIso)
+  assert.deepEqual(plan.map((a) => [a.kind, a.kind === "add" ? a.line.id : a.id, a.kind === "update" ? a.cancelled : null]), [
+    ["update", "NBISET-M18f0a1b2c3d4e5f6-1", true],
+    ["add", "NBISET-M18f0a1b2c3d4e5f9-1", null],
+  ])
+
+  // A booking whose own note made a line, then an email stands for it: the note's line goes, the email's comes.
+  const noted = { ...nbi({}), notes: "set lunch x5" }
+  const notesLine = setMenuPastryLine(noted, nowIso)!
+  const merged = mergeSetMenus([noted], [t1])
+  const plan2 = planSetMenuLines(merged, [notesLine], new Set(), today, nowIso)
+  assert.deepEqual(plan2.map((a) => [a.kind, a.kind === "add" ? a.line.id : a.id]), [["add", "NBISET-M18f0a1b2c3d4e5f6-1"], ["update", "NBISET-60000001-1"]])
+  assert.equal(plan2[1].kind === "update" && plan2[1].cancelled, true)
+})
+
+test("guard notes: Inbox to-dos that ask, check or wait count for nothing; an unmatched to-do is a card, not pastries", () => {
+  const at = "2026-12-21T00:00:00.000Z"
+  for (const t of [
+    "Ask the guest if they would like the set lunch for their booking on Saturday 9 January.",
+    "Check whether the Saturday 9 January booking should be on the set lunch or a la carte.",
+    "If they confirm, update the Saturday 9 January booking to the set lunch.",
+    "Note Set Lunch for 12 guests on the Tue 22 Dec 1pm booking, pending her confirmation.",
+    "Once she replies, move the Saturday 9 January booking to the set brunch.",
+  ])
+    assert.equal(readBookingTasks([t], at), null, t)
+  assert.equal(readBookingTasks(["Remove the duplicate booking for Saturday 9 January (set lunch)."], at), null)
+  const task = withTaskSetMenus([], [{ thread: "t-task", processedIso: at, tasks: ["Make sure the Saturday 9 January 12pm booking shows 14 guests on the Set Lunch."] }])[0]
+  const alone = resolveMailSetMenu(task, null)
+  assert.equal(setMenuFeedItems([alone], "2027-01-09", "2027-01-09").length, 1, "shown to check")
+  assert.deepEqual(planSetMenuLines([alone], [], new Set(), "2026-12-28", "2026-12-28T07:00:00+10:00"), [], "no pastries until Now Book It has it")
+  const found = resolveMailSetMenu(task, nbi({ date: "2027-01-09", time: "12:00:00", pax: 14, emailHash: null }))
+  assert.equal(planSetMenuLines([found], [], new Set(), "2026-12-28", "2026-12-28T07:00:00+10:00")[0]?.kind, "add")
+})
+
+test("guard notes: declines and looking back are not bookings; years stay near", () => {
+  for (const t of [
+    "Unfortunately we're fully booked in the restaurant on 26 December, so we can't do the set lunch that day.",
+    "The set lunch isn't running on New Year's Day, but I've booked you in for 1pm from the a la carte menu.",
+    "Sorry, the set lunch is only for groups of 10 or more, so I've booked you in for 2 on Saturday 9 January at 12pm.",
+    "We can't offer the set lunch on 31 December but you're booked in for 12pm.",
+    "We've moved your booking to Saturday 2 January; the set lunch is no longer running then.",
+    "I can see you were booked in for the set lunch on Boxing Day, so sorry it wasn't up to scratch.",
+  ])
+    assert.equal(readSetMenuReply(t, "2026-12-22T00:00:00Z"), null, t)
+  assert.equal(dayIn("Boxing Day", "2027-01-03"), "2026-12-26", "a week after is still the day gone by")
+  assert.equal(dayIn("Saturday 7 November", "2026-12-28"), "2026-11-07")
+  assert.equal(dayIn("Saturday 9 January", "2026-12-20"), "2027-01-09")
+  assert.equal(dayIn("26 December 2027", "2027-01-03"), null, "more than 9 months ahead")
+  assert.equal(dayIn("5 October", "2026-12-20"), null, "more than 60 days back reads as next year, which is too far ahead")
+  assert.equal(dayIn("New Year's Day", "2026-12-20"), "2027-01-01")
+})
+
+test("guard notes: another of the guest's tables is not the set menu booking", () => {
+  const jan = { ...rec, date: "2027-01-10", pax: 6 }
+  assert.equal(matchNbi(jan, [nbi({ ref: "7jan", date: "2027-01-07", pax: 2 })]), null)
+  assert.equal(matchNbi(jan, [nbi({ ref: "moved", date: "2027-01-11", pax: 6 })])?.ref, "moved", "the same table moved a day")
+  assert.equal(matchNbi(jan, [nbi({ ref: "a", date: "2027-01-11", pax: 6 }), nbi({ ref: "b", date: "2027-01-12", pax: 6 })]), null)
+  assert.equal(matchNbi(jan, [nbi({ ref: "same", date: "2027-01-10", pax: 2 }), nbi({ ref: "other", date: "2027-01-11", pax: 6 })])?.ref, "same")
 })

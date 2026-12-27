@@ -101,6 +101,10 @@ const BOOKED =
 /** An offer or a question, not a booking. */
 const OFFERING = /\?|\b(?:let\s+(?:us|me)\s+know|just\s+reply|reply\s+with|once\s+you|if\s+you(?:'d|\u2019d|\s+would)?\s+(?:like|prefer)|would\s+you\s+like|which\s+(?:option|one|suits)|happy\s+to\s+(?:check|hold|look)|options?\s*:|we\s+can\s+(?:offer|do)|available|availability|could\s+(?:do|offer)|if\s+that\s+suits)\b/i
 
+/** A sentence that says no to the set menu, or looks back: "fully booked", "isn't running", "only for groups of 10", "you were booked in". */
+const DECLINED =
+  /\b(?:can(?:'|\u2019)?t|cannot|can\s+not|unable|(?:isn|aren|wasn)(?:'|\u2019)?t\s+running|not\s+running|no\s+longer|only\s+(?:for|available|runs?|on)|fully\s+booked|booked\s+out|unfortunately|sorry|not\s+available|unavailable|were\s+booked|was\s+booked|had\s+booked)\b/i
+
 const CANCELLED =
   /\b(?:(?:i|we)(?:\s+have|'ve|\u2019ve)\s+(?:now\s+)?cancel(?:l)?ed|cancel(?:l)?ed\s+(?:your|the|this)\s+(?:booking|reservation|table)|(?:booking|reservation|table)\s+(?:is|has\s+been|was)\s+(?:now\s+)?cancel(?:l)?ed)\b/i
 
@@ -126,7 +130,11 @@ const iso = (y: number, m: number, d: number): string | null => {
   return t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t.toISOString().slice(0, 10) : null
 }
 
-/** The day a sentence names, in the year that puts it next after the reply (a week's slack for late replies). */
+/**
+ * The day a sentence names. Without a year: the first one no more than 60
+ * days before the reply (Boxing Day in a 3 January reply is the one just
+ * gone). Nothing more than 9 months after the reply counts.
+ */
 export function dayIn(text: string, sentDay: string): string | null {
   let m: number | null = null
   let d: number | null = null
@@ -142,11 +150,14 @@ export function dayIn(text: string, sentDay: string): string | null {
     if (named) [m, d] = [named[1], named[2]]
   }
   if (!m || !d) return null
-  if (y) return iso(y, m, d)
+  const ceiling = new Date(Date.parse(`${sentDay}T00:00:00Z`) + 270 * 86_400_000).toISOString().slice(0, 10)
+  const within = (day: string | null) => (day && day <= ceiling ? day : null)
+  if (y) return within(iso(y, m, d))
+  // The first of last year's, this year's and next year's that is no more than 60 days before the reply.
   const sentYear = Number(sentDay.slice(0, 4))
-  const floor = new Date(Date.parse(`${sentDay}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10)
-  const same = iso(sentYear, m, d)
-  return same && same >= floor ? same : iso(sentYear + 1, m, d)
+  const floor = new Date(Date.parse(`${sentDay}T00:00:00Z`) - 60 * 86_400_000).toISOString().slice(0, 10)
+  const day = [sentYear - 1, sentYear, sentYear + 1].map((yy) => iso(yy, m as number, d as number)).find((c) => c !== null && c >= floor) ?? null
+  return within(day)
 }
 
 /** The first clock time in a sentence ("1pm", "12:30pm", "9.30am", "midday"), as minutes. */
@@ -206,7 +217,7 @@ export function readSetMenuReply(body: string, sentIso: string): MailRead {
   for (let i = 0; i < sents.length; i++) {
     const s = sents[i]
     const mention = MENTION.exec(s)
-    if (!mention || DENIED.test(s) || !BOOKED.test(s) || OFFERING.test(s)) continue
+    if (!mention || DENIED.test(s) || DECLINED.test(s) || !BOOKED.test(s) || OFFERING.test(s)) continue
     const near = [s, sents[i - 1] ?? "", sents[i + 1] ?? ""]
     const date = near.map((t) => dayIn(t, sentDay)).find(Boolean) ?? null
     if (!date) continue
@@ -226,8 +237,10 @@ export function readSetMenuReply(body: string, sentIso: string): MailRead {
  * (inbox_threads.meta.bookingTasks), for instance "Make sure the Sunday 10
  * January 2027, 9am Tea Garden booking shows 16 guests on the Set Brunch".
  * When the guest names the set menu and our reply only says "all noted",
- * this is where it shows. A task that cancels ("Cancel any booking ...")
- * is a cancel.
+ * this is where it shows. Tasks are written from the draft reply, so only a
+ * settled one counts: no asks, checks, ifs or pending items. A task that
+ * cancels a booking ("Cancel the Boxing Day booking") is a cancel, but not
+ * one that removes a duplicate or a maybe.
  */
 export function readBookingTasks(tasks: readonly string[], processedIso: string): MailRead {
   const day = new Date(Date.parse(processedIso) + 10 * 3_600_000).toISOString().slice(0, 10)
@@ -237,10 +250,10 @@ export function readBookingTasks(tasks: readonly string[], processedIso: string)
     if (!t) continue
     const mention = MENTION.exec(t)
     if (/^(?:cancel|remove|delete)\b/i.test(t)) {
-      if (mention || /\bbooking\b/i.test(t)) cancelled = true
+      if ((mention || /\bbooking\b/i.test(t)) && !/\b(?:duplicate|double|extra|second|hold\s+only|if\s+one\s+was)\b/i.test(t)) cancelled = true
       continue
     }
-    if (!mention || DENIED.test(t) || !/\bbooking\b/i.test(t)) continue
+    if (!mention || DENIED.test(t) || DECLINED.test(t) || TASK_UNSURE.test(t) || !/\bbooking\b/i.test(t)) continue
     const date = dayIn(t, day)
     if (!date) continue
     const menu: SetMenu = (mention[1] ?? mention[2]).toLowerCase() === "brunch" ? "brunch" : "lunch"
@@ -248,6 +261,9 @@ export function readBookingTasks(tasks: readonly string[], processedIso: string)
   }
   return cancelled ? { kind: "cancelled" } : null
 }
+
+/** A to-do that is not settled yet: asks, checks, ifs, pending, offers. */
+const TASK_UNSURE = /\?|\b(?:ask|asks|check|confirm|confirms|confirming|confirmation|whether|if|pending|once|offer|suggest|enquir\w*|unless|might|maybe|may)\b/i
 
 /** "(Jo Bloggs)" or "for Jo Bloggs" in a task. */
 export function nameInTask(task: string): string | null {
@@ -310,8 +326,10 @@ export function guestOf(toHeader: string): { email: string; name: string | null 
 const words = (s: string): string[] => s.toLowerCase().split(/[^a-z\u00c0-\u024f]+/).filter((w) => w.length >= 3)
 
 /**
- * The Now Book It booking a hello@ reply booked: the same address within a
- * week of the day the email names (the nearest day wins), else on that day
+ * The Now Book It booking a hello@ reply booked: the same address on the
+ * day the email names (or, moved, the one live booking of the same size
+ * for that address within a week; another of their tables is not it), else
+ * on that day
  * a booking whose surname is in the guest's name, else (no name to go on,
  * or a group of 8 or more) on that day the one booking within 45 minutes
  * and 2 guests of what the email says. High teas never match.
@@ -320,10 +338,14 @@ export function matchNbi(rec: MailSetMenu, rows: readonly (NbiBookingIn & { emai
   const restaurant = rows.filter((r) => !/high\s*tea/i.test(r.service ?? ""))
   const gap = (d: string) => Math.abs(Date.parse(`${d}T00:00:00Z`) - Date.parse(`${rec.date}T00:00:00Z`)) / 86_400_000
   const byMail = rec.emailHash ? restaurant.filter((r) => r.emailHash === rec.emailHash && gap(r.date) <= 7) : []
-  if (byMail.length) {
-    // The nearest day; on a tie, a live booking before a cancelled one.
-    return [...byMail].sort((a, b) => gap(a.date) - gap(b.date) || Number(isLiveBooking(b.status)) - Number(isLiveBooking(a.status)))[0]
+  const sameDay = byMail.filter((r) => r.date === rec.date)
+  if (sameDay.length) return [...sameDay].sort((a, b) => Number(isLiveBooking(b.status)) - Number(isLiveBooking(a.status)))[0]
+  // Moved to another day: only the one booking of the same size (a guest's other table is not it).
+  if (rec.pax !== null) {
+    const moved = byMail.filter((r) => r.pax === rec.pax && isLiveBooking(r.status))
+    if (moved.length === 1) return moved[0]
   }
+  if (byMail.length) return null
   const guest = rec.name === "hello@ booking" ? [] : words(rec.name)
   const byName = guest.length ? restaurant.filter((r) => r.date === rec.date && words(r.lastName ?? "").some((w) => guest.includes(w))) : []
   if (byName.length === 1) return byName[0]
@@ -353,6 +375,7 @@ export function resolveMailSetMenu(rec: MailSetMenu, nbi: NbiBookingIn | null): 
       nbiRef: nbi.ref,
       menu: rec.menu,
       live: isLiveBooking(nbi.status) && !rec.cancelledAt,
+      firm: true,
       date: nbi.date,
       startMinutes: minutesOf(nbi.time) ?? rec.startMinutes,
       pax: nbi.pax > 0 ? nbi.pax : (rec.pax ?? 0),
@@ -369,13 +392,15 @@ export function resolveMailSetMenu(rec: MailSetMenu, nbi: NbiBookingIn | null): 
     nbiRef: null,
     menu: rec.menu,
     live: !rec.cancelledAt,
+    // A booking task with no Now Book It booking behind it: a card to check, no pastries yet.
+    firm: rec.msg !== "tasks",
     date: rec.date,
     startMinutes: rec.startMinutes,
     pax: rec.pax ?? 0,
     name: rec.name,
     venue: rec.venue,
     space: rec.space,
-    notes: `${agreed} Not found in Now Book It yet, check the booking. Our reply: "${rec.sentence}"`,
+    notes: rec.msg === "tasks" ? `${agreed} Not found in Now Book It yet, check the booking. Inbox note: "${rec.sentence}"` : `${agreed} Not found in Now Book It yet, check the booking. Our reply: "${rec.sentence}"`,
     source: "hello_email",
   }
 }
@@ -389,14 +414,17 @@ export interface MailStore {
   seen: Record<string, number>
   /** The latest set menu booking each hello@ thread holds. */
   threads: Record<string, MailSetMenu>
+  /** The latest cancel each thread has had, kept even before its booking is read (replies are read newest first). */
+  cancels: Record<string, string>
 }
 
-export const emptyStore = (): MailStore => ({ v: 1, seen: {}, threads: {} })
+export const emptyStore = (): MailStore => ({ v: 1, seen: {}, threads: {}, cancels: {} })
 
 export function parseStore(raw: string | null | undefined): MailStore {
   try {
     const j = JSON.parse(raw ?? "") as Partial<MailStore>
-    if (j && j.v === 1 && typeof j.seen === "object" && typeof j.threads === "object") return { v: 1, seen: { ...j.seen }, threads: { ...j.threads } }
+    if (j && j.v === 1 && j.seen && typeof j.seen === "object" && j.threads && typeof j.threads === "object")
+      return { v: 1, seen: { ...j.seen }, threads: { ...j.threads }, cancels: j.cancels && typeof j.cancels === "object" ? { ...j.cancels } : {} }
   } catch {
     // fall through
   }
@@ -418,11 +446,15 @@ export function applyReply(
   if (!read) return null
   const was = store.threads[msg.thread]
   if (read.kind === "cancelled") {
+    // Kept for the thread whatever was read before it, so an older booking reply read later still sees it.
+    const last = store.cancels[msg.thread]
+    if (!last || Date.parse(last) < sentMs) store.cancels[msg.thread] = msg.sentIso
     if (!was || Date.parse(was.sentAt) > sentMs) return null
-    store.threads[msg.thread] = { ...was, cancelledAt: msg.sentIso }
+    store.threads[msg.thread] = { ...was, cancelledAt: was.cancelledAt && Date.parse(was.cancelledAt) > sentMs ? was.cancelledAt : msg.sentIso }
     return "cancelled"
   }
   if (was && Date.parse(was.sentAt) > sentMs) return null
+  const cancel = store.cancels[msg.thread]
   store.threads[msg.thread] = {
     thread: msg.thread,
     msg: msg.id,
@@ -436,8 +468,8 @@ export function applyReply(
     space: read.space,
     emailHash: msg.guest.emailHash,
     sentence: read.sentence,
-    // A later booking reply means it is on again.
-    cancelledAt: was?.cancelledAt && Date.parse(was.cancelledAt) > sentMs ? was.cancelledAt : null,
+    // Cancelled only by a cancel after this reply; a later booking reply means it is on again.
+    cancelledAt: cancel && Date.parse(cancel) > sentMs ? cancel : null,
   }
   return "booked"
 }
@@ -446,6 +478,8 @@ export function applyReply(
 export function pruneStore(store: MailStore, today: string, nowMs: number, keepDays: number): MailStore {
   const floor = new Date(Date.parse(`${today}T00:00:00Z`) - 14 * 86_400_000).toISOString().slice(0, 10)
   const threads = Object.fromEntries(Object.entries(store.threads).filter(([, r]) => r.date >= floor))
-  const seen = Object.fromEntries(Object.entries(store.seen).filter(([, ms]) => ms >= nowMs - (keepDays + 10) * 86_400_000))
-  return { v: 1, seen, threads }
+  const oldest = nowMs - (keepDays + 10) * 86_400_000
+  const seen = Object.fromEntries(Object.entries(store.seen).filter(([, ms]) => ms >= oldest))
+  const cancels = Object.fromEntries(Object.entries(store.cancels).filter(([, at]) => Date.parse(at) >= oldest))
+  return { v: 1, seen, threads, cancels }
 }
