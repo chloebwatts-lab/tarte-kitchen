@@ -965,6 +965,21 @@ test("live spend: half dollars round away from zero like the Sunday email, so th
   assert.doesNotMatch(html, /\$4,319/)
 })
 
+test("live spend: stock bought ahead shows the invoices and the one line under spent to date", () => {
+  const base = snapshot()
+  const b0 = base.spendPacing!.buckets[0]
+  const html = renderDigestHtml(
+    snapshot({
+      spendPacing: {
+        ...base.spendPacing!,
+        buckets: [{ ...b0, spentToDate: 12000, estimatedSpentToDate: 7000, estimatedUninvoiced: 0, stockNotes: ["Includes $5,000 of Parallel Roasters bought ahead, spread over the next 2 weeks"] }],
+      },
+    }),
+    narrative
+  )
+  assert.match(html, /\$7,000<div[^>]*>\$12,000 invoiced<\/div><div[^>]*>Includes \$5,000 of Parallel Roasters bought ahead, spread over the next 2 weeks<\/div>/)
+})
+
 test("live spend: a digest stored before 23 Oct (no still-to-come fields) still renders its % of cap, no undefined or NaN", () => {
   const base = snapshot()
   const { usualStillToCome: _u, remainingBeforeStillToCome: _r, overdueGap: _g, overdueGapLabel: _l, ...old } = base.spendPacing!.buckets[0]

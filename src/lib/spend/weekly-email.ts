@@ -93,14 +93,18 @@ function overdueNames(b: BucketSpendData): string {
  */
 function bucketLine(b: BucketSpendData, daysLeft: number): string {
   if (b.budget == null) {
-    return `${b.label}: ${money0(b.spentToDate)} spent so far. No sales forecast loaded, so no budget to compare against.`
+    return `${b.label}: ${money0(b.spentToDate)} spent so far${b.stockNotes?.length ? ` (${b.stockNotes.join(". ")})` : ""}. No sales forecast loaded, so no budget to compare against.`
   }
   const left = b.leftToSpend ?? 0
   const toCome = hasStillToCome(b)
+  // Stock bought ahead (bought-ahead.ts) sits beside the invoices it explains
+  const stock = b.stockNotes?.length ? `. ${b.stockNotes.join(". ")}` : ""
   const usedDetail =
     b.estimatedUninvoiced > 0
-      ? ` (${money0(b.spentToDate)} invoiced plus about ${money0(b.estimatedUninvoiced)} delivered but not invoiced yet)`
-      : ""
+      ? ` (${money0(b.spentToDate)} invoiced plus about ${money0(b.estimatedUninvoiced)} delivered but not invoiced yet${stock})`
+      : stock
+        ? ` (${money0(b.spentToDate)} invoiced${stock})`
+        : ""
   const who = stillToComeNames(b)
   const overdue = hasOverdue(b)
     ? `about ${money0(b.overdueGap)} of overdue invoices (${overdueNames(b)}, delivered but their invoices stopped coming in)`

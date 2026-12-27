@@ -33,11 +33,12 @@ import { buildSpendSnapshot, snapshotWindow } from "./snapshot"
 import { cogsTargetFor } from "@/lib/targets/summer"
 import { loadUberDays } from "@/lib/uber/days"
 import { ROSTER_DAY_FORECASTS_KEY, parseRosterDays } from "@/lib/shifts/labour"
+import { STOCK_KEEPS_ALIASES } from "./expected-suppliers"
 import type { CurrentWeekSpendSnapshot } from "./types"
 
 export async function getCurrentWeekSpend(): Promise<CurrentWeekSpendSnapshot> {
   const now = new Date()
-  const { start, end, historyStart: earliest8wkStart } = snapshotWindow(now)
+  const { start, end, historyStart: earliest8wkStart, stockHistoryStart } = snapshotWindow(now)
   // Today's weekday on the 4 weeks before, for how much of a day's takings
   // is usually in by now (the wage % does the same, labour-live.ts)
   const todayKey = new Date(`${new Date(now.getTime() + 10 * 60 * 60 * 1000).toISOString().slice(0, 10)}T00:00:00Z`)
@@ -59,6 +60,7 @@ export async function getCurrentWeekSpend(): Promise<CurrentWeekSpendSnapshot> {
     events,
     rosterDaysRow,
     hourlyRows,
+    olderInvoiceHistory,
   ] = await Promise.all([
     db.invoice.findMany({
       where: {
@@ -144,6 +146,18 @@ export async function getCurrentWeekSpend(): Promise<CurrentWeekSpendSnapshot> {
       where: { date: { in: sameWeekdays } },
       select: { venue: true, date: true, hour: true, revenueIncGst: true },
     }),
+    // The weeks before the history, suppliers whose stock keeps only: a
+    // stock-up spread into the history weeks and the usual it is judged
+    // against (bought-ahead.ts, STOCK_HISTORY_WEEKS)
+    db.invoice.findMany({
+      where: {
+        invoiceDate: { gte: stockHistoryStart, lt: earliest8wkStart },
+        status: { notIn: ["ERROR", "STATEMENT", "DUPLICATE", "ORDER_CONFIRMATION", "REJECTED"] },
+        venue: { not: null },
+        OR: STOCK_KEEPS_ALIASES.map((a) => ({ supplierName: { equals: a, mode: "insensitive" as const } })),
+      },
+      select: { invoiceDate: true, venue: true, supplierName: true, total: true, subtotal: true, gst: true },
+    }),
   ])
 
   const iso = (d: Date) => d.toISOString().slice(0, 10)
@@ -166,6 +180,7 @@ export async function getCurrentWeekSpend(): Promise<CurrentWeekSpendSnapshot> {
       events: events.map((e) => ({ date: iso(e.date), venue: e.venue, exGst: Number(e.exGst) })),
       rosterDays: parseRosterDays(rosterDaysRow?.value).filter((r) => r.date >= startKey && r.date < endKey),
       hourlyHistory: hourlyRows.map((h) => ({ date: iso(h.date), venue: h.venue, hour: h.hour, revenueIncGst: Number(h.revenueIncGst) })),
+      olderInvoiceHistory,
     },
     now
   )

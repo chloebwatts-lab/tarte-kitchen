@@ -230,9 +230,13 @@ function BucketCard({ bucket }: { bucket: BucketSpendData }) {
             label="Spent so far"
             value={fmt(bucket.estimatedSpentToDate)}
             sub={
-              bucket.estimatedUninvoiced > 0
+              (bucket.estimatedUninvoiced > 0
                 ? `${fmt(bucket.spentToDate)} invoiced (${bucket.invoiceCount}) plus about ${fmt(bucket.estimatedUninvoiced)} delivered but not invoiced yet`
-                : `${bucket.invoiceCount} invoices`
+                : bucket.stockNotes?.length
+                ? `${fmt(bucket.spentToDate)} invoiced (${bucket.invoiceCount})`
+                : `${bucket.invoiceCount} invoices`) +
+              // Stock bought ahead, spread over the weeks it is used (bought-ahead.ts)
+              (bucket.stockNotes?.length ? `. ${bucket.stockNotes.join(". ")}` : "")
             }
           />
           <Tile

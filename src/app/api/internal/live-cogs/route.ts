@@ -14,7 +14,10 @@ export const dynamic = "force-dynamic"
  * leftBeforeStillToCome is budget minus spend so far. Since 25 Oct 2026 both
  * also take off overdueGap (delivered, not invoiced because the supplier's
  * invoices stopped, overdueGapRows say who), which projectedEndOfWeek and
- * projectedPct count once.
+ * projectedPct count once. Since 27 Dec 2026 stock bought ahead is spread
+ * over the weeks it is used (bought-ahead.ts): boughtAhead is invoiced this
+ * week but not counted in it, fromStock counted though invoiced earlier, and
+ * stockNotes the one line per supplier the owner note shows.
  * Bearer = CRON_SECRET like the other internal routes.
  */
 export async function GET(req: NextRequest) {
@@ -29,6 +32,9 @@ export async function GET(req: NextRequest) {
       label: b.label,
       spentToDate: Math.round(b.spentToDate),
       estimatedSpentToDate: Math.round(b.estimatedSpentToDate),
+      boughtAhead: Math.round(b.boughtAhead ?? 0),
+      fromStock: Math.round(b.fromStock ?? 0),
+      stockNotes: b.stockNotes ?? [],
       revenueToDateExGst: b.revenueToDateExGst == null ? null : Math.round(b.revenueToDateExGst),
       revenueDaysReported: b.revenueDaysReported,
       lastRevenueDate: b.lastRevenueDate,

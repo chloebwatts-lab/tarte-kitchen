@@ -126,6 +126,9 @@ interface SpendPacingSection {
     /// spentToDate grossed up for deliveries not yet invoiced (same basis as /spend)
     estimatedSpentToDate: number
     estimatedUninvoiced: number
+    /// Stock bought ahead, spread over the weeks it is used (bought-ahead.ts):
+    /// one plain line per supplier. Optional for older stored snapshots.
+    stockNotes?: string[]
     /// Usual deliveries still to come before Tuesday close (same basis as /spend)
     usualStillToCome: number
     projectedEndOfWeek: number
@@ -970,7 +973,11 @@ async function buildCogsFromInvoices(week: DigestWeek): Promise<CogsSection> {
   const empty: CogsSection = { weekStartWed: null, source: null, perVenue: [] }
   const nextWed = new Date(week.start.getTime() + 7 * 86400000)
   const { exGstInvoiceAmount } = await import("@/lib/spend/gst")
-  const [invoices, revenue, targets] = await Promise.all([
+  const { bucketStockLedgers, bucketStockLines, STOCK_HISTORY_WEEKS } = await import("@/lib/spend/snapshot")
+  const { STOCK_KEEPS_ALIASES } = await import("@/lib/spend/expected-suppliers")
+  const { stockNotes } = await import("@/lib/spend/bought-ahead")
+  const stockFrom = new Date(week.start.getTime() - STOCK_HISTORY_WEEKS * 7 * 86400000)
+  const [invoices, revenue, targets, stockRows] = await Promise.all([
     db.invoice.findMany({
       where: {
         invoiceDate: { gte: week.start, lt: nextWed },
@@ -980,6 +987,18 @@ async function buildCogsFromInvoices(week: DigestWeek): Promise<CogsSection> {
     }),
     posPlusUberRevenue(week.start, week.end),
     db.venueCogsTarget.findMany(),
+    // Suppliers whose stock keeps, the week and the STOCK_HISTORY_WEEKS
+    // before: stock bought ahead counts over the weeks it is used, as on the
+    // live tracker
+    db.invoice.findMany({
+      where: {
+        invoiceDate: { gte: stockFrom, lt: nextWed },
+        status: { notIn: [...UNCOUNTED_INVOICE_STATUSES] },
+        venue: { not: null },
+        OR: STOCK_KEEPS_ALIASES.map((a) => ({ supplierName: { equals: a, mode: "insensitive" as const } })),
+      },
+      select: { invoiceDate: true, venue: true, supplierName: true, total: true, subtotal: true, gst: true },
+    }),
   ])
   if (invoices.length === 0) return empty
 
@@ -995,6 +1014,12 @@ async function buildCogsFromInvoices(week: DigestWeek): Promise<CogsSection> {
       spend.CURRUMBIN += amt * sp.CURRUMBIN
     } else unassigned += amt
   }
+  // Stock bought ahead this week comes off, stock bought earlier and used
+  // this week goes on (bought-ahead.ts, Chloe 27 Dec 2026: "Spread it")
+  const ledgers = bucketStockLedgers(stockRows, week.start)
+  const stock = { BURLEIGH: bucketStockLines(ledgers.BURLEIGH, week.start), CURRUMBIN: bucketStockLines(ledgers.CURRUMBIN, week.start) }
+  for (const b of ["BURLEIGH", "CURRUMBIN"] as const) for (const l of stock[b]) spend[b] += l.fromStock - l.boughtAhead
+  const stockNote = (b: "BURLEIGH" | "CURRUMBIN") => (stock[b].length ? ` ${stockNotes(stock[b]).join(". ")}.` : "")
   const targetFor = (v: Venue) => {
     const t = targets.find((x) => x.venue === v)
     return cogsTargetFor(v, week.start, t ? Number(t.targetPct) : null)
@@ -1023,13 +1048,13 @@ async function buildCogsFromInvoices(week: DigestWeek): Promise<CogsSection> {
     weekStartWed: dateKey(week.start),
     source: "invoices",
     perVenue: [
-      row("Burleigh", spend.BURLEIGH, burleighRev, targetFor(Venue.BURLEIGH), caveat),
+      row("Burleigh", spend.BURLEIGH, burleighRev, targetFor(Venue.BURLEIGH), caveat + stockNote("BURLEIGH")),
       row(
         "Beach House + Tea Garden",
         spend.CURRUMBIN,
         currumbinRev,
         targetFor(Venue.BEACH_HOUSE),
-        "Same basis. Revenue is POS plus Uber Eats plus Xero event invoices, ex GST."
+        "Same basis. Revenue is POS plus Uber Eats plus Xero event invoices, ex GST." + stockNote("CURRUMBIN")
       ),
     ],
   }
@@ -1521,6 +1546,7 @@ async function buildSpendPacing(): Promise<SpendPacingSection> {
       overdueGapLabel: b.overdueGapRows.map((r) => `${r.supplier} ${gapDaysLabel(r.days)}`).join(", "),
       estimatedSpentToDate: b.estimatedSpentToDate,
       estimatedUninvoiced: b.estimatedUninvoiced,
+      stockNotes: b.stockNotes ?? [],
       usualStillToCome: b.usualStillToCome,
       projectedEndOfWeek: b.projectedEndOfWeek,
       // Same basis as the /spend headline and the Sunday email: what is

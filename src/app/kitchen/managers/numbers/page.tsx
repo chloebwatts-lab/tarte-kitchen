@@ -212,7 +212,7 @@ function CogsCard({ b }: { b: BucketSpendData }) {
       <div className="mt-4">
         <Row
           label="Spent so far"
-          sub={`${money(b.spentToDate)} invoiced${b.estimatedUninvoiced > 0 ? `, ${money(b.estimatedUninvoiced)} already delivered (to yesterday) with the invoice still to land` : ""}`}
+          sub={`${money(b.spentToDate)} invoiced${b.estimatedUninvoiced > 0 ? `, ${money(b.estimatedUninvoiced)} already delivered (to yesterday) with the invoice still to land` : ""}${b.stockNotes?.length ? `. ${b.stockNotes.join(". ")}` : ""}`}
           value={money(b.estimatedSpentToDate)}
         />
         {b.overdueGap > 0 && (

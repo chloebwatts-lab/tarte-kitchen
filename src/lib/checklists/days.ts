@@ -31,7 +31,7 @@ export const QLD_PUBLIC_HOLIDAYS: ReadonlySet<string> = new Set([
   "2027-03-27", // Easter Saturday
   "2027-03-28", // Easter Sunday
   "2027-03-29", // Easter Monday
-  "2027-04-25", // Anzac Day
+  "2027-04-26", // Anzac Day: 25 April is a Sunday, so Monday 26 (qld.gov.au)
   "2027-05-03", // Labour Day
   "2027-10-04", // King's Birthday
   "2027-12-25", // Christmas Day

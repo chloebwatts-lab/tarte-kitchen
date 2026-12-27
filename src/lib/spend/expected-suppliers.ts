@@ -40,6 +40,10 @@ export interface ExpectedSupplier {
   /// Free-text note shown next to the row (e.g. "booze, folded into
   /// Drinks line in COGS xlsx; needs accounts@ added").
   note?: string
+  /// Its stock keeps for weeks (coffee, dry goods, liquor), so a big week
+  /// of it can be stock bought ahead and spread over the weeks it is used
+  /// (bought-ahead.ts). Fresh food never: a big week of it is a busy week.
+  keeps?: boolean
 }
 
 export const EXPECTED_SUPPLIERS: ExpectedSupplier[] = [
@@ -114,6 +118,7 @@ export const EXPECTED_SUPPLIERS: ExpectedSupplier[] = [
     category: "pastry-dry",
     expectedIntervalDays: 7,
     critical: false,
+    keeps: true,
     note: "Sender changed to mail@fermexdistributors.com.au ~2026-06-30 (sat in unknown-sender queue until mapped 2026-07-12)",
   },
   {
@@ -205,6 +210,7 @@ export const EXPECTED_SUPPLIERS: ExpectedSupplier[] = [
     category: "booze",
     expectedIntervalDays: 7,
     critical: true,
+    keeps: true,
     note: "Added 2026-05-17, invoices from accountsreceivable@joval.com.au",
   },
   {
@@ -213,6 +219,7 @@ export const EXPECTED_SUPPLIERS: ExpectedSupplier[] = [
     category: "booze",
     expectedIntervalDays: 14,
     critical: true,
+    keeps: true,
     note: "Forwarded via shawna@tarte.com.au, subject pattern 'Fwd: Invoice - …'. Added 2026-05-17.",
   },
   {
@@ -246,6 +253,7 @@ export const EXPECTED_SUPPLIERS: ExpectedSupplier[] = [
     category: "specialty",
     expectedIntervalDays: 7,
     critical: false,
+    keeps: true,
     note: "Coffee, one invoice per venue per week. Burleigh's comes via Unleashed (noreply@unleashedsoftware.com); Currumbin's only from accounts@parallelroasters.com, subject 'Tarte Beachouse' (mapped 2026-10-16)",
   },
   {
@@ -285,6 +293,7 @@ export const EXPECTED_SUPPLIERS: ExpectedSupplier[] = [
     category: "booze",
     expectedIntervalDays: 30,
     critical: false,
+    keeps: true,
   },
   {
     canonicalName: "El Chori",
@@ -308,6 +317,14 @@ export const EXPECTED_SUPPLIERS: ExpectedSupplier[] = [
  * Lookup: any invoice supplierName string → its canonical expected
  * supplier (or null if it's not on the list).
  */
+/** Whether a supplier's stock keeps (by canonical name, spendSupplierKey). */
+export function stockKeeps(canonicalName: string): boolean {
+  return EXPECTED_SUPPLIERS.some((s) => s.canonicalName === canonicalName && s.keeps === true)
+}
+
+/** Every invoice name of the suppliers whose stock keeps, for the stock query. */
+export const STOCK_KEEPS_ALIASES: string[] = EXPECTED_SUPPLIERS.filter((s) => s.keeps).flatMap((s) => s.nameAliases)
+
 export function matchExpectedSupplier(
   invoiceSupplierName: string
 ): ExpectedSupplier | null {

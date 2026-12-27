@@ -800,3 +800,26 @@ test("second line on a half-cent boundary: -$0.50 before the deliveries reads '$
   assert.doesNotMatch(text, /-\$1 left/)
   assert.match(html, /-\$1,801/)
 })
+
+test("stock bought ahead: the line sits beside the invoices it explains (Chloe 27 Dec 2026, Spread it)", () => {
+  const snap = snapshot({
+    buckets: [
+      bucket({
+        bucket: "BURLEIGH",
+        spentToDate: 12000,
+        estimatedSpentToDate: 7000,
+        estimatedUninvoiced: 0,
+        boughtAhead: 5000,
+        fromStock: 0,
+        stockNotes: ["Includes $5,000 of Parallel Roasters bought ahead, spread over the next 2 weeks"],
+        budget: 10000,
+        paceStatus: "on-track",
+      }),
+    ],
+  })
+  const { text } = render(snap)
+  assert.match(
+    text,
+    /\$7,000 spent so far of the \$10,000 budget \(\$12,000 invoiced\. Includes \$5,000 of Parallel Roasters bought ahead, spread over the next 2 weeks\)\./
+  )
+})

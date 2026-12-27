@@ -17,7 +17,9 @@
  *    2026 the overdue gap (overdue-gap.ts) is a fourth term on both sides:
  *    left + used + still to come + overdue = budget and pace = used + still
  *    to come + overdue, so a supplier whose invoices stopped is counted once
- *    in each, never ignored by one and doubled by the other.
+ *    in each, never ignored by one and doubled by the other. Since 27 Dec
+ *    2026 stock bought ahead (bought-ahead.ts) is a term of the spend so far:
+ *    used = invoiced + not invoiced yet − bought ahead + from stock.
  */
 
 import type { BucketSpendData, CurrentWeekSpendSnapshot } from "./types"
@@ -65,10 +67,23 @@ export function checkBucket(b: BucketSpendData, todayAest: string): string[] {
 
   // ---- spend side
   if (b.spentToDate < 0) p.push(tag(`spentToDate is negative (${b.spentToDate})`))
-  if (b.estimatedSpentToDate + 0.01 < b.spentToDate)
-    p.push(tag(`estimatedSpentToDate ${b.estimatedSpentToDate} is below invoices in hand ${b.spentToDate}`))
-  if (!near(b.estimatedUninvoiced, b.estimatedSpentToDate - b.spentToDate))
-    p.push(tag(`estimatedUninvoiced ${b.estimatedUninvoiced} ≠ estimatedSpentToDate − spentToDate`))
+  // Stock bought ahead (bought-ahead.ts): this week's comes off the spend so
+  // far, earlier stock used this week goes on; the gross-up is never negative
+  const boughtAhead = b.boughtAhead ?? 0
+  const fromStock = b.fromStock ?? 0
+  if (!finite(boughtAhead) || !finite(fromStock)) p.push(tag(`boughtAhead or fromStock is not a finite number`))
+  if (boughtAhead < 0) p.push(tag(`boughtAhead is negative (${boughtAhead})`))
+  if (fromStock < 0) p.push(tag(`fromStock is negative (${fromStock})`))
+  if (b.estimatedUninvoiced < -0.01)
+    p.push(tag(`estimatedSpentToDate ${b.estimatedSpentToDate} is below invoices in hand ${b.spentToDate} less stock bought ahead ${boughtAhead}`))
+  if (!near(b.estimatedUninvoiced, b.estimatedSpentToDate - b.spentToDate + boughtAhead - fromStock))
+    p.push(tag(`estimatedUninvoiced ${b.estimatedUninvoiced} ≠ estimatedSpentToDate − spentToDate + boughtAhead − fromStock`))
+  if (b.stock) {
+    if (!near(b.stock.reduce((a, l) => a + l.boughtAhead, 0), boughtAhead, 0.5)) p.push(tag(`stock rows do not add to boughtAhead ${boughtAhead}`))
+    if (!near(b.stock.reduce((a, l) => a + l.fromStock, 0), fromStock, 0.5)) p.push(tag(`stock rows do not add to fromStock ${fromStock}`))
+    for (const l of b.stock)
+      if (l.coversWeek && b.stillToCome.some((r) => r.supplier === l.supplier)) p.push(tag(`${l.supplier} is on stock and still to come`))
+  }
 
   // ---- still to come: never negative, the list adds up to the total
   if (b.usualStillToCome < 0) p.push(tag(`usualStillToCome is negative (${b.usualStillToCome})`))

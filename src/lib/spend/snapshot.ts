@@ -25,6 +25,13 @@
  * the day it lands on. Takings are all revenue, tills + Uber + events, with
  * the roster's own forecast for the days to come (takings.ts, projection.ts):
  * the wage % basis.
+ *
+ * Since 27 Dec 2026 stock bought ahead is spread over the weeks it is used
+ * (bought-ahead.ts, Chloe: "Spread it"): a stock-up week counts the
+ * supplier's usual and each week after tops up from the carried stock. The
+ * stock is kept out of the gross-up, the overdue gap and still to come, and
+ * the 8 weeks of history count the spread figures, not the spike or the
+ * empty weeks after it.
  */
 
 import { Venue } from "@/generated/prisma/client"
@@ -45,12 +52,24 @@ import {
 import { supplierWeekdayUsual, usualStillToCome, type SupplierDayRow } from "./still-to-come"
 import { overdueGap } from "./overdue-gap"
 import { weekHolidays } from "./holidays"
+import {
+  BOUGHT_AHEAD_FROM,
+  MAX_SPREAD_WEEKS,
+  USUAL_WEEKS,
+  stillToComeLessStock,
+  stockLedger,
+  stockLineFor,
+  stockNotes,
+  type StockLine,
+  type StockWeek,
+} from "./bought-ahead"
 import { rosterWeek, withAllRevenue, type EventDay, type RosterDay, type UberDay } from "./takings"
 import { shareOfDayDone } from "@/lib/labour/live"
 import { suspectRevenueDay } from "./guards"
 import {
   EXPECTED_SUPPLIERS,
   matchExpectedSupplier,
+  stockKeeps,
   type ExpectedSupplier,
 } from "./expected-suppliers"
 import {
@@ -98,19 +117,108 @@ export interface SpendSnapshotRows {
   /// Hourly till rows for today's weekday, the 4 weeks before: how much of
   /// a day's takings is usually in by now
   hourlyHistory?: Array<{ date: string; venue: Venue; hour: number; revenueIncGst: number }>
+  /// Invoices of the suppliers whose stock keeps (STOCK_KEEPS_ALIASES), the
+  /// 14 weeks before the history (stockHistoryStart to historyStart): a
+  /// stock-up whose spread reaches the history weeks, and the usual it is
+  /// judged against
+  olderInvoiceHistory?: StockInvoiceRow[]
 }
 
 export interface SpendSnapshotOptions {
   /// Public holiday dates (yyyy-mm-dd); the Queensland list by default
   holidays?: readonly string[]
+  /// The first week a stock-up can be found in (bought-ahead.ts)
+  boughtAheadFrom?: string
 }
 
-/** The 8 weeks of history the snapshot reads, Wed 00:00 (UTC date) to this week's start. */
-export function snapshotWindow(now: Date): { start: Date; end: Date; historyStart: Date } {
+/** The invoice fields the stock ledger reads. */
+export type StockInvoiceRow = { supplierName: string; invoiceDate: Date | null; venue: Venue | null; total: Amount; subtotal: Amount; gst: Amount }
+
+/**
+ * Weeks of history the stock ledger reads before the week it is for: the 8
+ * history weeks, the MAX_SPREAD_WEEKS before them a stock-up spread into
+ * them can start in, and the USUAL_WEEKS that stock-up is judged against.
+ * With fewer, a stock-up 9 or more weeks back is no longer found and the
+ * history weeks it was spread over read as invoiced (the empty weeks).
+ */
+export const STOCK_HISTORY_WEEKS = 8 + MAX_SPREAD_WEEKS + USUAL_WEEKS
+
+/**
+ * The 8 weeks of history the snapshot reads, Wed 00:00 (UTC date) to this
+ * week's start, and the STOCK_HISTORY_WEEKS the stock ledger reads
+ * (stockHistoryStart).
+ */
+export function snapshotWindow(now: Date): { start: Date; end: Date; historyStart: Date; stockHistoryStart: Date } {
   const { start, end } = currentTarteWeekRange(now)
   const historyStart = new Date(start)
   historyStart.setUTCDate(historyStart.getUTCDate() - 7 * 8)
-  return { start, end, historyStart }
+  const stockHistoryStart = new Date(start)
+  stockHistoryStart.setUTCDate(stockHistoryStart.getUTCDate() - 7 * STOCK_HISTORY_WEEKS)
+  return { start, end, historyStart, stockHistoryStart }
+}
+
+const WEEK_MS_ = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * Each supplier whose stock keeps, per bucket, week by week
+ * (bought-ahead.ts): the STOCK_HISTORY_WEEKS (H) weeks before `start` and
+ * the week from `start`, oldest first, so index H is that week and H - k - 1
+ * the k-th week before (historyWeekIndex k). Only suppliers with stock in
+ * their ledger. Rows outside those H + 1 weeks are ignored.
+ */
+export function bucketStockLedgers(
+  rows: Iterable<StockInvoiceRow>,
+  start: Date,
+  from: string = BOUGHT_AHEAD_FROM
+): Record<SpendBucket, Map<string, StockWeek[]>> {
+  const n = STOCK_HISTORY_WEEKS + 1
+  const raw: Record<SpendBucket, Map<string, number[]>> = { BURLEIGH: new Map(), CURRUMBIN: new Map() }
+  for (const row of rows) {
+    if (!row.invoiceDate || (row.subtotal == null && row.total == null)) continue
+    const supplier = spendSupplierKey(row.supplierName)
+    if (!stockKeeps(supplier)) continue
+    const ms = row.invoiceDate.getTime()
+    if (ms >= start.getTime() + WEEK_MS_) continue
+    const ago = ms >= start.getTime() ? 0 : Math.floor((start.getTime() - ms - 1) / WEEK_MS_) + 1
+    if (ago >= n) continue
+    const amt = exGstInvoiceAmount(row)
+    const split = sharedSplit(row.supplierName)
+    const parts: Array<[SpendBucket, number]> =
+      row.venue === "BOTH"
+        ? [
+            ["BURLEIGH", amt * split.BURLEIGH],
+            ["CURRUMBIN", amt * split.CURRUMBIN],
+          ]
+        : (() => {
+            const b = venueToBucket(row.venue)
+            return b ? [[b, amt] as [SpendBucket, number]] : []
+          })()
+    for (const [bucket, amount] of parts) {
+      const weeks = raw[bucket].get(supplier) ?? new Array<number>(n).fill(0)
+      weeks[n - 1 - ago] += amount
+      raw[bucket].set(supplier, weeks)
+    }
+  }
+  const firstWeek = n - 1 - Math.floor((start.getTime() - Date.parse(`${from}T00:00:00Z`)) / WEEK_MS_)
+  const out: Record<SpendBucket, Map<string, StockWeek[]>> = { BURLEIGH: new Map(), CURRUMBIN: new Map() }
+  for (const bucket of SPEND_BUCKETS)
+    for (const [supplier, weeks] of raw[bucket]) {
+      const ledger = stockLedger(weeks, firstWeek)
+      if (ledger.some((w) => w.boughtAhead > 0 || w.fromStock > 0)) out[bucket].set(supplier, ledger)
+    }
+  return out
+}
+
+/** The week from `start`'s stock lines for one bucket (bought-ahead.ts). */
+export function bucketStockLines(ledgers: ReadonlyMap<string, StockWeek[]>, start: Date): StockLine[] {
+  const n = STOCK_HISTORY_WEEKS + 1
+  const weekOf = (i: number) => new Date(start.getTime() - (n - 1 - i) * WEEK_MS_).toISOString().slice(0, 10)
+  const lines: StockLine[] = []
+  for (const [supplier, ledger] of ledgers) {
+    const line = stockLineFor(supplier, ledger, weekOf)
+    if (line) lines.push(line)
+  }
+  return lines.sort((a, b) => a.supplier.localeCompare(b.supplier))
 }
 
 /**
@@ -190,6 +298,21 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date, options: 
   const todayAest = aestDateKey(now)
   // Public holidays this week: no deliveries (holidays.ts)
   const holidays = weekHolidays(start.toISOString().slice(0, 10), options.holidays)
+  // Stock bought ahead (bought-ahead.ts), per bucket and keeping supplier
+  const stockLedgers = bucketStockLedgers(
+    [...(rows.olderInvoiceHistory ?? []), ...invoiceHistory, ...invoices],
+    start,
+    options.boughtAheadFrom
+  )
+  // A history week (historyWeekIndex k) as its ledger counted it: a
+  // stock-up week's invoices scaled down to the usual, and the top-up the
+  // weeks after count from the stock
+  const stockWeekOf = (bucket: SpendBucket, supplier: string, k: number | null): StockWeek | undefined =>
+    k == null ? undefined : stockLedgers[bucket].get(supplier)?.[STOCK_HISTORY_WEEKS - 1 - k]
+  const countedShare = (bucket: SpendBucket, supplier: string, k: number | null): number => {
+    const w = stockWeekOf(bucket, supplier, k)
+    return w && w.boughtAhead > 0 && w.raw > 0 ? w.counted / w.raw : 1
+  }
 
   // Takings are all revenue, tills + Uber + events, the wage % basis
   // (takings.ts). One pass over this week and the history together, then
@@ -482,22 +605,47 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date, options: 
         supplier: canonical,
       }
       if (exGst > 0) markInvoiced(canonical, row.invoiceDate)
+      // Stock bought ahead counts as its usual in the week it was bought
+      const k = historyWeekIndex(start.getTime(), invoiceDateMs)
       if (row.venue === "BOTH") {
         const split = sharedSplit(row.supplierName)
-        spendRows.BURLEIGH.push({ idx, amount: exGst * split.BURLEIGH })
-        spendRows.CURRUMBIN.push({ idx, amount: exGst * split.CURRUMBIN })
-        addHistorySpend("BURLEIGH", row.invoiceDate, exGst * split.BURLEIGH, canonical, idx)
-        addHistorySpend("CURRUMBIN", row.invoiceDate, exGst * split.CURRUMBIN, canonical, idx)
-        lagRows.BURLEIGH.push({ ...lagBase, amount: exGst * split.BURLEIGH })
-        lagRows.CURRUMBIN.push({ ...lagBase, amount: exGst * split.CURRUMBIN })
+        const b = exGst * split.BURLEIGH * countedShare("BURLEIGH", canonical, k)
+        const c = exGst * split.CURRUMBIN * countedShare("CURRUMBIN", canonical, k)
+        spendRows.BURLEIGH.push({ idx, amount: b })
+        spendRows.CURRUMBIN.push({ idx, amount: c })
+        addHistorySpend("BURLEIGH", row.invoiceDate, b, canonical, idx)
+        addHistorySpend("CURRUMBIN", row.invoiceDate, c, canonical, idx)
+        lagRows.BURLEIGH.push({ ...lagBase, amount: b })
+        lagRows.CURRUMBIN.push({ ...lagBase, amount: c })
         continue
       }
       const bucket = venueToBucket(row.venue)
       if (!bucket) continue
-      spendRows[bucket].push({ idx, amount: exGst })
-      addHistorySpend(bucket, row.invoiceDate, exGst, canonical, idx)
-      lagRows[bucket].push({ ...lagBase, amount: exGst })
+      const amount = exGst * countedShare(bucket, canonical, k)
+      spendRows[bucket].push({ idx, amount })
+      addHistorySpend(bucket, row.invoiceDate, amount, canonical, idx)
+      lagRows[bucket].push({ ...lagBase, amount })
     }
+    // ... and the weeks after count their top-up from the stock, on the days
+    // the supplier usually delivers, so a quiet week after a stock-up is not
+    // a $0 week in the usual
+    for (const bucket of SPEND_BUCKETS)
+      for (const [supplier, ledger] of stockLedgers[bucket]) {
+        const days = new Array<number>(7).fill(0)
+        for (const r of supplierDayRows[bucket]) if (r.supplier === supplier && r.amount > 0) days[r.day] += r.amount
+        const sum = days.reduce((a, b) => a + b, 0)
+        const shares = sum > 0 ? days.map((v) => v / sum) : [1, 0, 0, 0, 0, 0, 0]
+        for (let k = 0; k < 8; k++) {
+          const w = ledger[STOCK_HISTORY_WEEKS - 1 - k]
+          if (!w || !(w.fromStock > 0)) continue
+          historyWeeks[bucket][k].spend += w.fromStock
+          for (const [day, share] of shares.entries()) {
+            if (!(share > 0)) continue
+            supplierDayRows[bucket].push({ supplier, week: k, day, amount: w.fromStock * share })
+            spendRows[bucket].push({ idx: day, amount: w.fromStock * share })
+          }
+        }
+      }
     for (const bucket of SPEND_BUCKETS) {
       revenueShares[bucket] = buildShares(revRows[bucket])
       spendShares[bucket] = buildShares(spendRows[bucket])
@@ -734,6 +882,13 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date, options: 
           }
         : null
     const supplierUsual = usualInput ? supplierWeekdayUsual(usualInput) : null
+    // Stock bought ahead this week, or counted this week from stock bought
+    // earlier (bought-ahead.ts). Such a supplier counts its usual: none of it
+    // is overdue, grossed up or (while the stock lasts) still to come.
+    const stock = bucketStockLines(stockLedgers[bucket], start)
+    const onStock = new Set(stock.map((l) => l.supplier))
+    const boughtAhead = cents(stock.reduce((a, l) => a + l.boughtAhead, 0))
+    const fromStock = cents(stock.reduce((a, l) => a + l.fromStock, 0))
     // Steady = invoiced this venue in each of the last two weeks (overdue-gap.ts)
     const weeksInvoiced = new Map<string, Set<number>>()
     for (const r of supplierDayRows[bucket]) {
@@ -742,7 +897,7 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date, options: 
       set.add(r.week)
       weeksInvoiced.set(r.supplier, set)
     }
-    const steady = new Set([...weeksInvoiced].flatMap(([sup, w]) => (w.size === 2 ? [sup] : [])))
+    const steady = new Set([...weeksInvoiced].flatMap(([sup, w]) => (w.size === 2 && !onStock.has(sup) ? [sup] : [])))
     const gap = supplierUsual
       ? overdueGap({
           usual: supplierUsual,
@@ -764,27 +919,31 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date, options: 
     // its invoices in hand): its days before today are what it has invoiced
     // plus the overdue gap, so the gross-up adding a share for them as well
     // would count them twice.
-    let gapSupplierBeforeToday = 0
-    for (const sup of gapSuppliers) gapSupplierBeforeToday += agg.beforeTodayBySupplier.get(sup) ?? 0
-    const beforeToday = agg.spentBeforeToday - gapSupplierBeforeToday
+    // A supplier on stock is left out the same way: its week is its usual.
+    const outOfGrossUp = new Set([...gapSuppliers, ...onStock])
+    let outBeforeToday = 0
+    for (const sup of outOfGrossUp) outBeforeToday += agg.beforeTodayBySupplier.get(sup) ?? 0
+    const beforeToday = agg.spentBeforeToday - outBeforeToday
     const completeness =
       todayIdx > 0
         ? arrivalCompleteness(
-            gapSuppliers.size ? lagRows[bucket].filter((r) => !gapSuppliers.has(r.supplier)) : lagRows[bucket],
+            outOfGrossUp.size ? lagRows[bucket].filter((r) => !outOfGrossUp.has(r.supplier)) : lagRows[bucket],
             aestNowMs - aestStartMs,
             todayIdx,
             holidays.days
           ) ?? 1
         : 1
-    const estimatedSpentToDate = cents(
-      Math.max(beforeToday, beforeToday / completeness) + (agg.spent - beforeToday)
-    )
-    const estimatedUninvoiced = cents(estimatedSpentToDate - spentToDate)
+    const grossedUp = Math.max(beforeToday, beforeToday / completeness)
+    // Stock bought ahead this week comes off; stock bought earlier and used
+    // this week goes on
+    const estimatedSpentToDate = cents(grossedUp + (agg.spent - beforeToday) - boughtAhead + fromStock)
+    const estimatedUninvoiced = cents(estimatedSpentToDate - spentToDate + boughtAhead - fromStock)
     const overdue = gap.total
 
-    const stillToCome = usualInput
+    const usualToCome = usualInput
       ? usualStillToCome({ ...usualInput, todayIdx, invoiced: agg.invoicedDays, holidays })
       : null
+    const stillToCome = usualToCome && stock.length ? stillToComeLessStock(usualToCome, stock) : usualToCome
 
     // Pace: spent so far plus the overdue gap plus the same deliveries still
     // to come, so "left", "pace" and the COGS % agree (projection.ts).
@@ -851,6 +1010,10 @@ export function buildSpendSnapshot(rows: SpendSnapshotRows, now: Date, options: 
       budget: budget == null ? null : Math.round(budget * 100) / 100,
       estimatedSpentToDate,
       estimatedUninvoiced,
+      boughtAhead,
+      fromStock,
+      stock,
+      stockNotes: stockNotes(stock),
       usualStillToCome: usualStillToComeTotal,
       stillToCome: stillToCome?.rows ?? [],
       leftToSpend,

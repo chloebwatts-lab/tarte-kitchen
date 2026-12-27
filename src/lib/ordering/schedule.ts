@@ -56,6 +56,12 @@ export const QLD_PUBLIC_HOLIDAYS: readonly string[] = [
   "2027-04-26",
   "2027-05-03",
   "2027-10-04",
+  // Christmas 2027 falls on a weekend: Sat 25 and Sun 26 Dec plus the
+  // added Mon 27 and Tue 28 (qld.gov.au, Holidays Act 1983)
+  "2027-12-25",
+  "2027-12-26",
+  "2027-12-27",
+  "2027-12-28",
 ]
 
 const OFFSET_MS = 10 * 3_600_000

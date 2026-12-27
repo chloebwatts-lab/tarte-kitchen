@@ -7,6 +7,7 @@
 import { Venue } from "@/generated/prisma/client"
 import type { StillToComeRow } from "./still-to-come"
 import type { OverdueGapRow } from "./overdue-gap"
+import type { StockLine } from "./bought-ahead"
 
 export type { StillToComeRow, OverdueGapRow }
 
@@ -106,10 +107,26 @@ export interface BucketSpendData {
   budget: number | null
   /// Spent so far: spentToDate plus the deliveries of the days before today
   /// that are normally not invoiced yet at this point in the week (8-wk
-  /// arrival-lag profile). Today's invoices count as they are.
+  /// arrival-lag profile). Today's invoices count as they are. Less stock
+  /// bought ahead this week, plus stock bought earlier used this week.
   estimatedSpentToDate: number
-  /// estimatedSpentToDate minus spentToDate: delivered, not invoiced yet
+  /// Delivered, not invoiced yet: estimatedSpentToDate minus spentToDate,
+  /// before the stock (boughtAhead, fromStock). Never negative.
   estimatedUninvoiced: number
+  /// Stock bought ahead this week, ex GST: invoiced (in spentToDate) but
+  /// spread over the weeks it is used, so not in estimatedSpentToDate
+  /// (bought-ahead.ts). Optional for older stored snapshots.
+  boughtAhead?: number
+  /// Counted this week from stock bought ahead in an earlier week, ex GST:
+  /// in estimatedSpentToDate though not invoiced this week
+  fromStock?: number
+  /// The suppliers behind boughtAhead and fromStock
+  stock?: StockLine[]
+  /// One plain line per supplier for every page and email showing the
+  /// week's COGS, beside the invoices ("Includes $4,948 of Parallel
+  /// Roasters bought ahead, spread over the next 2 weeks"; the weeks after,
+  /// "Plus $2,863 of Parallel Roasters bought ahead in the week of 23 Dec")
+  stockNotes?: string[]
   /// The deliveries that usually still land before Tuesday close (ex GST):
   /// each supplier's 8-wk usual for the rest of today (if it has not
   /// invoiced for today yet) and the days after, at this week's trade.

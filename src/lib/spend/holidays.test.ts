@@ -25,6 +25,10 @@ test("New Year's Day 2027, a single Friday, moves to the Saturday; the weeks aft
   assert.deepEqual(landing("2027-04-28"), { [MON]: TUE })
   // an ordinary week
   assert.equal(weekHolidays("2027-02-03").days.size, 0)
+  // Anzac Day 2027 is Mon 26 April (25 April is a Sunday): to the Tuesday
+  assert.deepEqual(landing("2027-04-21"), { [MON]: TUE })
+  // Christmas 2027 on a weekend: Sat 25 to Tue 28 Dec, all stocked on the Friday
+  assert.deepEqual(landing("2027-12-22"), { [SAT]: FRI, [SUN]: FRI, [MON]: FRI, [TUE]: FRI })
 })
 
 test("a run of holidays across the week start lands on the open day after it when the day before is last week", () => {
