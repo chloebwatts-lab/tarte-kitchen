@@ -53,7 +53,7 @@ const MENTION = /\bset[\s-]*(lunch|brunch)(?:es)?\b|\b(lunch|brunch)\s+set[\s-]*
 const DENIED =
   /\b(?:no(?:\s+to)?|not(?:\s+(?:doing|having|getting|booking))?|without|instead\s+of|rather\s+than|cancel(?:l?ed|s)?|changed?\s+from|(?:do|does|did)\s*(?:n[o'\u2019]?t|not)\s+(?:want|need)|don[\u2019']?t\s+(?:want|need))\s+(?:the\s+|a\s+|any\s+|our\s+)?set[\s-]*(?:lunch|brunch)(?:es)?\b/gi
 /** A question that is really an ask: "Can we please have the set lunch?" */
-const ASKING = /\bplease\b|^\s*(?:can|could|may)\s+(?:we|i)\s+(?:\w+\s+)?(?:have|get|book|do|pre-?order)\b/i
+const ASKING = /^\s*(?:can|could|may)\s+(?:we|i)\s+(?:\w+\s+)?(?:have|get|book|do|pre-?order)\b/i
 
 /** The text with "no set lunch" and the like taken out. */
 function withoutDenials(text: string): string {
@@ -101,10 +101,11 @@ const DATE_RE = /\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\b/g
 export function scrubContact(text: string): string {
   const dates: string[] = []
   return text
-    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/(\d)\s*[\u2010-\u2015\u2212]\s*(?=\d)/g, "$1-")
     .replace(DATE_RE, (d) => `\u0000${dates.push(d) - 1}\u0000`)
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "(email taken out)")
-    .replace(/\+?\d(?:[\s().-]*\d){7,}/g, "(number taken out)")
+    .replace(/\b0\d{3}\.\d{3}\.\d{3}\b/g, "(number taken out)")
+    .replace(/\+?\d(?:[\s()-]*\d){7,}/g, "(number taken out)")
     .replace(/\u0000(\d+)\u0000/g, (_, i: string) => dates[Number(i)])
 }
 
@@ -305,7 +306,7 @@ export function planSetMenuLines(rows: readonly NbiBookingIn[], existing: readon
       continue
     }
     // Staff's say wins, and a day gone by is not rewritten (nor moved onto one).
-    if (was.source === "Manual" || was.staffStatus || was.date < today || line.date < today) continue
+    if (was.source === "Manual" || was.staffStatus || was.date < today || (line.date < today && line.status !== "cancelled")) continue
     const patch: Partial<PastryLine> = {}
     // A cancel only cancels: the line keeps its own words (a set brunch stays a set brunch).
     const fields = line.status === "cancelled" ? (["status"] as const) : SET_MENU_FIELDS

@@ -205,6 +205,8 @@ test("set menu: iPhone apostrophes, changed or cancelled set menus, and polite a
   assert.equal(n("Can we please have the set lunch?"), "lunch")
   assert.equal(n("Could we book the set brunch for everyone?"), "brunch")
   assert.equal(n("Is the set lunch available on Sundays?"), null)
+  assert.equal(n("Could you please send the set lunch menu?"), null)
+  assert.equal(n("Do you have a set lunch, please?"), null)
 })
 
 test("contact scrub: dots, eight digit numbers and long dashes go; dates and times stay", () => {
@@ -213,6 +215,9 @@ test("contact scrub: dots, eight digit numbers and long dashes go; dates and tim
   assert.equal(scrubContact("Call 0412\u2013345\u2013678"), "Call (number taken out)")
   assert.equal(scrubContact("Arriving 2026-12-26 13:00 for 4"), "Arriving 2026-12-26 13:00 for 4")
   assert.equal(scrubContact("Booked 26.12.2026, 12 people"), "Booked 26.12.2026, 12 people")
+  assert.equal(scrubContact("Arriving 10.30 - 12.30"), "Arriving 10.30 - 12.30")
+  assert.equal(scrubContact("Table 12.30\u201314.30, $1250.00 - 12 pax"), "Table 12.30-14.30, $1250.00 - 12 pax")
+  assert.equal(staffNotes({ notes: "Lunch \u2014 by the water", tags: null }), "Booking notes: Lunch, by the water")
 })
 
 test("pastry plan: a cancel keeps the line's own words; a booking moved onto a day gone by is left", () => {
@@ -224,6 +229,9 @@ test("pastry plan: a cancel keeps the line's own words; a booking moved onto a d
   assert.deepEqual(Object.keys(gone.patch).sort(), ["status", "updatedAt"])
   assert.equal(gone.customer, "Set brunch: Sam Example")
   assert.deepEqual(planSetMenuLines([{ ...brunch, date: "2026-12-24" }], [was], new Set(), today, NOW_ISO), [])
+  const [movedAndGone] = planSetMenuLines([{ ...brunch, date: "2026-12-24", status: "Cancelled" }], [was], new Set(), today, NOW_ISO)
+  assert.equal(movedAndGone.kind === "update" && movedAndGone.patch.status, "cancelled")
+  assert.equal(movedAndGone.kind === "update" && movedAndGone.patch.date, undefined)
 })
 
 test("pastry plan: only the scan's own set menu pastries stop a line, never its cake requests", () => {
