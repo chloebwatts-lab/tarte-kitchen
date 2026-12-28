@@ -70,6 +70,79 @@ test("recentTrend: last 7 days against their own usual, shut days and thin histo
   assert.equal(recentTrend(rows.slice(0, 7), "2026-12-28"), 1)
 })
 
+test("blendedPace: the lean is a straight slide from the usual day to sales over share, never past either", () => {
+  // A quarter of the way to the trust point: a quarter straight, three quarters usual.
+  assert.equal(blendedPace(2000, 0.1, 20000), 0.25 * 20000 + 0.75 * 20000)
+  // Half way (20% of the day done): $5,000 in says $25,000 straight, the usual says $20,000.
+  assert.equal(Math.round(blendedPace(5000, 0.2, 20000)), 22500)
+  // More than a whole usual day done (a record day late on): straight, no weight below zero.
+  assert.equal(blendedPace(26000, 1.3, 20000), 20000)
+  // A negative usual day (bad data) is no usual day.
+  assert.equal(Math.round(blendedPace(3000, 0.1, -500)), 30000)
+  // Refunds ahead of sales first thing: the figure stays near the usual day.
+  assert.equal(Math.round(blendedPace(-200, 0.1, 20000)), 14500)
+})
+
+test("headline: the trend only moves the early figure, and never the other numbers", () => {
+  const early = { avgHourly: [], avgDay: 20000, avgToNow: 2000, daysUsed: 4, estimated: false }
+  const flat = headline(3000, 0, early, early)
+  const up = headline(3000, 0, early, early, 1.2)
+  assert.deepEqual({ ...up, onPaceFor: null }, { ...flat, onPaceFor: null })
+  assert.equal(headline(3000, 0, early, early, 1).onPaceFor, flat.onPaceFor)
+  // Running 30% down lately pulls it the other way.
+  assert.equal(headline(3000, 0, early, early, 0.7).onPaceFor, 18000)
+  // From 40% of the day done the trend has no say.
+  const later = { avgHourly: [], avgDay: 20000, avgToNow: 8000, daysUsed: 4, estimated: false }
+  assert.equal(headline(9000, 0, later, later, 1.5).onPaceFor, 22500)
+  assert.equal(headline(9000, 0, later, later).onPaceFor, 22500)
+  // A closed day compares whole days (share 1): the figure is the day's own total.
+  const whole = { avgHourly: [], avgDay: 20000, avgToNow: 20000, daysUsed: 4, estimated: false }
+  assert.equal(headline(23456, 0, whole, whole, 1.5).onPaceFor, 23500)
+  // Under 5% of the day done still does not project, whatever the trend.
+  const dawn = { avgHourly: [], avgDay: 30000, avgToNow: 900, daysUsed: 4, estimated: false }
+  assert.equal(headline(1200, 0, dawn, dawn, 1.5).onPaceFor, null)
+  // No comparison days: nothing to lean on, no figure.
+  const none = { avgHourly: [], avgDay: null, avgToNow: null, daysUsed: 0, estimated: false }
+  assert.equal(headline(3000, 0, none, none, 1.2).onPaceFor, null)
+})
+
+test("recentTrend: down weeks, the floor, today's own row, gaps and too few days", () => {
+  const flat = (today: string, last7: number, before = 10000) =>
+    Array.from({ length: 35 }, (_, k) => ({ date: shiftDate(today, -(k + 1)), revenueIncGst: k < 7 ? last7 : before, orders: null }))
+  const today = "2026-11-18"
+  // A wet week at $8,500 a day against $10,000.
+  assert.equal(recentTrend(flat(today, 8500), today), 0.85)
+  // Floor at 0.7 (days at $2,600 are over a quarter of usual, so they count).
+  assert.equal(recentTrend(flat(today, 2600), today), 0.7)
+  // A whole week under a quarter of usual reads as shut, not as a trend.
+  assert.equal(recentTrend(flat(today, 2000), today), 1)
+  // Today's half-finished row, and anything after it, is never part of the trend.
+  const withToday = [...flat(today, 12000), { date: today, revenueIncGst: 900, orders: null }, { date: shiftDate(today, 1), revenueIncGst: 99999, orders: null }]
+  assert.equal(recentTrend(withToday, today), 1.2)
+  // Only two of the last 7 days have a total: not enough to call a trend.
+  const two = flat(today, 12000).filter((r, k) => k >= 7 || k < 2)
+  assert.equal(recentTrend(two, today), 1)
+  // Three is enough.
+  const three = flat(today, 12000).filter((r, k) => k >= 7 || k < 3)
+  assert.equal(recentTrend(three, today), 1.2)
+  // A day with only one earlier same weekday on file has no usual and is left out.
+  const thin = flat(today, 12000).filter((r, k) => k < 14)
+  assert.equal(recentTrend(thin, today), 1)
+  // Zero and refund-only days (Tea Garden shut Mon and Tue) are skipped, not counted as falls.
+  const shutDays = flat(today, 12000).map((r) => {
+    const dow = new Date(`${r.date}T00:00:00Z`).getUTCDay()
+    return dow === 1 ? { ...r, revenueIncGst: 0 } : dow === 2 ? { ...r, revenueIncGst: -45 } : r
+  })
+  assert.equal(recentTrend(shutDays, today), 1.2)
+  // Each day is measured against its own weekday: big weekends do not read as a lift.
+  const weekly = Array.from({ length: 35 }, (_, k) => {
+    const date = shiftDate(today, -(k + 1))
+    const dow = new Date(`${date}T00:00:00Z`).getUTCDay()
+    return { date, revenueIncGst: dow === 0 || dow === 6 ? 30000 : 9000, orders: null }
+  })
+  assert.equal(recentTrend(weekly, today), 1)
+})
+
 test("headline: early in the day (under 5% of the average day) does not project", () => {
   const cmp = { avgHourly: [], avgDay: 30000, avgToNow: 900, daysUsed: 4, estimated: false }
   const h = headline(1200, 0, cmp, cmp)
