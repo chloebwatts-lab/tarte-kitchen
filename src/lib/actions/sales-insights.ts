@@ -137,7 +137,8 @@ export async function getSalesInsights(venue: Venue, date: string, range: Range 
   // The same figure as the card's headline: paid, plus open tables except at
   // Burleigh, where open orders are left out of it (Chloe, 19 Nov 2026).
   const todayRevenue = day ? headlineRevenueIncGst(venue, day.paidIncGst, day.openTablesIncGst) : 0
-  const trend = recentTrend(trendRows.map((r) => ({ date: ymd(r.date), revenueIncGst: Number(r.totalRevenue), orders: null })), date)
+  // Against last week alone the usual day already is the recent run.
+  const trend = compare === "LAST_WEEK" ? 1 : recentTrend(trendRows.map((r) => ({ date: ymd(r.date), revenueIncGst: Number(r.totalRevenue), orders: null })), date)
   const head = headline(todayRevenue, day?.surchargeIncGst ?? 0, hourlyCompare, lastWeek, trend)
 
   // ---- Currumbin as one, the way Square's dashboard adds it up ----

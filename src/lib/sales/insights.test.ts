@@ -406,3 +406,17 @@ test("headline: Currumbin keeps open tables in (diners still eating)", () => {
   assert.equal(headlineRevenueIncGst("BEACH_HOUSE", 2602.3, 180), 2782.3)
   assert.equal(headlineRevenueIncGst("TEA_GARDEN", 1650.11, 0), 1650.11)
 })
+
+test("recentTrend: a shut day in the earlier weeks does not lift the trend (the Fridays after Christmas)", () => {
+  const rows: { date: string; revenueIncGst: number; orders: null }[] = []
+  for (let i = 1; i <= 35; i++) {
+    const date = shiftDate("2027-01-09", -i)
+    rows.push({ date, revenueIncGst: date === "2026-12-25" ? 35 : 10000, orders: null })
+  }
+  assert.equal(recentTrend(rows, "2027-01-09"), 1)
+})
+
+test("headline: nothing sold yet stays on pace for $0, not most of a usual day", () => {
+  const cmp = { avgHourly: [], avgDay: 20000, avgToNow: 4000, daysUsed: 4, estimated: false }
+  assert.equal(headline(0, 0, cmp, cmp, 1.2).onPaceFor, 0)
+})

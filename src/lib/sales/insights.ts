@@ -148,7 +148,11 @@ export function recentTrend(totals: DailyRow[], date: string): number {
     const d = shiftDate(date, -i)
     const t = byDate.get(d)
     if (!t || t <= 0) continue
-    const prior = [1, 2, 3, 4].map((w) => byDate.get(shiftDate(d, -7 * w))).filter((v): v is number => !!v && v > 0)
+    const had = [1, 2, 3, 4].map((w) => byDate.get(shiftDate(d, -7 * w))).filter((v): v is number => !!v && v > 0)
+    // A shut day among the earlier weeks (Christmas Day, for the four
+    // Fridays after it) is no part of the usual either.
+    const top = Math.max(0, ...had)
+    const prior = had.filter((v) => v >= top * 0.25)
     if (prior.length < 2) continue
     const avg = prior.reduce((s, v) => s + v, 0) / prior.length
     if (t < avg * 0.25) continue
@@ -189,7 +193,9 @@ export function headline(
   let onPaceFor: number | null = null
   if (cmp.avgDay && cmp.avgToNow && cmp.avgToNow > 0) {
     const share = cmp.avgToNow / cmp.avgDay
-    if (share > 0.05) onPaceFor = Math.round(blendedPace(todayRevenue, share, cmp.avgDay * trend) / 100) * 100
+    // Nothing in yet (shut, a late open, the till feed down) stays at $0, as
+    // it always has: no leaning on the usual day until there are sales.
+    if (share > 0.05) onPaceFor = todayRevenue <= 0 ? 0 : Math.round(blendedPace(todayRevenue, share, cmp.avgDay * trend) / 100) * 100
   }
   return {
     vsAvgPct, vsAvgDollars, vsAvgNoSurchargePct, onPaceFor,
