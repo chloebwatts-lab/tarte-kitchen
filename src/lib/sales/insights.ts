@@ -109,6 +109,55 @@ export function fillMissingHourly(rows: HourlyRow[], dates: string[], totals: Da
   return out
 }
 
+/**
+ * "On pace for", steadied (Chloe, 28 Dec 2026: "the pace isn't always 100%
+ * accurate"). Sales so far divided by the usual share of the day done is
+ * jumpy while little of the day is in: at 9am one big table moves the answer
+ * by thousands. So until PACE_TRUST_SHARE of a usual day is done the figure
+ * leans on the usual day for this weekday, lifted or lowered by how the last
+ * week has run against its own usual (recentTrend); from there on it is
+ * sales so far over the share, as before.
+ *
+ * Back-tested on hourly sales, 20 Nov to 27 Dec 2026, average miss against
+ * the day's final: Beach House 9am 15.7% to 8.4%, 10am 11.1% to 7.6%;
+ * Burleigh 8am 14.8% to 10.5%, 9am 7.5% to 6.0%; no change from midday.
+ * Leaning on the roster forecast was tried and dropped: it is ex GST all
+ * revenue, not the tills, and ran 15 to 21% under in Christmas week.
+ */
+export const PACE_TRUST_SHARE = 0.4
+export function blendedPace(todayRevenue: number, shareDone: number, usualDay: number): number {
+  const straight = todayRevenue / shareDone
+  if (!(usualDay > 0)) return straight
+  const w = Math.min(1, Math.max(0, shareDone / PACE_TRUST_SHARE))
+  return w * straight + (1 - w) * usualDay
+}
+
+export const TREND_MIN = 0.7
+export const TREND_MAX = 1.5
+/**
+ * How the last 7 days ran against their own usual: each day's total over the
+ * average of the same weekday in the 4 weeks before it, summed. 1.15 = the
+ * venue is running 15% up (school holidays). A day with no usual, or a shut
+ * day (under a quarter of its usual: Christmas Day), is left out; fewer than
+ * 3 days left, or a silly answer, and there is no trend to speak of.
+ */
+export function recentTrend(totals: DailyRow[], date: string): number {
+  const byDate = new Map(totals.map((t) => [t.date, t.revenueIncGst]))
+  let actual = 0, usual = 0, days = 0
+  for (let i = 1; i <= 7; i++) {
+    const d = shiftDate(date, -i)
+    const t = byDate.get(d)
+    if (!t || t <= 0) continue
+    const prior = [1, 2, 3, 4].map((w) => byDate.get(shiftDate(d, -7 * w))).filter((v): v is number => !!v && v > 0)
+    if (prior.length < 2) continue
+    const avg = prior.reduce((s, v) => s + v, 0) / prior.length
+    if (t < avg * 0.25) continue
+    actual += t; usual += avg; days++
+  }
+  if (days < 3 || !(usual > 0)) return 1
+  return Math.min(TREND_MAX, Math.max(TREND_MIN, actual / usual))
+}
+
 export interface HeadlineComparison {
   vsAvgPct: number | null
   vsAvgDollars: number | null
@@ -131,7 +180,8 @@ export function headline(
   todayRevenue: number,
   todaySurcharge: number,
   cmp: HourlyComparison,
-  lastWeek: HourlyComparison
+  lastWeek: HourlyComparison,
+  trend = 1
 ): HeadlineComparison {
   const vsAvgPct = pctChange(todayRevenue, cmp.avgToNow)
   const vsAvgDollars = cmp.avgToNow !== null ? Math.round((todayRevenue - cmp.avgToNow) * 100) / 100 : null
@@ -139,7 +189,7 @@ export function headline(
   let onPaceFor: number | null = null
   if (cmp.avgDay && cmp.avgToNow && cmp.avgToNow > 0) {
     const share = cmp.avgToNow / cmp.avgDay
-    if (share > 0.05) onPaceFor = Math.round((todayRevenue / share) / 100) * 100
+    if (share > 0.05) onPaceFor = Math.round(blendedPace(todayRevenue, share, cmp.avgDay * trend) / 100) * 100
   }
   return {
     vsAvgPct, vsAvgDollars, vsAvgNoSurchargePct, onPaceFor,

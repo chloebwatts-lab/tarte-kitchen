@@ -10,7 +10,7 @@ import { uberDay, uberDailyRows, type UberDay } from "@/lib/uber/live"
 import type { DayBreakdown, Channel } from "@/lib/square/breakdown"
 import { shiftDate, tarteWeekStart } from "@/lib/sales/compare"
 import {
-  brisbaneNow, comparisonDates, compareHourly, fillMissingHourly, headline, headlineRevenueIncGst, typicalChannels, dailySeries, currumbinTogether,
+  brisbaneNow, comparisonDates, compareHourly, fillMissingHourly, headline, recentTrend, headlineRevenueIncGst, typicalChannels, dailySeries, currumbinTogether,
   type CompareMode, type HourlyComparison, type HeadlineComparison, type ChannelTypical,
 } from "@/lib/sales/insights"
 
@@ -108,7 +108,13 @@ export async function getSalesInsights(venue: Venue, date: string, range: Range 
   // Same weekday over 12 weeks: the comparison days plus a shape to borrow
   // for any of them that has a day total but no hourly rows.
   const shapeDates = Array.from({ length: 12 }, (_, i) => shiftDate(date, -7 * (i + 1)))
-  const [hourlyRows, channelRows, totalRows] = await Promise.all([
+  // The last 5 weeks of day totals: how the venue has been running lately,
+  // for the "on pace for" figure (recentTrend).
+  const trendDates = Array.from({ length: 35 }, (_, i) => shiftDate(date, -(i + 1)))
+  const [trendRows, hourlyRows, channelRows, totalRows] = await Promise.all([
+    isToday
+      ? db.dailySalesSummary.findMany({ where: { venue, date: { in: trendDates.map((d) => new Date(d)) } }, select: { date: true, totalRevenue: true } })
+      : Promise.resolve([]),
     db.hourlySales.findMany({ where: { venue, date: { in: shapeDates.map((d) => new Date(d)) } } }),
     db.dailyChannelSales.findMany({ where: { venue, date: { in: wanted.map((d) => new Date(d)) } } }),
     db.dailySalesSummary.findMany({ where: { venue, date: { in: wanted.map((d) => new Date(d)) } }, select: { date: true, totalRevenue: true, totalOrders: true } }),
@@ -131,7 +137,8 @@ export async function getSalesInsights(venue: Venue, date: string, range: Range 
   // The same figure as the card's headline: paid, plus open tables except at
   // Burleigh, where open orders are left out of it (Chloe, 19 Nov 2026).
   const todayRevenue = day ? headlineRevenueIncGst(venue, day.paidIncGst, day.openTablesIncGst) : 0
-  const head = headline(todayRevenue, day?.surchargeIncGst ?? 0, hourlyCompare, lastWeek)
+  const trend = recentTrend(trendRows.map((r) => ({ date: ymd(r.date), revenueIncGst: Number(r.totalRevenue), orders: null })), date)
+  const head = headline(todayRevenue, day?.surchargeIncGst ?? 0, hourlyCompare, lastWeek, trend)
 
   // ---- Currumbin as one, the way Square's dashboard adds it up ----
   let currumbin: SalesInsights["currumbin"] = null

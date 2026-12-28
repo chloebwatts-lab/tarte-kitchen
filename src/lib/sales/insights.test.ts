@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { comparisonDates, compareHourly, fillMissingHourly, headline, headlineRevenueIncGst, openCountsInHeadline, typicalChannels, dailySeries, brisbaneNow, currumbinTogether, type HourlyRow } from "./insights"
+import { shiftDate } from "./compare"
+import { comparisonDates, compareHourly, fillMissingHourly, headline, blendedPace, recentTrend, headlineRevenueIncGst, openCountsInHeadline, typicalChannels, dailySeries, brisbaneNow, currumbinTogether, type HourlyRow } from "./insights"
 
 test("comparisonDates: same weekday back 1 / 4 / 8 weeks", () => {
   assert.deepEqual(comparisonDates("2026-10-04", "LAST_WEEK"), ["2026-09-27"])
@@ -40,6 +41,33 @@ test("headline: % vs average at this time, without surcharge, on pace, vs last w
   assert.equal(h.onPaceFor, 31200)
   assert.equal(h.vsLastWeekPct, 11.5)
   assert.equal(h.vsLastWeekDollars, 2584)
+})
+
+test("on pace: early in the day it leans on the usual day, from 40% done it is sales over share", () => {
+  // 10% of a usual $20,000 day done and $3,000 in: straight would say $30,000.
+  assert.equal(Math.round(blendedPace(3000, 0.1, 20000)), 22500)
+  assert.equal(Math.round(blendedPace(3000, 0.4, 20000)), 7500)
+  assert.equal(blendedPace(9000, 0.8, 20000), 11250)
+  // No usual day to lean on: straight.
+  assert.equal(Math.round(blendedPace(3000, 0.1, 0)), 30000)
+  const cmp = { avgHourly: [], avgDay: 20000, avgToNow: 2000, daysUsed: 4, estimated: false }
+  assert.equal(headline(3000, 0, cmp, cmp).onPaceFor, 22500)
+  // The venue running 20% up lately lifts the usual day it leans on.
+  assert.equal(headline(3000, 0, cmp, cmp, 1.2).onPaceFor, 25500)
+})
+
+test("recentTrend: last 7 days against their own usual, shut days and thin history left out", () => {
+  const rows: { date: string; revenueIncGst: number; orders: null }[] = []
+  // Five weeks to 27 Dec 2026: $10,000 a day, then the last week at $12,000.
+  for (let i = 1; i <= 35; i++) rows.push({ date: shiftDate("2026-12-28", -i), revenueIncGst: i <= 7 ? 12000 : 10000, orders: null })
+  assert.equal(recentTrend(rows, "2026-12-28"), 1.2)
+  // Christmas Day shut at $35 is not a 99% fall in trade.
+  const xmas = rows.map((r) => (r.date === "2026-12-25" ? { ...r, revenueIncGst: 35 } : r))
+  assert.equal(recentTrend(xmas, "2026-12-28"), 1.2)
+  // Clamped, and nothing to go on is no trend.
+  assert.equal(recentTrend(rows.map((r, i) => (i < 7 ? { ...r, revenueIncGst: 40000 } : r)), "2026-12-28"), 1.5)
+  assert.equal(recentTrend([], "2026-12-28"), 1)
+  assert.equal(recentTrend(rows.slice(0, 7), "2026-12-28"), 1)
 })
 
 test("headline: early in the day (under 5% of the average day) does not project", () => {
