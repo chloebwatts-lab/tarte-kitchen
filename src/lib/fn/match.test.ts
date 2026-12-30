@@ -198,5 +198,6 @@ test("statusTag: the one tag on a Coming up row", () => {
   assert.equal(statusTag({ ...base, openFlags: 2, invoices: [] }), "Check")
   assert.equal(statusTag({ ...base, invoices: [{ kind: "deposit", status: "paid", amount: 890 }] }), "Deposit paid")
   assert.equal(statusTag({ ...base, invoices: [{ kind: "deposit", status: "paid", amount: 890 }, { kind: "balance", status: "paid", amount: 890 }] }), "Paid")
+  assert.equal(statusTag({ ...base, invoices: [{ kind: "deposit", status: "paid", amount: 500 }, { kind: "balance", status: "outstanding", amount: 0 }] }), "Deposit paid")
   assert.equal(statusTag({ ...base, status: "tbc", invoices: [] }), "TBC")
 })

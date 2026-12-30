@@ -22,7 +22,7 @@ type Res = { ok: true } | { ok: false; error: string }
 
 const NOT_SAVED = "That did not save. Refresh the page and try again."
 
-const STATE_WORDS: Record<string, string> = { paid: "Paid", overdue: "Overdue", due_soon: "Due soon", outstanding: "Not paid yet", says_paid: "Customer says paid" }
+const STATE_WORDS: Record<string, string> = { paid: "Paid", overdue: "Overdue", due_soon: "Due soon", outstanding: "Not paid yet", says_paid: "Customer says paid", nothing: "Nothing owing" }
 
 export function FunctionDetailView({ d }: { d: FunctionDetail }) {
   const router = useRouter()
@@ -264,16 +264,18 @@ function Money({ d, pending, run }: { d: FunctionDetail; pending: boolean; run: 
             <b>{i.kind === "deposit" ? "Deposit" : i.kind === "balance" ? "Balance" : i.label || "Invoice"}</b>
             {i.number ? ` · ${i.number}` : ""}
             <div className="fx-small fx-mute">
-              {metaLine([money(i.amount), i.paidAmount > 0 && i.status !== "paid" ? `${money(i.paidAmount)} seen` : "", i.due ? `due ${dmy(i.due)}` : "", i.status === "paid" ? `paid${i.paidAt ? ` ${dmy(i.paidAt.slice(0, 10))}` : ""}${i.paidHow ? `, ${i.paidHow}` : ""}` : "", i.label && i.kind !== "other" ? i.label : ""])}
+              {metaLine([i.state === "nothing" ? "" : money(i.amount), i.paidAmount > 0 && i.status !== "paid" ? `${money(i.paidAmount)} seen` : "", i.due ? `due ${dmy(i.due)}` : "", i.status === "paid" ? `paid${i.paidAt ? ` ${dmy(i.paidAt.slice(0, 10))}` : ""}${i.paidHow ? `, ${i.paidHow}` : ""}` : "", i.label && i.kind !== "other" ? i.label : ""])}
             </div>
           </span>
           <span className={`fx-tag ${i.state === "paid" ? "paid" : i.state === "overdue" ? "overdue" : i.state === "due_soon" || i.state === "says_paid" ? "check" : "booked"}`}>{STATE_WORDS[i.state] ?? i.state}</span>
           {i.hasPdf && (
             <a href={`${FN_PATH}/invoice/${i.number}`} target="_blank" rel="noopener noreferrer" className="fx-small">PDF</a>
           )}
-          <button className="fx-btn" style={{ minHeight: 30, padding: "2px 12px" }} disabled={pending} onClick={() => run(saveInvoice(d.fn.id, i.id, { status: i.status === "paid" ? "outstanding" : "paid" }))}>
-            {i.status === "paid" ? "Mark unpaid" : "Mark paid"}
-          </button>
+          {i.state !== "nothing" && (
+            <button className="fx-btn" style={{ minHeight: 30, padding: "2px 12px" }} disabled={pending} onClick={() => run(saveInvoice(d.fn.id, i.id, { status: i.status === "paid" ? "outstanding" : "paid" }))}>
+              {i.status === "paid" ? "Mark unpaid" : "Mark paid"}
+            </button>
+          )}
         </div>
       ))}
       {adding ? (

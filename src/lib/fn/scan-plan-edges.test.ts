@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import type { RawCalendarEvent } from "@/lib/functions/calendar"
 import { buildFeed, type InvoiceRowIn } from "@/lib/upcoming/merge"
 import { planCalendar } from "./calendar-intake"
+import { invoiceState } from "./flags"
 import { bookingsFromInbox, isFunctionInvoice, type InboxInvoiceRow, type InboxPaymentRow } from "./match"
 import { calendarFnId } from "./shared"
 import { planScan, type PlanFn, type PlanInvoice, type ScanPlan } from "./scan-plan"
@@ -378,11 +379,51 @@ describe("money: a line is paid only up to what came in, and the lines together 
               const mine = (once.invoices ?? []).filter((l) => l.functionId === "f1")
               const say = JSON.stringify({ paid, state, guests, was, mine: mine.map((l) => [l.kind, l.number, l.amount, l.paidAmount, l.status]) })
               for (const n of shown(mine)) assert.ok(n <= paid + 0.005, say)
+              // What is owing is what the inbox works out: the total less the money in.
+              if (mix.filter(([p]) => p.kind !== "balance").length === 1 && mix.length === 2) {
+                const [total, owing] = [inbox[1].amount, mine.reduce((s, l) => s + l.amount - l.paidAmount, 0)]
+                assert.ok(Math.abs(owing - Math.max(0, total - paid)) < 0.006, `owing ${owing} of ${total}: ${say}`)
+              }
               for (const l of mine) assert.ok(l.paidAmount <= l.amount + 0.005 && (l.status !== "paid" || l.paidAmount >= l.amount - 0.005), say)
               const again = scan(once)
               assert.deepEqual([again.invoicePatches, again.newInvoices, again.replacedInvoices], [[], [], []], `a second scan changes nothing: ${say}`)
             }
     })
+
+  test("a balance invoice made for a save-the-date: nothing owing and not a second payment, until the package is invoiced", () => {
+    const std = inv({ number: "TARTE-2026-00901", threadId: "t1", amount: 500 }, { ...save, amount_paid: 500 })
+    const bal = (amount: number, ed: Record<string, unknown> = save) => inv({ number: "TARTE-2026-00902", threadId: "t1", kind: "balance", amount }, { ...ed, amount_paid: 500 })
+    const dep = line({ id: "i1", amount: 500, paidAmount: 500 })
+    for (const was of [{ paidAmount: 0, status: "outstanding" }, { paidAmount: 500, status: "paid" }]) {
+      const w: World = { inbox: [std, bal(500)], functions: [pf({ id: "f1", threads: ["t1"] })], invoices: [dep, line({ id: "i2", kind: "balance", number: "TARTE-2026-00902", amount: 500, ...was })] }
+      const now = applied(w, scan(w))
+      const row = now.invoices!.find((l) => l.id === "i2")!
+      assert.deepEqual([row.amount, row.paidAmount, row.status, invoiceState({ ...row, due: "" }, "2026-12-30")], [0, 0, "outstanding", "nothing"])
+      assert.deepEqual(scan(now).invoicePatches, [])
+      // The package goes on: the total less the $500 that came in.
+      const pkg = { flat_deposit_amount: 500, guests: 20, per_person_price: 89 }
+      for (const first of [std, { ...std, amount: 1780, editable: { ...std.editable, ...pkg } }]) {
+        const next: World = { ...now, inbox: [first, bal(1780, pkg)] }
+        const then = applied(next, scan(next)).invoices!.find((l) => l.id === "i2")!
+        assert.deepEqual([then.amount, then.paidAmount, then.status, invoiceState({ ...then, due: "" }, "2026-12-30")], [1280, 0, "outstanding", "outstanding"])
+      }
+    }
+    // Marked paid in the inbox with no figure: still nothing on the balance line.
+    const said: World = { inbox: [{ ...std, bookingState: "paid", editable: { ...std.editable, amount_paid: null } }, { ...bal(500), bookingState: "paid", editable: { ...save } }], functions: [pf({ id: "f1", threads: ["t1"] })], invoices: [dep, line({ id: "i2", kind: "balance", number: "TARTE-2026-00902", amount: 500, paidAmount: 0, status: "paid" })] }
+    assert.deepEqual(applied(said, scan(said)).invoices!.map((l) => [l.amount, l.status]), [[500, "paid"], [0, "outstanding"]])
+    // An amount a person typed on the line stands.
+    const typed: World = { inbox: [std, bal(500)], functions: [pf({ id: "f1", threads: ["t1"] })], invoices: [dep, line({ id: "i2", kind: "balance", number: "TARTE-2026-00902", amount: 1280, paidAmount: 0, status: "outstanding", manual: ["amount"] })] }
+    assert.deepEqual(scan(typed).invoicePatches, [])
+  })
+
+  test("a deposit typed by a person: the balance is the total less that line", () => {
+    const inbox = [inv({ number: "TARTE-2026-00901", threadId: "t1", amount: 1157 }, { amount_paid: 578.5 }), inv({ number: "TARTE-2026-00902", threadId: "t1", kind: "balance", amount: 1157 }, { amount_paid: 578.5 })]
+    for (const status of ["paid", "outstanding"]) {
+      const w: World = { inbox, functions: [pf({ id: "f1", threads: ["t1"] })], invoices: [line({ id: "i1", source: "georgia", amount: 578, paidAmount: 0, status }), line({ id: "i2", kind: "balance", number: "TARTE-2026-00902", amount: 578.5, paidAmount: 0, status: "outstanding" })] }
+      const row = applied(w, scan(w)).invoices!.find((l) => l.id === "i2")!
+      assert.equal(row.amount - row.paidAmount, 578.5)
+    }
+  })
 
   test("a line a person set stands, and its money is not given to another line", () => {
     const inbox = [inv({ number: "TARTE-2026-00901", threadId: "t1" }, { customer_confirmed: true, amount_paid: 890 }), inv({ number: "TARTE-2026-00902", threadId: "t1", kind: "balance" }, { customer_confirmed: true, amount_paid: 890 })]

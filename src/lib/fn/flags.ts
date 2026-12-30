@@ -245,10 +245,12 @@ export function overdueCheck(
 /** Invoice due within this many days shows "Due soon". */
 export const DUE_SOON_DAYS = 7
 
-export type InvoiceState = "paid" | "overdue" | "due_soon" | "outstanding" | "says_paid"
+export type InvoiceState = "paid" | "overdue" | "due_soon" | "outstanding" | "says_paid" | "nothing"
 
-export function invoiceState(inv: { status: string; due: string; amount: number }, today: string, saysPaid = false): InvoiceState {
+export function invoiceState(inv: { status: string; due: string; amount: number; kind?: string; source?: string }, today: string, saysPaid = false): InvoiceState {
   if (inv.status === "paid") return "paid"
+  // The scan only leaves a balance at $0 when the inbox works out nothing is owing. A $0 line from anyone else is an amount not known.
+  if (inv.kind === "balance" && inv.source === "scan" && !(inv.amount > 0)) return "nothing"
   if (saysPaid) return "says_paid"
   if (inv.due && inv.due < today && inv.amount > 0) return "overdue"
   if (inv.due && inv.due <= addDays(today, DUE_SOON_DAYS)) return "due_soon"

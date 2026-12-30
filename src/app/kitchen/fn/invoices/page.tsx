@@ -29,7 +29,7 @@ const CSS = `
 .fi-num{font-variant-numeric:tabular-nums;white-space:nowrap}
 `
 
-const ORDER: Record<InvoiceState, number> = { overdue: 0, says_paid: 1, due_soon: 2, outstanding: 3, paid: 5 }
+const ORDER: Record<InvoiceState, number> = { overdue: 0, says_paid: 1, due_soon: 2, outstanding: 3, nothing: 4, paid: 5 }
 
 /** "1 Dec" */
 function dayMonth(day: string): string {
@@ -51,6 +51,8 @@ function statusOf(i: InvoiceView): string {
       return "Due soon"
     case "says_paid":
       return "Check: customer says paid"
+    case "nothing":
+      return "Nothing owing"
     default:
       return "Outstanding"
   }
@@ -82,7 +84,8 @@ export default async function InvoicesPage() {
   const dueSoon = p.invoices.filter((i) => i.state === "due_soon").length
   const paid30 = p.invoices.filter((i) => i.status === "paid" && i.paidAt && i.paidAt.slice(0, 10) >= since).length
 
-  const owing = p.invoices.filter((i) => i.state !== "paid").sort((a, b) => ORDER[a.state] - ORDER[b.state] || (a.due || "9999").localeCompare(b.due || "9999"))
+  const nothing = p.invoices.filter((i) => i.state === "nothing").sort((a, b) => a.functionDate.localeCompare(b.functionDate))
+  const owing = p.invoices.filter((i) => i.state !== "paid" && i.state !== "nothing").sort((a, b) => ORDER[a.state] - ORDER[b.state] || (a.due || "9999").localeCompare(b.due || "9999"))
   const paid = p.invoices.filter((i) => i.state === "paid").sort((a, b) => (b.paidAt || "").localeCompare(a.paidAt || "") || a.functionDate.localeCompare(b.functionDate))
   const noInvoice = [...p.noInvoice].sort((a, b) => a.date.localeCompare(b.date))
 
@@ -101,7 +104,7 @@ export default async function InvoicesPage() {
         {i.label && i.label.toLowerCase() !== typeOf(i).toLowerCase() ? <div className="fx-small fx-mute">{i.label}</div> : null}
       </td>
       <td className="fi-num">{i.number || <span className="fx-mute">No number</span>}</td>
-      <td className="fi-num">{i.amount > 0 ? money(i.amount) : <span className="fx-mute">Not known</span>}</td>
+      <td className="fi-num">{i.amount > 0 || i.state === "nothing" ? money(i.amount) : <span className="fx-mute">Not known</span>}</td>
       <td className="fi-num">{i.paidAmount > 0 ? money(i.paidAmount) : ""}</td>
       <td className="fi-num">{dayMonth(i.due) || <span className="fx-mute">Not set</span>}</td>
       <td>
@@ -120,7 +123,7 @@ export default async function InvoicesPage() {
         ) : null}
       </td>
       <td>
-        <PaidToggle functionId={i.functionId} invoiceId={i.id} paid={i.status === "paid"} label={i.number || `the ${typeOf(i).toLowerCase()} for ${i.functionName || "this function"}`} />
+        {i.state !== "nothing" && <PaidToggle functionId={i.functionId} invoiceId={i.id} paid={i.status === "paid"} label={i.number || `the ${typeOf(i).toLowerCase()} for ${i.functionName || "this function"}`} />}
       </td>
     </tr>
   )
@@ -153,7 +156,7 @@ export default async function InvoicesPage() {
       </div>
 
       <div className="fx-card fx-scroll" style={{ padding: "6px 14px" }}>
-        {owing.length + paid.length + noInvoice.length === 0 ? (
+        {owing.length + nothing.length + paid.length + noInvoice.length === 0 ? (
           <p className="fx-mute">No function invoices yet.</p>
         ) : (
           <table className="fx-table fi-table">
@@ -193,6 +196,7 @@ export default async function InvoicesPage() {
                   <td />
                 </tr>
               ))}
+              {nothing.map(row)}
               {paid.map(row)}
             </tbody>
           </table>

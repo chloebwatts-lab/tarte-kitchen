@@ -105,6 +105,9 @@ describe("money words and invoice states", () => {
   test("due today is due soon on the page and not overdue in the scan: the two agree", () => {
     const i = { id: "i", functionId: "f", kind: "balance", amount: 890, due: "2026-12-04", status: "outstanding", number: "", file: "" }
     assert.equal(invoiceState(i, "2026-12-04"), "due_soon")
+    // $0 on a balance the scan worked out is nothing owing; anywhere else it is an amount not known.
+    const zero = { status: "outstanding", due: "", amount: 0, kind: "balance", source: "scan" }
+    assert.deepEqual([zero, { ...zero, source: "manual" }, { ...zero, kind: "deposit" }, { ...zero, amount: 5 }, { ...zero, status: "paid" }].map((x) => invoiceState(x, "2026-12-04")), ["nothing", "outstanding", "outstanding", "outstanding", "paid"])
     assert.equal(overdueCheck(i, "F", "2026-12-04", null, "scan"), null)
     assert.equal(invoiceState({ ...i, due: "2026-12-03" }, "2026-12-04"), "overdue")
     assert.ok(overdueCheck({ ...i, due: "2026-12-03" }, "F", "2026-12-04", null, "scan"))

@@ -158,11 +158,12 @@ export function rowFromInbox(b: InboxBooking, inv: InboxInvoiceRow, deposits?: n
   const own = inv.number === b.mainRef ? { amount: b.deposit, pct: b.depositPct, saveTheDate: b.saveTheDate } : depositAsk(inv)
   if (kind === "balance") {
     // As the inbox's balance PDF: that invoice's own total less what came in for the deposit
-    // (or less the deposit asked for, before any money is seen).
-    const less = b.saveTheDate ? 0 : (deposits ?? b.deposit)
+    // (or less the deposit asked for, before any money is seen). A balance invoice for a save-the-date
+    // totals only the save-the-date itself, so nothing is owing until the package is invoiced.
+    const less = deposits ?? b.deposit
     const amount = Math.max(0, Math.round((inv.amount - less) * 100) / 100)
     const byMoney = b.paid > 0 && inv.amount > 0 && b.paid >= inv.amount - 0.005
-    const paid = byMoney || state === "paid"
+    const paid = amount > 0 && (byMoney || state === "paid")
     return {
       kind,
       number: inv.number,
@@ -170,7 +171,7 @@ export function rowFromInbox(b: InboxBooking, inv: InboxInvoiceRow, deposits?: n
       paidAmount: Math.max(0, Math.round((b.paid - less) * 100) / 100),
       status: paid ? "paid" : "outstanding",
       paidHow: paid ? (byMoney ? "Xero bank feed or verified payment (inbox)" : `the inbox marked ${b.mainRef} paid`) : "",
-      label: `Balance (${money(inv.amount)} less deposit)${inv.sentSeen ? "" : ", not seen sent yet"}`,
+      label: inv.amount > 0 && amount <= 0 ? (b.saveTheDate ? "No balance until the package is invoiced" : "Covered by the deposit") : `Balance (${money(inv.amount)} less deposit)${inv.sentSeen ? "" : ", not seen sent yet"}`,
     }
   }
   const amount = own.saveTheDate ? inv.amount : own.amount
@@ -206,6 +207,9 @@ export interface LinePlan {
  *
  *  - A paid deposit keeps the amount that was paid when the guests change
  *    after it; the balance takes the difference.
+ *  - What is owing on a balance is what the inbox works out: that invoice's
+ *    total less the money received. A balance invoice made for a save-the-date
+ *    totals only the save-the-date, so its line goes to $0, "Nothing owing".
  *  - Lines a person or Georgia's app set stand, and their money is taken out first
  *    in the same order.
  *  - "deposit paid" in the inbox with no figure is one deposit, not all of them.
@@ -259,12 +263,15 @@ export function moneyLines(b: InboxBooking, rows: readonly PlanInvoice[], addNew
     if (row && (row.source !== "scan" || manual.includes("status"))) {
       pool = Math.max(0, cents(pool - (row.status === "paid" ? (row.paidAmount > 0 ? row.paidAmount : row.amount) : Math.min(pool, row.amount))))
       if (kind !== "balance" && row.status !== "paid" && marks > 0) marks--
+      // The balance is the total less this line, so the two always add up to the total.
+      if (kind === "deposit" && inv?.number === b.mainRef && row.amount > 0) main = row.amount
       continue
     }
     // A line the scan made whose invoice is no longer there keeps its amount, but is held to the money like the rest.
     const want = inv ? rowFromInbox(b, inv, cents(main + others)) : null
-    let amount = manual.includes("amount") || !want || !(want.amount > 0) ? (row?.amount ?? want?.amount ?? 0) : want.amount
-    const kept = !measured && row?.status === "paid"
+    const nothing = kind === "balance" && !!want && inv!.amount > 0 && want.amount <= 0 && !manual.includes("amount")
+    let amount = nothing ? 0 : manual.includes("amount") || !want || !(want.amount > 0) ? (row?.amount ?? want?.amount ?? 0) : want.amount
+    const kept = !measured && row?.status === "paid" && !nothing
     if (kept) amount = row!.amount
     else if (row && row.status === "paid" && row.amount > 0 && kind !== "balance") {
       const grows = measured && amount > row.amount && pool >= amount - EPS
@@ -276,7 +283,7 @@ export function moneyLines(b: InboxBooking, rows: readonly PlanInvoice[], addNew
       paid = amount > 0 && pool >= amount - EPS
       got = cents(Math.min(pool, amount))
       pool = cents(pool - got)
-    } else if (!kept && marks > 0 && (kind !== "balance" || b.bookingState === "paid")) {
+    } else if (!kept && !nothing && marks > 0 && (kind !== "balance" || b.bookingState === "paid")) {
       paid = true
       marks--
     }
