@@ -15,7 +15,7 @@
 
 import type { RawCalendarEvent } from "@/lib/functions/calendar"
 import { calendarEntries, looseNameLink, nameScore } from "@/lib/upcoming/merge"
-import { clock, hhmm, minutesOf, nameWords, shortDay, validDay } from "./shared"
+import { clock, hhmm, minutesOf, nameWords, shortDay, spaceKey, validDay } from "./shared"
 
 export interface DiffFunction {
   id: string
@@ -29,6 +29,8 @@ export interface DiffFunction {
   kidsPax?: number
   space?: string
   refs?: string[]
+  /** The function may be called something else ("Baby Shower"): the customer's name ties it to its entry too. */
+  customerName?: string
 }
 
 /** Things that are not functions but may be on the calendar (Now Book It groups, dated enquiries). */
@@ -51,7 +53,7 @@ export interface CalendarDiff {
   calendarId: string
 }
 
-type CalEntry = ReturnType<typeof calendarEntries>[number]
+export type CalEntry = ReturnType<typeof calendarEntries>[number]
 
 const KIND_ORDER: Record<CalendarDiffKind, number> = { cancelled: 0, pax: 1, time: 2, functions_only: 3, calendar_only: 4 }
 
@@ -74,52 +76,41 @@ export function linkScore(title: string, words: string[]): number {
   return 0
 }
 
-function spaceKey(text: string | null | undefined): string {
-  const t = (text ?? "").toLowerCase()
-  if (/hideout/.test(t)) return "The Hideout"
-  if (/\btea garden\b/.test(t)) return "Tea Garden"
-  if (/restaurant/.test(t)) return "The Restaurant"
-  return ""
-}
-
-function spaceClash(f: DiffFunction, c: CalEntry): boolean {
+export function spaceClash(f: DiffFunction, c: Pick<CalEntry, "space">): boolean {
   const a = spaceKey(f.space || f.venue)
   const b = spaceKey(c.space)
   return !!a && !!b && a !== b
 }
 
-function sameGuests(f: DiffFunction, guests: number | null): boolean {
+export function sameGuests(f: DiffFunction, guests: number | null): boolean {
   if (f.pax == null || guests == null) return false
   return guests === f.pax || (!!f.kidsPax && guests === f.pax + f.kidsPax)
 }
 
-function sameStart(f: DiffFunction, startMinutes: number | null): boolean {
+export function sameStart(f: DiffFunction, startMinutes: number | null): boolean {
   if (startMinutes == null) return false
   return minutesOf(f.start) === startMinutes || (!!f.arrive && minutesOf(f.arrive) === startMinutes)
 }
 
 const isLive = (f: DiffFunction) => f.status !== "cancelled" && f.status !== "hidden"
 
-/**
- * The differences between the functions and the calendar for days from..to
- * (inclusive, Brisbane). `events` is what getTeamCalendarEvents returned.
- */
-export function calendarDiff(input: { from: string; to: string; functions: DiffFunction[]; events: RawCalendarEvent[]; others?: DiffOther[] }): CalendarDiff[] {
+/** Which calendar entry is which function, best match first, one to one. */
+export function matchCalendar<F extends DiffFunction>(input: { from: string; to: string; functions: F[]; events: RawCalendarEvent[] }): { fns: F[]; cal: CalEntry[]; fnOf: Map<CalEntry, F>; calOf: Map<F, CalEntry> } {
   const { from, to } = input
   const fns = input.functions.filter((f) => f.status !== "hidden" && validDay(f.date) && f.date >= from && f.date <= to)
   const cal = calendarEntries(input.events, { from, to })
 
-  const fnOf = new Map<CalEntry, DiffFunction>()
-  const calOf = new Map<DiffFunction, CalEntry>()
-  const claim = (f: DiffFunction, c: CalEntry) => {
+  const fnOf = new Map<CalEntry, F>()
+  const calOf = new Map<F, CalEntry>()
+  const claim = (f: F, c: CalEntry) => {
     fnOf.set(c, f)
     calOf.set(f, c)
   }
 
   // Best name matches first, one to one.
-  const pairs: { f: DiffFunction; c: CalEntry; score: number }[] = []
+  const pairs: { f: F; c: CalEntry; score: number }[] = []
   for (const f of fns) {
-    const words = nameWords(f.name)
+    const words = nameWords(`${f.name} ${f.customerName ?? ""}`)
     for (const c of cal) {
       if (c.item.date !== f.date) continue
       const quoted = (f.refs ?? []).some((r) => r && c.text.includes(r))
@@ -145,10 +136,19 @@ export function calendarDiff(input: { from: string; to: string; functions: DiffF
     const start = sameStart(f, c.item.startMinutes)
     const guests = sameGuests(f, c.item.guests)
     const differentGuests = f.pax != null && c.item.guests != null && !guests
-    if (!(start || guests || looseNameLink(c.item.title, nameWords(f.name)))) continue
+    if (!(start || guests || looseNameLink(c.item.title, nameWords(`${f.name} ${f.customerName ?? ""}`)))) continue
     if (differentGuests && !start) continue
     claim(f, c)
   }
+  return { fns, cal, fnOf, calOf }
+}
+
+/**
+ * The differences between the functions and the calendar for days from..to
+ * (inclusive, Brisbane). `events` is what getTeamCalendarEvents returned.
+ */
+export function calendarDiff(input: { from: string; to: string; functions: DiffFunction[]; events: RawCalendarEvent[]; others?: DiffOther[] }): CalendarDiff[] {
+  const { fns, cal, fnOf, calOf } = matchCalendar(input)
 
   const out: CalendarDiff[] = []
   const say = (kind: CalendarDiffKind, date: string, text: string, f?: DiffFunction, c?: CalEntry) =>

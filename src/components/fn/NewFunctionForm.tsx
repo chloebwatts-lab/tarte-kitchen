@@ -40,6 +40,7 @@ export function NewFunctionForm() {
     setupNotes: "",
   })
   const [pick, setPick] = useState("")
+  const [hold, setHold] = useState(false)
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }))
 
   function chooseStyle(v: string) {
@@ -69,6 +70,7 @@ export function NewFunctionForm() {
     for (const k of text) if (f[k].trim()) patch[k] = f[k].trim()
     if (pax != null) patch.pax = pax
     if (kids) patch.kidsPax = kids
+    if (hold) patch.status = "tbc"
     start(async () => {
       const r = await createFunction(patch)
       if (!r.ok) {
@@ -140,6 +142,10 @@ export function NewFunctionForm() {
       </div>
       <label className="fx-label">Date</label>
       <input className="fx-input" type="date" value={f.date} onChange={set("date")} />
+      <label style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 40, fontSize: 15 }}>
+        <input type="checkbox" checked={hold} onChange={(e) => setHold(e.target.checked)} style={{ width: 20, height: 20 }} />
+        Hold only, not confirmed yet (shows as TBC)
+      </label>
       <div className="fxn-three">
         <div>
           <label className="fx-label">Arrive</label>

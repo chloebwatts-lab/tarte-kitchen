@@ -159,6 +159,46 @@ export function refsIn(text: string | null | undefined): string[] {
   return [...new Set([...text.matchAll(REF_RE)].map((m) => `TARTE-${m[1]}-${m[2]}`))]
 }
 
+/**
+ * An invoice number as people type it, as "TARTE-2026-00955": the whole thing in
+ * any case, with spaces or no dashes ("tarte 2026 00955", "Tarte 202600955"), or
+ * just the end of it ("955", "00955") when hello@ has sent that one. "" for
+ * blank, null when it cannot be one.
+ */
+export function invoiceNumber(typed: string, known: readonly string[] = []): string | null {
+  const t = typed.trim().toUpperCase()
+  if (!t) return ""
+  const full = t.match(/^#?\s*(?:TARTE)?[\s-]*(20\d{2})[\s-]*(\d{5})$/)
+  if (full) return `TARTE-${full[1]}-${full[2]}`
+  const short = t.match(/^#?\s*(?:TARTE[\s-]*)?(\d{1,5})$/)
+  return short ? (known.filter((n) => n.endsWith(`-${short[1].padStart(5, "0")}`)).sort().pop() ?? null) : null
+}
+
+/** Which of the bookable spaces a text names, "" when none. */
+export function spaceKey(text: string | null | undefined): string {
+  const t = (text ?? "").toLowerCase()
+  if (/hideout/.test(t)) return "The Hideout"
+  if (/\btea garden\b/.test(t)) return "Tea Garden"
+  if (/restaurant/.test(t)) return "The Restaurant"
+  return ""
+}
+
+/**
+ * The invoices of one hello@ thread that still count. Cancelling in hello@ marks
+ * every invoice on the thread, so a deposit invoice newer than all the marked
+ * ones was made after it: booked again, and only the invoices since then stand.
+ */
+export function standingInvoices<T extends { id: number; kind: string; cancelled?: boolean }>(all: readonly T[]): { list: T[]; again: boolean } {
+  const off = all.filter((r) => r.cancelled)
+  const again = off.length > 0 && all.some((r) => !r.cancelled && r.kind === "standard" && off.every((o) => o.id < r.id))
+  return { list: again ? all.filter((r) => !r.cancelled) : [...all], again }
+}
+
+/** The function id a hello@ calendar entry always gets, so it is only ever made once. */
+export function calendarFnId(eventId: string): string {
+  return `fn_cal_${eventId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 80)}`
+}
+
 /** Venue and space from a package, style or space text. */
 export function venueOf(...texts: (string | null | undefined)[]): { venue: FnVenue; space: string } {
   const t = texts.filter(Boolean).join(" ").toLowerCase()

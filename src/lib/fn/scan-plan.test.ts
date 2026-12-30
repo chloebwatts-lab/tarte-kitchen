@@ -221,7 +221,7 @@ describe("planScan: paid, overdue, or money found", () => {
   test("inbox says deposit paid with no amount: the deposit is a check-Xero flag with no date, the balance stays overdue", () => {
     const rows = [inv({ number: DEP, bookingState: "deposit_paid" })]
     const p = plan({
-      functions: [fn({ id: "f1", refs: [DEP] })],
+      functions: [fn({ id: "f1", refs: [DEP], threads: ["t1"] })],
       invoices: [row({ id: "d", kind: "deposit", number: DEP, due: "2026-11-20" }), row({ id: "b", kind: "balance", due: "2026-12-03" })],
       inbox: { invoices: rows, payments: [], enquiries: [] },
     })
@@ -236,7 +236,7 @@ describe("planScan: paid, overdue, or money found", () => {
   test("paid in full per the bank feed, deposit already marked: the rest covers the balance", () => {
     const rows = [inv({ number: DEP, editable: { ...ED, amount_paid: 1780 }, bookingState: "paid" })]
     const p = plan({
-      functions: [fn({ id: "f1", refs: [DEP] })],
+      functions: [fn({ id: "f1", refs: [DEP], threads: ["t1"] })],
       invoices: [row({ id: "d", kind: "deposit", number: DEP, status: "paid", due: "2026-11-01" }), row({ id: "b", kind: "balance", due: "2026-12-03" })],
       inbox: { invoices: rows, payments: [], enquiries: [] },
     })
@@ -248,7 +248,7 @@ describe("planScan: paid, overdue, or money found", () => {
   test("a line the scan made is never turned back from paid to owed, and never raised overdue by the scan", () => {
     const rows = [inv({ number: DEP })] // no money, no state in the inbox now
     const p = plan({
-      functions: [fn({ id: "f1", refs: [DEP] })],
+      functions: [fn({ id: "f1", refs: [DEP], threads: ["t1"] })],
       invoices: [row({ id: "s", kind: "deposit", number: DEP, status: "paid", paidAmount: 890, source: "scan", due: "2026-11-20" })],
       inbox: { invoices: rows, payments: [], enquiries: [] },
     })
@@ -259,7 +259,7 @@ describe("planScan: paid, overdue, or money found", () => {
   test("customer says they paid, nothing found: a says_paid flag; once a notice turns up, no flag", () => {
     const rows = [inv({ number: DEP })]
     const payments: InboxPaymentRow[] = [{ threadId: "t1", invoiceNumber: DEP, amount: 890, status: "claimed", claimedAt: "2026-12-01T03:00:00Z", verifiedAt: null }]
-    const base = { functions: [fn({ id: "f1", refs: [DEP] })], invoices: [row({ id: "d", kind: "deposit", number: DEP, due: "2026-12-10" })], inbox: { invoices: rows, payments, enquiries: [] } }
+    const base = { functions: [fn({ id: "f1", refs: [DEP], threads: ["t1"] })], invoices: [row({ id: "d", kind: "deposit", number: DEP, due: "2026-12-10" })], inbox: { invoices: rows, payments, enquiries: [] } }
     assert.ok(plan(base).flags.some((x) => x.kind === "says_paid"))
     assert.equal(plan({ ...base, accounts: [notice(890)] }).flags.some((x) => x.kind === "says_paid"), false)
   })
@@ -290,7 +290,7 @@ describe("planScan: paid, overdue, or money found", () => {
   test("one $890 payment is evidence for one invoice, not for the deposit and the balance both", () => {
     const rows = [inv({ number: DEP, editable: { ...ED, amount_paid: 890 } })]
     const p = plan({
-      functions: [fn({ id: "f1", refs: [DEP] })],
+      functions: [fn({ id: "f1", refs: [DEP], threads: ["t1"] })],
       invoices: [row({ id: "d", kind: "deposit", number: DEP, due: "2026-11-01" }), row({ id: "b", kind: "balance", due: "2026-12-03" })],
       inbox: { invoices: rows, payments: [], enquiries: [] },
     })
@@ -301,7 +301,7 @@ describe("planScan: paid, overdue, or money found", () => {
   test("a manager's 'outstanding' on a line the scan made stays outstanding", () => {
     const rows = [inv({ number: DEP, bookingState: "deposit_paid" })]
     const mine = { ...row({ id: "s", kind: "deposit", number: DEP, source: "scan" }), manual: ["status"] } as PlanInvoice
-    const p = plan({ functions: [fn({ id: "f1", refs: [DEP] })], invoices: [mine], inbox: { invoices: rows, payments: [], enquiries: [] } })
+    const p = plan({ functions: [fn({ id: "f1", refs: [DEP], threads: ["t1"] })], invoices: [mine], inbox: { invoices: rows, payments: [], enquiries: [] } })
     for (const ip of p.invoicePatches) assert.equal(ip.patch.status, undefined)
   })
 })
@@ -310,8 +310,8 @@ describe("planScan: a field a person set is never overwritten", () => {
   // The invoice disagrees on every field the scan compares.
   const said = { ...ED, event_date: "2026-12-13", time_label: "12:00pm - 3:00pm", guests: 24, venue_space: "Tea Garden", package_name: "Private Tea Garden High Tea", customer_name: "Pat Example", customer_email: "pat@example.com" }
   const inbox = { invoices: [inv({ number: DEP, editable: said })], payments: [], enquiries: [] }
-  const mine = { refs: [DEP], customerName: "Patricia Example", customerEmail: "pat.home@example.com", dietText: "2 coeliac", extras: "Balloons", eventType: "Baby shower" }
-  const COMPARED = ["date", "start", "finish", "pax", "venue", "customerName", "customerEmail"]
+  const mine = { refs: [DEP], threads: ["t1"], customerName: "Patricia Example", customerEmail: "pat.home@example.com", dietText: "2 coeliac", extras: "Balloons", eventType: "Baby shower" }
+  const COMPARED = ["date", "start", "finish", "pax", "venue", "space", "style", "customerName", "customerEmail"]
 
   test("set by hand: nothing changes; each disagreement is a flag with both values", () => {
     const p = plan({ functions: [fn({ id: "f1", ...mine, manual: [...COMPARED, "dietText", "extras", "eventType"] })], inbox: { ...inbox, invoices: [inv({ number: DEP, editable: { ...said, dietaries: "1 vegan", add_ons: ["Flowers"], event_type: "Birthday" } })] } })
@@ -329,10 +329,10 @@ describe("planScan: a field a person set is never overwritten", () => {
 
   test("dietaries, extras and event type are only filled when empty", () => {
     const ed = { ...ED, dietaries: "1 vegan", add_ons: ["Flowers"], event_type: "Birthday" }
-    const full = plan({ functions: [fn({ id: "f1", refs: [DEP], dietText: "2 coeliac", extras: "Balloons", eventType: "Baby shower" })], inbox: { invoices: [inv({ number: DEP, editable: ed })], payments: [], enquiries: [] } })
+    const full = plan({ functions: [fn({ id: "f1", refs: [DEP], threads: ["t1"], dietText: "2 coeliac", extras: "Balloons", eventType: "Baby shower" })], inbox: { invoices: [inv({ number: DEP, editable: ed })], payments: [], enquiries: [] } })
     const notes = (u: { changes: { field: string; to: unknown }[] }) => u.changes.filter((c) => ["dietText", "extras", "eventType"].includes(c.field))
     assert.deepEqual(notes(full.updates[0]), [])
-    const empty = plan({ functions: [fn({ id: "f1", refs: [DEP] })], inbox: { invoices: [inv({ number: DEP, editable: ed })], payments: [], enquiries: [] } })
+    const empty = plan({ functions: [fn({ id: "f1", refs: [DEP], threads: ["t1"] })], inbox: { invoices: [inv({ number: DEP, editable: ed })], payments: [], enquiries: [] } })
     assert.deepEqual(notes(empty.updates[0]).map((c) => [c.field, c.to]), [["dietText", "1 vegan"], ["extras", "Flowers"], ["eventType", "Birthday"]])
   })
 

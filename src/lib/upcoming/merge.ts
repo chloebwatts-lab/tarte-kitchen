@@ -19,19 +19,22 @@
  * Everything else on the calendar comes through as its own item.
  *
  * Set lunches and set brunches booked in Now Book It (Shawna, 26 Dec 2026)
- * come in as kind "set", status "lunch" or "brunch" (src/lib/set-menus).
+ * come in as kind "set", status "lunch" or "brunch" (src/lib/set-menus), or
+ * "lunch_pending" / "brunch_pending" when hello@ agreed one that is not in Now
+ * Book It yet. Anything whose status starts with "brunch" is a brunch.
  */
 
 import { isTeamBooking, toFunctionEvent, type RawCalendarEvent } from "@/lib/functions/calendar"
 import type { PastryFeedRow } from "@/lib/pastry-orders/shared"
+import { calendarFnId, standingInvoices } from "@/lib/fn/shared"
 
 export type FeedVenue = "BEACH_HOUSE" | "TEA_GARDEN" | "BURLEIGH"
-export type FeedStatus = "booked" | "deposit_paid" | "paid" | "tbc" | "new" | "seen" | "ready" | "lunch" | "brunch"
+export type FeedStatus = "booked" | "deposit_paid" | "paid" | "tbc" | "new" | "seen" | "ready" | "lunch" | "brunch" | "lunch_pending" | "brunch_pending"
 
 export interface FeedItem {
   /** "fn:<TARTE invoice number>" | "cal:<google event id>" | "cake:<CakeOrder.id>" | "pastry:<order number>:<day>" | "nbi:<booking ref>" | "mail:<hello@ thread id>" */
   id: string
-  /** "set": a set lunch or brunch from Now Book It, status "lunch" or "brunch". */
+  /** "set": a set lunch or brunch, status "lunch" or "brunch", with "_pending" while it is not in Now Book It yet. */
   kind: "function" | "cake" | "set"
   venue: FeedVenue
   /** Brisbane day, YYYY-MM-DD */
@@ -69,6 +72,8 @@ export interface InvoiceRowIn {
   sentSeen?: boolean
   /** inbox_calendar_guard.state for the thread: "live" while tarte-inbox's calendar guard holds it as an open TBC (or booked) entry; "declined" / "dropped" once it left the tier. */
   guardState?: string | null
+  /** inbox_invoices.cancelled_at is set. */
+  cancelled?: boolean
 }
 
 export interface CakeRowIn {
@@ -218,6 +223,40 @@ interface InvoiceFn {
   space: string | null
   /** Standard invoice id, for "latest thread wins" between duplicates. */
   rank: number
+  /** Its hello@ thread with that thread's deposit invoice numbers, and the older threads merged into it (same customer, same day). */
+  threads: { id: string; numbers: string[] }[]
+}
+
+/** A function a person cancelled in Functions (/kitchen/fn). */
+export interface OffFunction {
+  id: string
+  date: string
+  threads: string[]
+  /** The invoices it had when it was cancelled. */
+  refs: string[]
+  /** When a person cancelled it, "" when not known. */
+  cancelledAt?: string
+}
+
+/**
+ * Bookings cancelled in Functions come off the feed (a customer who cancels by
+ * email leaves the invoice standing, and the venue was still told it was on).
+ * One only hidden ("Not a function") stays: a paid table still needs the venue
+ * to know. Only the same hello@ thread on the same day, for every thread the
+ * booking has, and only while hello@ has not invoiced it again: when in doubt it
+ * stays on (a missing booking costs more than one too many, 30 Dec 2026). Runs
+ * after the calendar is matched, so the booking's own calendar entry goes with
+ * it. A function made from a calendar entry has no thread: its own entry comes
+ * off, on that day, until someone changes that entry after the cancel (it may
+ * say deposit paid now). `entryChanged` is when each entry was last changed.
+ */
+export function dropOffFunctions(items: FeedItem[], invoices: InvoiceFn[], off: OffFunction[], liveThreads: ReadonlySet<string>, entryChanged: ReadonlyMap<string, string | undefined> = new Map()): FeedItem[] {
+  if (!off.length) return items
+  const cancelled = (f: InvoiceFn, t: InvoiceFn["threads"][number]) =>
+    !liveThreads.has(t.id) && off.some((o) => !!o.date && o.date === f.item.date && o.threads.includes(t.id) && t.numbers.every((n) => o.refs.includes(n)))
+  const gone = new Set(invoices.filter((f) => f.threads.every((t) => cancelled(f, t))).map((f) => f.item))
+  const goneEntry = (i: FeedItem) => i.id.startsWith("cal:") && off.some((o) => o.id === calendarFnId(i.id.slice(4)) && o.date === i.date && Date.parse(entryChanged.get(i.id.slice(4)) ?? "") <= Date.parse(o.cancelledAt ?? ""))
+  return items.filter((i) => !gone.has(i) && !goneEntry(i))
 }
 
 /**
@@ -236,15 +275,16 @@ export function functionsFromInvoices(rows: InvoiceRowIn[], range: FeedRange): I
     threads.set(r.threadId, [...(threads.get(r.threadId) ?? []), r])
   }
   const out: InvoiceFn[] = []
-  for (const list of threads.values()) {
-    list.sort((a, b) => b.id - a.id)
+  for (const all of threads.values()) {
+    all.sort((a, b) => b.id - a.id)
+    const { list, again } = standingInvoices(all)
     const main = list.find((r) => r.kind === "standard") ?? list[0]
     const ed = main.editable ?? {}
     const confirmed = ed.customer_confirmed === true
     // Invoice emailed (seen in hello@ Sent) but no yes yet: a TBC hold.
     // And the calendar guard must still hold it as open (hello@ wrote last, invoice under 30 days old, no decline in the thread): a declined or aged-out quote is never shown.
     if (!confirmed && !(list.some((r) => r.sentSeen === true) && list.some((r) => r.guardState === "live"))) continue
-    if (list.some((r) => r.bookingState === "cancelled")) continue
+    if (!again && list.some((r) => r.bookingState === "cancelled")) continue
     const date = validDay(str(ed.event_date))
     if (!inRange(date, range)) continue
 
@@ -287,22 +327,28 @@ export function functionsFromInvoices(rows: InvoiceRowIn[], range: FeedRange): I
       numbers: list.map((r) => r.invoiceNumber),
       space: spaceOf(space),
       rank: list.filter((r) => r.kind === "standard")[0]?.id ?? main.id,
+      threads: [{ id: main.threadId, numbers: list.filter((r) => r.kind === "standard").map((r) => r.invoiceNumber) }],
     })
   }
   // The same customer on the same day across two threads (a save-the-date
   // thread and the live one): one function, the latest thread's details.
-  const byKey = new Map<string, InvoiceFn>()
+  // Two that are both booked, in two spaces or hours apart, are two functions.
+  const keyOf = (f: InvoiceFn) => `${f.item.date}|${f.item.title.split(",")[0].toLowerCase().trim()}`
+  const two = (a: InvoiceFn, b: InvoiceFn) =>
+    a.item.status !== "tbc" && b.item.status !== "tbc" &&
+    ((!!a.space && !!b.space && a.space !== b.space) || (a.item.startMinutes != null && b.item.startMinutes != null && Math.abs(a.item.startMinutes - b.item.startMinutes) > 90))
+  const one: InvoiceFn[] = []
   for (const f of out.sort((a, b) => b.rank - a.rank)) {
-    const key = `${f.item.date}|${f.item.title.split(",")[0].toLowerCase().trim()}`
-    const kept = byKey.get(key)
-    if (!kept) byKey.set(key, f)
+    const kept = one.find((x) => keyOf(x) === keyOf(f) && !two(x, f))
+    if (!kept) one.push(f)
     else {
+      kept.threads.push(...f.threads)
       if ((RANK[f.item.status as keyof typeof RANK] ?? 0) > (RANK[kept.item.status as keyof typeof RANK] ?? 0)) kept.item.status = f.item.status
       // The latest thread is a save-the-date with no figure: keep the older thread's amount.
       if (kept.item.amountExGst == null && f.item.amountExGst != null) kept.item.amountExGst = f.item.amountExGst
     }
   }
-  return [...byKey.values()]
+  return one
 }
 
 interface CalEntry {
@@ -513,11 +559,17 @@ export function buildFeed(input: {
   pastryOrderNumbers?: Iterable<string>
   /** Set lunches and brunches from Now Book It, already in range (src/lib/set-menus/rules.ts). */
   setMenus?: FeedItem[]
+  /** Functions cancelled by a person, and the hello@ threads of the ones still on. */
+  off?: OffFunction[]
+  liveThreads?: ReadonlySet<string>
 }): FeedItem[] {
-  const fns = mergeFunctions(
-    functionsFromInvoices(input.invoices, input.range),
-    calendarEntries(input.calendar ?? [], input.range),
-    input.calendar !== null
+  const invoiced = functionsFromInvoices(input.invoices, input.range)
+  const fns = dropOffFunctions(
+    mergeFunctions(invoiced, calendarEntries(input.calendar ?? [], input.range), input.calendar !== null),
+    invoiced,
+    input.off ?? [],
+    input.liveThreads ?? new Set(),
+    new Map((input.calendar ?? []).map((e) => [e.id ?? "", e.updated]))
   )
   const cakes = cakesNotInPastry(input.cakes, input.pastryOrderNumbers ?? [])
   return sortFeed([...fns, ...cakeItems(cakes, input.range), ...pastryItems(input.pastry ?? []), ...setMenusNotFunctions(input.setMenus ?? [], fns)])

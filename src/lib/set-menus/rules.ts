@@ -26,7 +26,8 @@
  *
  * Each one goes two places, from the same rows:
  *  1. the upcoming events feed for Tarte Shifts, kind "set", status "lunch"
- *     or "brunch" (name, time, guests, venue, space, notes; never a phone
+ *     or "brunch", or "lunch_pending" / "brunch_pending" while it is agreed by
+ *     email but not in Now Book It (Shawna, 16 Dec 2026) (name, time, guests, venue, space, notes; never a phone
  *     number or an email);
  *  2. Pastry Orders: one normal size assorted pastry per guest, for the
  *     day and venue. The set lunch has "housemade pastry to finish" and the
@@ -162,7 +163,7 @@ export interface SetMenuFeedItem {
   title: string
   guests: number | null
   space: string | null
-  status: SetMenu
+  status: SetMenu | `${SetMenu}_pending`
   notes: string | null
   source: "now_book_it" | "hello_email"
   onCalendar: null
@@ -246,12 +247,21 @@ export function mergeSetMenus(fromNotes: readonly NbiBookingIn[], fromMail: read
   return [...mail, ...fromNotes.map((b) => (taken.has(b.ref) ? { ...fromNbi(b), live: false, notes: "A hello@ email stands for this booking." } : fromNbi(b)))]
 }
 
+/** Not in Now Book It yet: only the hello@ emails say so. */
+export const isPending = (b: Pick<SetMenuBooking, "nbiRef">): boolean => b.nbiRef === null
+
+/** "SET BRUNCH", or "SET BRUNCH, PENDING" while it is not in Now Book It. From the feed's status. */
+export function setMenuLabel(status: string): string {
+  return `${/brunch/i.test(status) ? "SET BRUNCH" : "SET LUNCH"}${/pending/i.test(status) ? ", PENDING" : ""}`
+}
+
 /** The set menu bookings in a day range, as feed items for Tarte Shifts. */
 export function setMenuFeedItems(rows: readonly (NbiBookingIn | SetMenuBooking)[], from: string, to: string): SetMenuFeedItem[] {
   const out: SetMenuFeedItem[] = []
   const seen = new Set<string>()
   for (const x of rows) {
     const b = asBooking(x)
+    // Agreed by email but no booking behind it in Now Book It yet: said in the status, so every screen can show PENDING.
     if (!b.key || seen.has(b.key) || !b.date || b.date < from || b.date > to || !b.live || !b.menu) continue
     seen.add(b.key)
     out.push({
@@ -264,7 +274,7 @@ export function setMenuFeedItems(rows: readonly (NbiBookingIn | SetMenuBooking)[
       title: b.name,
       guests: b.pax > 0 ? b.pax : null,
       space: b.space,
-      status: b.menu,
+      status: isPending(b) ? `${b.menu}_pending` : b.menu,
       notes: b.notes,
       source: b.source,
       onCalendar: null,
@@ -316,7 +326,7 @@ export function setMenuPastryLine(x: NbiBookingIn | SetMenuBooking, nowIso: stri
   return {
     id: setMenuLineId(ref),
     order: setMenuOrder(ref),
-    customer: `${word}: ${b.name}`,
+    customer: `${word}${isPending(b) ? ", PENDING" : ""}: ${b.name}`,
     venue: b.venue === "BURLEIGH" ? "Burleigh" : "Currumbin",
     date: b.date,
     time: start === null ? "" : `${String(Math.floor(start / 60)).padStart(2, "0")}:${String(start % 60).padStart(2, "0")}`,
@@ -392,7 +402,7 @@ export function planSetMenuLines(rows: readonly (NbiBookingIn | SetMenuBooking)[
     // Staff's say wins, and a day gone by is not rewritten (nor moved onto one).
     if (was.source === "Manual" || was.staffStatus || was.date < today || (line.date < today && line.status !== "cancelled")) continue
     // Not firm (an Inbox to-do that lost its Now Book It match for now): the line stays as it is.
-    if (!b.firm) continue
+    if (!b.firm && b.live) continue
     const patch: Partial<PastryLine> = {}
     // A cancel only cancels: the line keeps its own words (a set brunch stays a set brunch).
     const fields = line.status === "cancelled" ? (["status"] as const) : SET_MENU_FIELDS

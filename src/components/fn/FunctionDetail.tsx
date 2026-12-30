@@ -20,6 +20,8 @@ import { Tag, metaLine } from "./ui"
 
 type Res = { ok: true } | { ok: false; error: string }
 
+const NOT_SAVED = "That did not save. Refresh the page and try again."
+
 const STATE_WORDS: Record<string, string> = { paid: "Paid", overdue: "Overdue", due_soon: "Due soon", outstanding: "Not paid yet", says_paid: "Customer says paid" }
 
 export function FunctionDetailView({ d }: { d: FunctionDetail }) {
@@ -33,7 +35,8 @@ export function FunctionDetailView({ d }: { d: FunctionDetail }) {
 
   const run = (p: Promise<Res>) =>
     start(async () => {
-      const r = await p
+      // A page left open over an update cannot save: say so, or the press looks like it did nothing.
+      const r = await p.catch((): Res => ({ ok: false, error: NOT_SAVED }))
       if (!r.ok) setError(r.error)
       else {
         setError("")
@@ -234,6 +237,23 @@ function Money({ d, pending, run }: { d: FunctionDetail; pending: boolean; run: 
   const [amount, setAmount] = useState("")
   const [due, setDue] = useState("")
   const [number, setNumber] = useState("")
+  const [problem, setProblem] = useState<{ text: string; canMove: boolean } | null>(null)
+  const add = (move: boolean) =>
+    run(
+      saveInvoice(d.fn.id, null, { kind, number, amount: Number(amount.replace(/[$,\s]/g, "")) || 0, due, move }).catch(() => ({ ok: false as const, error: NOT_SAVED, on: undefined })).then((r): Res => {
+        if (!r.ok) {
+          // Said beside the button that was pressed, not at the top of a long page.
+          setProblem({ text: r.error, canMove: !!r.on })
+          return { ok: true }
+        }
+        setProblem(null)
+        setAdding(false)
+        setNumber("")
+        setAmount("")
+        setDue("")
+        return r
+      })
+    )
   return (
     <div className="fx-card">
       <span className="fx-caps">Money (managers)</span>
@@ -263,11 +283,19 @@ function Money({ d, pending, run }: { d: FunctionDetail; pending: boolean; run: 
             <option value="balance">Balance</option>
             <option value="other">Other</option>
           </select>
-          <input className="fx-input" placeholder="TARTE-2026-00000" value={number} onChange={(e) => setNumber(e.target.value)} aria-label="Booking reference" />
+          <input className="fx-input" placeholder="Invoice number, e.g. TARTE-2026-00000" value={number} onChange={(e) => setNumber(e.target.value)} aria-label="Booking reference" />
           <input className="fx-input" inputMode="decimal" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount" />
           <input className="fx-input" type="date" value={due} onChange={(e) => setDue(e.target.value)} aria-label="Due date" />
-          <button className="fx-btn dark" disabled={pending} onClick={() => run(saveInvoice(d.fn.id, null, { kind, number, amount: Number(amount) || 0, due }))}>Add invoice</button>
-          <button className="fx-btn" onClick={() => setAdding(false)}>Cancel</button>
+          <button className="fx-btn dark" disabled={pending} onClick={() => add(false)}>{pending ? "Saving" : "Add invoice"}</button>
+          <button className="fx-btn" onClick={() => (setAdding(false), setProblem(null))}>Cancel</button>
+          {problem && (
+            <div className="fx-allergy" style={{ gridColumn: "1 / -1", padding: "8px 10px" }} role="alert">
+              {problem.text}
+              {problem.canMove && (
+                <button className="fx-btn dark" style={{ display: "block", marginTop: 8 }} disabled={pending} onClick={() => add(true)}>Move it to this function</button>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <button className="fx-btn" style={{ marginTop: 8 }} onClick={() => setAdding(true)}>+ Add an invoice by hand</button>

@@ -13,6 +13,9 @@ import { ENQUIRY_STATUS_WORDS, nbiGroups, type NbiRow } from "./match"
 import { allergyAllocations, clashes, diffPlan, planOrder, type GuestDiet, type OrderLine, type Ratio } from "./plan"
 import { addDays, brisbaneDay, brisbaneIso, guideStyleOf, helloThreadLink, newId, statusTag, validDay, type StatusTag } from "./shared"
 import { Prisma } from "@/generated/prisma/client"
+import { loadSetMenuBookings } from "@/lib/set-menus/data"
+import { setMenuFeedItems, setMenuLabel } from "@/lib/set-menus/rules"
+import { MISSING_ROW, type MissingState } from "./scan"
 
 export interface Me {
   id: string
@@ -163,6 +166,40 @@ export async function readEnquiries(open = true): Promise<EnquiryCard[]> {
   }))
 }
 
+export interface SetMenuCard {
+  id: string
+  date: string
+  time: string
+  name: string
+  guests: number | null
+  space: string
+  /** "SET BRUNCH", or "SET BRUNCH, PENDING" while it is not in Now Book It. */
+  label: string
+}
+
+/** Set lunches and brunches still to come: from Now Book It, or agreed on hello@ and not in there yet. */
+export async function readSetMenuCards(from: string, to: string): Promise<SetMenuCard[]> {
+  try {
+    return setMenuFeedItems(await loadSetMenuBookings(from, to), from, to).map((s) => ({
+      id: s.id,
+      date: s.date,
+      time: s.startMinutes == null ? "" : `${String(Math.floor(s.startMinutes / 60)).padStart(2, "0")}:${String(s.startMinutes % 60).padStart(2, "0")}`,
+      name: s.title,
+      guests: s.guests,
+      space: s.space || (s.venue === "TEA_GARDEN" ? "Tea Garden" : s.venue === "BURLEIGH" ? "Burleigh" : "Beach House"),
+      label: setMenuLabel(s.status),
+    }))
+  } catch (e) {
+    console.error("[fn] set menus", e instanceof Error ? e.message : e)
+    return []
+  }
+}
+
+export interface MissingView extends MissingState {
+  /** When it was last worked out, Gold Coast time. */
+  label: string
+}
+
 export interface HomeData {
   me: Me
   today: string
@@ -172,6 +209,9 @@ export interface HomeData {
   month: FnCard[]
   nbi: NbiGroup[]
   enquiries: EnquiryCard[]
+  setMenus: SetMenuCard[]
+  /** The daily check: on the hello@ calendar or invoiced, not in Functions. Null before its first run. */
+  missing: MissingView | null
   needs: { flags: number; overdue: number; noReply: number; todos: number }
 }
 
@@ -183,7 +223,7 @@ export async function getHome(monthStart?: string): Promise<HomeData> {
   const in30 = addDays(today, 30)
   const from = m0 < today ? m0 : today
   const to = m1 > in30 ? m1 : in30
-  const [all, nbi, enquiries, scan, invs, todos, flagFns] = await Promise.all([
+  const [all, nbi, enquiries, scan, invs, todos, flagFns, setMenus, missing] = await Promise.all([
     cards({ OR: [{ date: { gte: from, lte: to } }, { date: "" }] }),
     readNbi(from, to),
     readEnquiries(),
@@ -191,6 +231,8 @@ export async function getHome(monthStart?: string): Promise<HomeData> {
     db.fnInvoice.findMany({ where: { status: { not: "paid" } }, select: { functionId: true, due: true, amount: true, status: true } }),
     db.fnTodo.count({ where: { done: false } }),
     db.fnFlag.findMany({ where: { status: "open" }, select: { functionId: true } }),
+    readSetMenuCards(today, in30),
+    db.fnScan.findUnique({ where: { id: MISSING_ROW } }),
   ])
   const live = all.filter((f) => f.status !== "cancelled")
   const upcoming = live.filter((f) => f.date >= today && f.date <= in30)
@@ -205,6 +247,8 @@ export async function getHome(monthStart?: string): Promise<HomeData> {
     month: live.filter((f) => f.date >= m0 && f.date <= m1),
     nbi,
     enquiries,
+    setMenus,
+    missing: missing ? { ...(missing.stats as unknown as MissingState), label: missing.label } : null,
     needs: {
       flags: new Set(flagFns.filter((f) => f.functionId === "" || fnIds.has(f.functionId)).map((f) => f.functionId || "x")).size,
       overdue: overdueFns.length,

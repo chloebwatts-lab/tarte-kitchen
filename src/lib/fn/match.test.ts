@@ -101,22 +101,30 @@ test("duplicateChecks: two name words on one day, not one shared first name", ()
   assert.equal(d[0].key, "1:duplicate:2")
 })
 
-test("linkBookings: a reference wins, but not another customer's PDF", () => {
-  const b = bookingsFromInbox([inv({ number: "TARTE-2026-00068", threadId: "t1" }), inv({ number: "TARTE-2026-00091", threadId: "t2", customerName: "Lee Other", editable: { customer_name: "Lee Other", event_date: "2027-01-09", guests: 14, customer_confirmed: true } })])
-  const f = fn({ id: "f1", refs: ["TARTE-2026-00068", "TARTE-2026-00091"] })
-  const { links, wrongRefs } = linkBookings([f], b)
-  assert.deepEqual(links.map((l) => [l.fnId, l.threadId, l.how]), [["f1", "t1", "ref"]])
-  assert.deepEqual(wrongRefs.map((w) => w.ref), ["TARTE-2026-00091"])
+test("linkBookings: the same thread, or the same email on the same day; another customer's PDF is said", () => {
+  const b = bookingsFromInbox([inv({ number: "TARTE-2026-00911", threadId: "t1" }), inv({ number: "TARTE-2026-00912", threadId: "t2", customerName: "Lee Other", customerEmail: "lee@example.com", editable: { customer_name: "Lee Other", customer_email: "lee@example.com", event_date: "2027-01-09", guests: 14, customer_confirmed: true } })])
+  const f = fn({ id: "f1", refs: ["TARTE-2026-00911", "TARTE-2026-00912"], threads: ["t1"] })
+  const { links, maybes, wrongRefs } = linkBookings([f], b)
+  assert.deepEqual(links.map((l) => [l.fnId, l.threadId, l.how]), [["f1", "t1", "thread"]])
+  assert.deepEqual(maybes, [])
+  assert.deepEqual(wrongRefs.map((w) => w.ref), ["TARTE-2026-00912"])
+  const mail = (date: string) => linkBookings([fn({ id: "f2", name: "Birthday", date, customerEmail: "Lee@Example.com" })], b.slice(1)).links.map((l) => l.how)
+  assert.deepEqual([mail("2027-01-09"), mail(""), mail("2027-01-10")], [["email"], [], []])
 })
 
-test("linkBookings: by email, then by a name word on the day; day and guests alone only when unique", () => {
-  const b = bookingsFromInbox([inv({ number: "TARTE-2026-00100", threadId: "t3", customerName: "Robin Q", editable: { customer_name: "Robin Q", event_date: "2026-12-12", guests: 20, customer_confirmed: true } })])
-  const byDay = linkBookings([fn({ id: "f2", name: "Morning tea for Alex" })], b)
-  assert.equal(byDay.links[0]?.how, "day_pax")
-  const twoCandidates = linkBookings([fn({ id: "f3", name: "Alex" }), fn({ id: "f4", name: "Jo" })], b)
-  assert.equal(twoCandidates.links.length, 0)
-  const byName = linkBookings([fn({ id: "f5", name: "Robin Q 30th" })], b)
-  assert.equal(byName.links[0]?.how, "name")
+test("linkBookings: a name, a guest count, an invoice number or an email with no day links nothing; it is only a maybe", () => {
+  const b = bookingsFromInbox([inv({ number: "TARTE-2026-00913", threadId: "t3", customerName: "Robin Q", customerEmail: "robin@example.com", editable: { customer_name: "Robin Q", customer_email: "robin@example.com", event_date: "2026-12-12", guests: 20, customer_confirmed: true } })])
+  const go = (p: Parameters<typeof fn>[0]) => {
+    const r = linkBookings([fn(p)], b)
+    return [r.links.length, r.maybes[0]?.why ?? ""]
+  }
+  assert.deepEqual(go({ id: "f2", name: "Morning tea for Alex" }), [0, "same day and guest count"])
+  assert.deepEqual(go({ id: "f3", name: "Robin Q 30th" }), [0, "same name and day"])
+  assert.deepEqual(go({ id: "f3", name: "Robin Lake 30th" }), [0, "a name in common, same day"])
+  assert.deepEqual(go({ id: "f4", name: "Robin Q 30th", refs: ["TARTE-2026-00913"] }), [0, "its invoice number is on that one"])
+  assert.deepEqual(go({ id: "f5", name: "Birthday", date: "", customerEmail: "robin@example.com" }), [0, "same email, but one has no day"])
+  assert.deepEqual(go({ id: "f6", name: "Robin Q 30th", status: "cancelled" }), [0, ""], "never held back by a cancelled one")
+  assert.deepEqual(go({ id: "f7", name: "Robin Lake", threads: ["t9"], customerEmail: "lake@example.com" }), [0, ""], "a first name in common with someone who has their own thread")
 })
 
 test("compareWithInvoice: empty fields fill, a person's value raises a flag with both choices", () => {
@@ -160,16 +168,17 @@ test("overdueCheck: money found elsewhere turns overdue into a check, never a si
   assert.equal(overdueCheck({ ...i, due: "2026-12-20" }, "F", TODAY, null, "scan"), null)
 })
 
-test("planScan: a booked invoice missing from Functions becomes a new function, flagged; quotes are enquiries", () => {
+test("planScan: every sent invoice with a day to come becomes a function, booked or TBC, flagged; one with no day is an enquiry", () => {
   const invoices = [
     inv({ number: "TARTE-2026-00200", threadId: "n1", customerName: "Kim New", editable: { customer_name: "Kim New", event_date: "2027-02-20", guests: 16, customer_confirmed: true, package_name: "Family Style Lunch in The Hideout" } }),
     inv({ number: "TARTE-2026-00201", threadId: "q1", customerName: "Lou Quote", sentSeen: true, guardState: "live", editable: { customer_name: "Lou Quote", event_date: "2027-03-01", guests: 30, customer_confirmed: false } }),
+    inv({ number: "TARTE-2026-00202", threadId: "q2", customerName: "Max Noday", sentSeen: true, guardState: "live", editable: { customer_name: "Max Noday", event_date: null, guests: 30, customer_confirmed: false } }),
   ]
   const plan = planScan({ today: TODAY, functions: [fn({ id: "g1" })], invoices: [], enquiries: [], inbox: { invoices, payments: [], enquiries: [] } })
-  assert.equal(plan.creates.length, 1)
+  assert.deepEqual(plan.creates.map((c) => [c.booking.name, c.fn.status]), [["Kim New", "confirmed"], ["Lou Quote", "tbc"]])
   assert.equal(plan.creates[0].fn.style, "Family Style Lunch")
-  assert.ok(plan.flags.some((f) => f.kind === "new" && f.functionId === plan.creates[0].tempId))
-  assert.deepEqual(plan.enquiries.map((e) => [e.name, e.status]), [["Lou Quote", "quote_sent"]])
+  for (const c of plan.creates) assert.ok(plan.flags.some((f) => f.kind === "new" && f.functionId === c.tempId))
+  assert.deepEqual(plan.enquiries.map((e) => [e.name, e.status]), [["Max Noday", "quote_sent"]])
 })
 
 test("planScan: the deposit already marked paid is not counted again against the balance", () => {

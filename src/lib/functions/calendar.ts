@@ -23,6 +23,8 @@ export const FUNCTIONS_APP_URL = "https://tarte-functions-app.expo.app/"
 export interface RawCalendarEvent {
   id?: string
   status?: string
+  /** When the entry was last changed (Google sets it). */
+  updated?: string
   summary?: string
   description?: string
   eventType?: string
@@ -199,6 +201,12 @@ export async function getUpcomingFunctions(daysAhead = 90): Promise<FunctionsCal
  * token is not available. Used by /api/internal/upcoming-events.
  */
 export async function getTeamCalendarEvents(fromDay: string, toDay: string): Promise<RawCalendarEvent[] | null> {
+  const all = await getTeamCalendarRaw(fromDay, toDay)
+  return all && all.filter(isTeamBooking)
+}
+
+/** Everything on hello@'s calendar for these days, the entries marked CANCELLED included (the Functions scan reads those too). */
+export async function getTeamCalendarRaw(fromDay: string, toDay: string): Promise<RawCalendarEvent[] | null> {
   const token = await getHelloAccessToken("upcoming-events")
   if (!token) return null
   const timeMin = new Date(`${fromDay}T00:00:00+10:00`)
@@ -224,5 +232,5 @@ export async function getTeamCalendarEvents(fromDay: string, toDay: string): Pro
     if (!data.nextPageToken) break
     pageToken = data.nextPageToken
   }
-  return out.filter(isTeamBooking)
+  return out
 }

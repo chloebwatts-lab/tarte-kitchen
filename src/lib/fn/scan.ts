@@ -4,6 +4,9 @@
  * the same database, never writes them, so the "Tarte Events Accounting"
  * emails and Xero drafts carry on exactly as before. Writes only the fn_*
  * tables. Hourly 6am to 8pm Gold Coast time (/api/cron/functions-scan).
+ * Since 30 Dec 2026 it also reads hello@'s own calendar (read only): holds and
+ * bookings on it make functions, and whatever is on the calendar or invoiced
+ * but not in Functions is kept as the daily check (FnScan row "missing").
  *
  * Rules: never delete; a field a person set is never overwritten (a flag
  * instead); every change is logged with the invoice it came from.
@@ -11,13 +14,26 @@
 
 import { db } from "@/lib/db"
 import { Prisma } from "@/generated/prisma/client"
+import { getTeamCalendarRaw } from "@/lib/functions/calendar"
+import { checkKey, type MissingItem } from "./calendar-intake"
+import { readSetMenuDoubts } from "@/lib/set-menus/data"
 import type { FlagDraft } from "./flags"
-import { parseXeroPayment, type AccountsPayment, type EnquiryRow, type InboxInvoiceRow, type InboxPaymentRow } from "./match"
-import { planScan, type PlanEnquiry, type PlanFn, type PlanInvoice, type ScanPlan } from "./scan-plan"
-import { brisbaneDay, brisbaneIso, helloThreadLink, newId } from "./shared"
+import { bookingsFromInbox, nbiGroups, parseXeroPayment, type AccountsPayment, type EnquiryRow, type InboxInvoiceRow, type InboxPaymentRow, type NbiRow } from "./match"
+import { CALENDAR_AHEAD_DAYS, planScan, type PlanEnquiry, type PlanFn, type PlanInvoice, type ScanPlan } from "./scan-plan"
+import { addDays, brisbaneDay, brisbaneIso, helloThreadLink, newId } from "./shared"
 
 /** Flags the scan closes by itself once what it said is no longer true. */
-const AUTO_CLOSE = new Set(["tbc", "overdue", "payment", "no_invoice", "says_paid", "time", "pax", "date", "venue"])
+const AUTO_CLOSE = new Set(["tbc", "overdue", "payment", "no_invoice", "says_paid", "time", "pax", "date", "venue", "calendar"])
+
+/** FnScan rows: the last run, the daily check's list, and what a manager said is not a function. */
+export const MISSING_ROW = "missing"
+export const DISMISSED_ROW = "missing-dismissed"
+
+export interface MissingState {
+  items: MissingItem[]
+  /** False when the calendar could not be read on the last run: the list is the one before it. */
+  calendarOk: boolean
+}
 
 interface InvoiceSql {
   id: bigint | number
@@ -137,6 +153,72 @@ export async function readAccountsPayments(days = 150): Promise<AccountsPayment[
   }
 }
 
+interface GmailPart {
+  filename?: string
+  parts?: GmailPart[]
+}
+
+const partNames = (p: GmailPart | undefined): string[] => (p ? [p.filename ?? "", ...(p.parts ?? []).flatMap(partNames)] : []).filter(Boolean)
+
+/**
+ * Was this invoice emailed? The inbox only notes it for bookings its calendar
+ * guard had to add, so an invoice whose entry the team typed first was never
+ * marked sent and stayed out of Functions. Asks hello@'s Sent mail for the PDF's
+ * name, only for invoices that would otherwise be left out. Best effort.
+ */
+export async function findSent(numbers: string[]): Promise<Set<string>> {
+  const out = new Set<string>()
+  if (!numbers.length) return out
+  try {
+    const { getHelloAccessToken } = await import("@/lib/gmail/hello-token")
+    const token = await getHelloAccessToken("fn-scan")
+    if (!token) return out
+    const get = async <T,>(path: string): Promise<T | null> => {
+      const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) })
+      return r.ok ? ((await r.json()) as T) : null
+    }
+    for (const n of numbers.slice(0, 40)) {
+      const found = await get<{ messages?: { id: string }[] }>(`messages?maxResults=3&q=${encodeURIComponent(`in:sent filename:${n}`)}`)
+      for (const m of found?.messages ?? []) {
+        const full = await get<{ labelIds?: string[]; payload?: GmailPart }>(`messages/${m.id}?format=full`)
+        if (full?.labelIds?.includes("SENT") && partNames(full.payload).some((f) => f.toUpperCase().includes(n))) {
+          out.add(n)
+          break
+        }
+      }
+    }
+  } catch (e) {
+    console.error("[fn-scan] sent check", e instanceof Error ? e.message : e)
+  }
+  return out
+}
+
+/** Invoices with a day still to come that no function holds and nobody has confirmed: worth asking Sent mail about. */
+export function unsentToCheck(inbox: { invoices: InboxInvoiceRow[]; payments: InboxPaymentRow[] }, functions: Pick<PlanFn, "refs" | "threads">[], today: string): string[] {
+  const threads = new Set(functions.flatMap((f) => f.threads))
+  const refs = new Set(functions.flatMap((f) => f.refs))
+  return bookingsFromInbox(inbox.invoices, inbox.payments)
+    .filter((b) => !b.sent && !b.guardLive && !b.confirmed && !b.cancelled && !b.declined && b.paid <= 0 && (!b.date || b.date >= today) && !threads.has(b.threadId) && !b.refs.some((r) => refs.has(r)))
+    .flatMap((b) => b.refs)
+}
+
+/** Now Book It groups from today on, so the daily check can say a regular high tea is already there. */
+async function readGroups(from: string, to: string): Promise<{ date: string; name: string; pax: number; start: string }[]> {
+  const rows = await tableMissing(
+    db.$queryRaw<{ booking_ref: string; booking_date: Date; booking_time: string; pax: number; first_name: string | null; last_name: string | null; status: string }[]>(Prisma.sql`
+      SELECT booking_ref, booking_date, booking_time::text AS booking_time, pax, first_name, last_name, status
+        FROM inbox_nbi_bookings WHERE pax >= 10 AND booking_date BETWEEN ${from}::date AND ${to}::date`),
+    []
+  )
+  const list: NbiRow[] = rows.map((r) => ({ ref: r.booking_ref, date: iso(r.booking_date).slice(0, 10), time: String(r.booking_time).slice(0, 5), service: "", pax: r.pax, name: [r.first_name, r.last_name].filter(Boolean).join(" "), status: r.status, seat: "", notes: "" }))
+  return nbiGroups(list, from, to).map((g) => ({ date: g.date, name: g.name, pax: g.pax, start: g.time }))
+}
+
+export async function readDismissed(): Promise<Record<string, { by: string; at: string }>> {
+  const row = await db.fnScan.findUnique({ where: { id: DISMISSED_ROW } })
+  return ((row?.stats as { keys?: Record<string, { by: string; at: string }> } | null)?.keys ?? {}) as Record<string, { by: string; at: string }>
+}
+
 export async function readState(): Promise<{ functions: PlanFn[]; invoices: PlanInvoice[]; enquiries: PlanEnquiry[] }> {
   const [fns, invs, enqs] = await Promise.all([db.fnFunction.findMany(), db.fnInvoice.findMany(), db.fnEnquiry.findMany()])
   return {
@@ -163,8 +245,9 @@ export async function readState(): Promise<{ functions: PlanFn[]; invoices: Plan
       extras: f.extras,
       eventType: f.eventType,
       source: f.source,
+      cancelledAt: f.cancelledAt,
     })),
-    invoices: invs.map((i) => ({ id: i.id, functionId: i.functionId, kind: i.kind, number: i.number, amount: i.amount, paidAmount: i.paidAmount, due: i.due, status: i.status, file: i.file, source: i.source, manual: i.manual })),
+    invoices: invs.map((i) => ({ id: i.id, functionId: i.functionId, kind: i.kind, number: i.number, amount: i.amount, paidAmount: i.paidAmount, due: i.due, status: i.status, file: i.file, source: i.source, label: i.label, manual: i.manual })),
     enquiries: enqs.map((e) => ({ id: e.id, threadId: e.threadId, status: e.status, manual: e.manual, functionId: e.functionId })),
   }
 }
@@ -270,7 +353,12 @@ export async function runScan(opts: { dry?: boolean; now?: Date; timelines?: boo
   if (!state.functions.some((f) => f.source === "georgia")) {
     return { ok: true, dry: !!opts.dry, at, stats: { waitingForImport: 1 }, flagsNew: 0, flagsClosed: 0, changes: 0 }
   }
-  const plan = planScan({ today, ...state, inbox, accounts })
+  const sent = await findSent(unsentToCheck(inbox, state.functions, today))
+  for (const i of inbox.invoices) if (sent.has(i.number)) i.sentSeen = true
+  const to = addDays(today, CALENDAR_AHEAD_DAYS)
+  const [calendar, groups, dismissed, menus] = await Promise.all([getTeamCalendarRaw(today, to).catch(() => null), readGroups(today, to).catch(() => []), readDismissed(), readSetMenuDoubts(today).catch(() => [])])
+  const doubts = menus.map((d) => ({ key: checkKey(`set:${d.thread}`, { why: d.on ? "on" : "off", date: d.date }), date: d.date, text: `Set ${d.menu}: ${d.name} (${d.on ? "still on" : "off"}: ${d.why})`, kind: d.on ? ("check" as const) : ("off" as const), canAdd: false }))
+  const plan = planScan({ today, ...state, inbox, accounts, calendar, groups, doubts, dismissed: Object.keys(dismissed) })
   if (opts.dry) return { ok: true, dry: true, at, stats: plan.stats, flagsNew: plan.flags.length, flagsClosed: 0, changes: plan.updates.reduce((s, u) => s + u.changes.length, 0), plan }
 
   let changes = 0
@@ -332,9 +420,30 @@ export async function runScan(opts: { dry?: boolean; now?: Date; timelines?: boo
     await db.fnLog.create({ data: { functionId, at, action: "Invoice linked", detail: `${n.number} ${n.kind}, ${n.status}`, by: "Inbox scan", source: "scan" } })
     changes++
   }
+  // Holds and bookings the team typed on the hello@ calendar.
+  for (const c of plan.calendarCreates) {
+    // The id comes from the calendar entry, so two runs at once can only make it once.
+    const made = await db.fnFunction
+      .create({ data: { id: c.id, name: c.name, date: c.date, start: c.start, finish: c.finish, pax: c.pax, venue: c.venue, space: c.space, style: c.style, status: c.status, source: "calendar", updatedAt: at, updatedBy: "Calendar scan" } })
+      .then(() => true, () => false)
+    if (!made) continue
+    await db.fnLog.create({ data: { functionId: c.id, at, action: "Created from calendar", detail: c.title.slice(0, 500), by: "Calendar scan", source: "scan" } })
+    changes++
+  }
+  for (const u of plan.calendarUpdates) {
+    await db.fnFunction.update({ where: { id: u.fnId }, data: { ...Object.fromEntries(u.changes.map((c) => [c.field, c.to])), updatedAt: at, updatedBy: "Calendar scan" } })
+    await db.fnLog.create({ data: { functionId: u.fnId, at, action: "Filled from calendar", detail: u.changes.map((c) => `${c.field}: ${c.from ?? ""} -> ${c.to ?? ""}`).join("; "), by: "Calendar scan", source: "scan" } })
+    changes++
+  }
+  // A deposit invoice sent again with new numbers: the old line comes off the function (kept, on no function).
+  for (const r of plan.replacedInvoices) {
+    await db.fnInvoice.update({ where: { id: r.id }, data: { functionId: "", label: `Replaced by ${r.by}`, updatedAt: at, updatedBy: "Inbox scan" } })
+    await db.fnLog.create({ data: { functionId: r.functionId, at, action: "Invoice taken off", detail: `${r.number}, replaced by ${r.by}`, by: "Inbox scan", source: "scan" } })
+    changes++
+  }
   for (const p of plan.invoicePatches) {
     const row = state.invoices.find((i) => i.id === p.id)
-    await db.fnInvoice.update({ where: { id: p.id }, data: { ...p.patch, ...(p.patch.status === "paid" ? { paidAt: at } : {}), updatedAt: at, updatedBy: "Inbox scan" } })
+    await db.fnInvoice.update({ where: { id: p.id }, data: { ...p.patch, ...(p.patch.status ? { paidAt: p.patch.status === "paid" ? at : "" } : {}), updatedAt: at, updatedBy: "Inbox scan" } })
     if (row) await db.fnLog.create({ data: { functionId: row.functionId, at, action: "Invoice updated", detail: Object.entries(p.patch).map(([k, v]) => `${k}: ${v}`).join(", "), by: "Inbox scan", source: "scan" } })
     changes++
   }
@@ -374,6 +483,8 @@ export async function runScan(opts: { dry?: boolean; now?: Date; timelines?: boo
   let flagsClosed = 0
   for (const f of open) {
     if (keys.has(f.key) || !AUTO_CLOSE.has(f.kind)) continue
+    // No calendar this run: nothing is known about what it says.
+    if (f.kind === "calendar" && !calendar) continue
     await db.fnFlag.update({ where: { id: f.id }, data: { status: "resolved", resolvedBy: "Inbox scan", resolvedAt: at, resolvedNote: "No longer the case on the latest scan." } })
     flagsClosed++
   }
@@ -388,5 +499,14 @@ export async function runScan(opts: { dry?: boolean; now?: Date; timelines?: boo
   const label = `${new Date(now.getTime() + 10 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}`
   const stats = { ...plan.stats, changes, flagsNew, flagsClosed }
   await db.fnScan.upsert({ where: { id: "latest" }, create: { id: "latest", label, stats }, update: { label, stats } })
+  // The daily check. With no calendar this run, the last full list stays up and says so.
+  const was = calendar ? null : ((await db.fnScan.findUnique({ where: { id: MISSING_ROW } }))?.stats as unknown as MissingState | null)
+  // A function made in this very scan has its real id now, so what the list says about it can be ticked off.
+  const items = plan.missing.map((i) => {
+    const temp = i.key.match(/new:[^:|]+/)?.[0]
+    return temp ? { ...i, key: i.key.replace(temp, idFor(temp)), ...(i.fnId ? { fnId: idFor(i.fnId) } : {}) } : i
+  })
+  const missing = { items: calendar ? items : [...(was?.items ?? []).filter((i) => i.key.startsWith("cal:") && i.date >= today), ...items], calendarOk: !!calendar } as unknown as Prisma.InputJsonValue
+  await db.fnScan.upsert({ where: { id: MISSING_ROW }, create: { id: MISSING_ROW, label, stats: missing }, update: { label, stats: missing } })
   return { ok: true, dry: false, at, stats, flagsNew, flagsClosed, changes }
 }

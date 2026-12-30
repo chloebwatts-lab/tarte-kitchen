@@ -8,13 +8,14 @@
  * enquiry (inbox_bookings + its thread), and Now Book It groups of 10+.
  * The hello@ calendar is a cross-check only (calendar.ts, never written).
  *
- * Matching: the booking reference (TARTE-YYYY-NNNNN) first, then the
- * customer's email and the day, then a name word and the day. A link made
- * on the day and guests alone is flagged, never trusted quietly.
+ * Matching (30 Dec 2026): a booking is written to a function only when it is
+ * certain, the same hello@ thread or the same email address on the same day. A
+ * name, a guest count or an invoice number is only a maybe: it goes on the
+ * daily check for a person, and nothing is written.
  */
 
 import type { FlagDraft, FlagFix, FixField } from "./flags"
-import { clock, dmy, firstWord, likelyPm, nameOverlap, nameWords, num, parseTimeLabel, plain, styleFromPackage, validDay, venueOf, type FnVenue } from "./shared"
+import { clock, dmy, firstWord, likelyPm, minutesOf, nameOverlap, nameWords, num, parseTimeLabel, plain, spaceKey, standingInvoices, styleFromPackage, validDay, venueOf, type FnVenue } from "./shared"
 
 export interface InboxInvoiceRow {
   id: number
@@ -65,6 +66,8 @@ export interface InboxBooking {
   sent: boolean
   /** The inbox's calendar guard still holds it as an open TBC (hello@ wrote last, under 30 days). */
   guardLive: boolean
+  /** The customer said no in the thread (the calendar guard's record). */
+  declined: boolean
   total: number
   paid: number
   /** The deposit asked for: the flat amount, else the deposit % of the total, else the total. */
@@ -77,6 +80,8 @@ export interface InboxBooking {
   /** Highest invoice id on the thread, for "latest thread wins". */
   rank: number
   invoices: InboxInvoiceRow[]
+  /** Deposit invoices a later one on the same thread replaced (the team sent it again with new numbers). */
+  superseded: string[]
   /** Customer says they paid and the inbox has not found it. */
   claimed: { amount: number | null; at: string }[]
   /** Payments the inbox matched to a bank line. */
@@ -89,6 +94,41 @@ export function isTestThread(threadId: string, name: string | null | undefined):
   return threadId.startsWith("fn:claude-test") || /^test\b/i.test(name ?? "")
 }
 
+/**
+ * What one invoice asks for as its deposit: the flat amount, else the deposit %
+ * of its own total, else the whole of it. tarte-inbox treats a missing deposit %
+ * as 50% (`deposit_pct ?? 50` in its sweep, PDF and emails); a table booking has
+ * no deposit, it is paid up front.
+ */
+export function depositAsk(r: Pick<InboxInvoiceRow, "amount" | "editable">, base = r.amount): { amount: number; pct: number | null; flat: boolean; saveTheDate: boolean } {
+  const ed = r.editable ?? {}
+  const flat = num(ed.flat_deposit_amount) ?? 0
+  const pct = num(ed.deposit_pct) ?? (str(ed.booking_type) === "table_booking" ? null : 50)
+  const saveTheDate = flat > 0 && !((num(ed.per_person_price) ?? 0) > 0 && (num(ed.guests) ?? 0) > 0)
+  return { amount: flat > 0 ? flat : pct && pct > 0 && pct < 100 ? Math.round(base * pct) / 100 : base, pct, flat: flat > 0, saveTheDate }
+}
+
+/**
+ * Deposit invoices that a later one on the same thread replaced: both ask for a
+ * deposit on the same day's event. A save-the-date is never replaced (its $500
+ * and the 50% that follows are two payments), nor is one whose own money came in.
+ */
+function replacedDeposits(list: InboxInvoiceRow[], pays: InboxPaymentRow[]): string[] {
+  const std = list.filter((r) => r.kind === "standard" && !depositAsk(r).saveTheDate).sort((a, b) => b.id - a.id)
+  const stands = std[0]
+  if (!stands) return []
+  const money = (n: string) => pays.filter((p) => p.status === "verified" && p.invoiceNumber === n).map((p) => p.amount ?? 0)
+  const kept = money(stands.number)
+  return std
+    .slice(1)
+    .filter((r) => validDay(r.editable?.event_date) === validDay(stands.editable?.event_date))
+    // Paid on its own, with nothing in on the later one: it stands.
+    .filter((r) => (num(r.editable?.amount_paid) ?? 0) <= 0 || (num(stands.editable?.amount_paid) ?? 0) > 0)
+    // The same bank line recorded against both numbers is one payment, not two.
+    .filter((r) => money(r.number).every((a) => kept.includes(a)))
+    .map((r) => r.number)
+}
+
 export function bookingsFromInbox(invoices: InboxInvoiceRow[], payments: InboxPaymentRow[] = []): InboxBooking[] {
   const threads = new Map<string, InboxInvoiceRow[]>()
   for (const r of invoices) {
@@ -97,29 +137,28 @@ export function bookingsFromInbox(invoices: InboxInvoiceRow[], payments: InboxPa
     threads.set(r.threadId, [...(threads.get(r.threadId) ?? []), r])
   }
   const out: InboxBooking[] = []
-  for (const [threadId, list] of threads) {
-    list.sort((a, b) => b.id - a.id)
+  for (const [threadId, all] of threads) {
+    all.sort((a, b) => b.id - a.id)
+    // Booked again after a cancel: only the invoices since then count, and the money on them.
+    const { list, again } = standingInvoices(all)
     const main = list.find((r) => r.kind === "standard") ?? list[0]
     const ed = main.editable ?? {}
     const time = parseTimeLabel(ed.time_label)
     const space = str(ed.venue_space)
     const pkg = str(ed.package_name)
     const place = venueOf(space, pkg)
-    const flat = num(ed.flat_deposit_amount) ?? 0
-    const pp = num(ed.per_person_price) ?? 0
     const guests = num(ed.guests)
-    const pays = payments.filter((p) => p.threadId === threadId)
-    const total = Math.max(0, ...list.map((r) => r.amount))
-    // tarte-inbox treats a missing deposit % as 50% (`deposit_pct ?? 50` in its sweep, PDF and emails);
-    // a table booking has no deposit, it is paid up front.
-    const pct = num(ed.deposit_pct) ?? (str(ed.booking_type) === "table_booking" ? null : 50)
+    const allPays = payments.filter((p) => p.threadId === threadId && !(again && all.some((r) => r.cancelled && r.number === p.invoiceNumber)))
+    const superseded = replacedDeposits(list, allPays)
+    // A payment recorded against a replaced invoice is the same money as on the one that stands.
+    const pays = allPays.filter((p) => !(p.status === "verified" && p.invoiceNumber && superseded.includes(p.invoiceNumber)))
+    const total = Math.max(0, ...list.filter((r) => !superseded.includes(r.number)).map((r) => r.amount))
     // The deposit comes from the first invoice's total, not a later balance invoice's.
-    const base = main.amount > 0 ? main.amount : total
-    const deposit = flat > 0 ? flat : pct && pct > 0 && pct < 100 ? Math.round(base * pct) / 100 : base
+    const ask = depositAsk(main, main.amount > 0 ? main.amount : total)
     const verifiedSum = pays.filter((p) => p.status === "verified").reduce((s, p) => s + (p.amount ?? 0), 0)
     out.push({
       threadId,
-      refs: list.map((r) => r.number).sort(),
+      refs: all.map((r) => r.number).sort(),
       mainRef: main.number,
       name: plain(str(ed.customer_name) || main.customerName || "", 200),
       email: (str(ed.customer_email) || main.customerEmail || "").toLowerCase(),
@@ -135,19 +174,21 @@ export function bookingsFromInbox(invoices: InboxInvoiceRow[], payments: InboxPa
       dietaries: plain(str(ed.dietaries), 500),
       addOns: Array.isArray(ed.add_ons) ? ed.add_ons.map((a) => (typeof a === "string" ? a : str((a as Record<string, unknown>)?.name) || str((a as Record<string, unknown>)?.description))).filter(Boolean).join(", ") : "",
       confirmed: list.some((r) => r.editable?.customer_confirmed === true),
-      cancelled: list.some((r) => r.cancelled || r.bookingState === "cancelled"),
+      cancelled: !again && list.some((r) => r.cancelled || r.bookingState === "cancelled"),
       sent: list.some((r) => r.sentSeen),
       guardLive: list.some((r) => r.guardState === "live"),
+      declined: list.some((r) => r.guardState === "declined"),
       total,
       // Money the inbox has seen: its bank feed amount, or the payments it verified, whichever is more (never both added).
       paid: Math.max(0, verifiedSum, ...list.map((r) => num(r.editable?.amount_paid) ?? 0)),
-      deposit,
-      depositPct: pct,
-      saveTheDate: flat > 0 && !(pp > 0 && (guests ?? 0) > 0),
-      bookingState: main.bookingState ?? "",
+      deposit: ask.amount,
+      depositPct: ask.pct,
+      saveTheDate: ask.saveTheDate,
+      bookingState: again && main.bookingState === "cancelled" ? "" : (main.bookingState ?? ""),
       createdAt: list.map((r) => r.createdAt).sort().pop() ?? "",
       rank: list[0].id,
       invoices: list,
+      superseded,
       claimed: pays.filter((p) => p.status === "claimed").map((p) => ({ amount: p.amount, at: p.claimedAt ?? "" })),
       verified: pays.filter((p) => p.status === "verified").map((p) => ({ amount: p.amount, at: p.verifiedAt ?? p.claimedAt ?? "", ref: p.invoiceNumber ?? "" })),
     })
@@ -182,12 +223,20 @@ export interface FnLite {
   manual: string[]
 }
 
-export type MatchHow = "ref" | "thread" | "email" | "name" | "day_pax"
+export type MatchHow = "thread" | "email"
 
 export interface Link {
   fnId: string
   threadId: string
   how: MatchHow
+}
+
+/** A booking that looks like a function but is not certain: written nowhere, listed on the daily check for a person. */
+export interface MaybeSame {
+  fnId: string
+  name: string
+  threadId: string
+  why: string
 }
 
 export interface WrongRef {
@@ -197,61 +246,127 @@ export interface WrongRef {
   date: string
 }
 
-/** Score how sure a booking is this function. 0 = not it. */
-export function linkScore(f: FnLite, b: InboxBooking): { score: number; how: MatchHow | null } {
-  if (f.threads.includes(b.threadId)) return { score: 100, how: "thread" }
-  const sameDay = !!f.date && f.date === b.date
-  const words = nameOverlap(`${f.name} ${f.customerName}`, b.name) > 0 || (!!firstWord(b.name) && nameWords(`${f.name} ${f.customerName}`).includes(firstWord(b.name)))
-  if (f.refs.some((r) => b.refs.includes(r))) {
-    // A reference only counts when the booking is plausibly this function: Georgia sometimes attached another customer's PDF.
-    if (sameDay || words) return { score: 95, how: "ref" }
-    return { score: 0, how: null }
-  }
-  if (f.customerEmail && b.email && f.customerEmail === b.email && (sameDay || !f.date || !b.date)) return { score: 80, how: "email" }
-  if (sameDay && words) return { score: 70, how: "name" }
-  if (sameDay && f.pax != null && f.pax === b.pax && (!f.venue || !b.venue || f.venue === b.venue)) return { score: 30, how: "day_pax" }
-  return { score: 0, how: null }
+const isOn = (f: Pick<FnLite, "status">) => f.status !== "cancelled" && f.status !== "hidden"
+const named = (f: FnLite) => `${f.name} ${f.customerName}`
+
+/**
+ * hello@ has a deposit invoice on this thread that the cancelled function never
+ * had: booked again after it was cancelled. (The scan keeps `refs` up to date
+ * while a function is on, and stops when it is cancelled.) `deposits` are the
+ * thread's deposit invoices only: the inbox makes balance invoices by itself, so
+ * a new one of those is not a new booking.
+ */
+export function bookedAgain(f: Pick<FnLite, "refs">, deposits: readonly string[]): boolean {
+  return deposits.some((r) => !f.refs.includes(r))
 }
 
 /**
- * Link every booking to at most one function (a function may take several
- * threads: a save-the-date thread and the live one). Highest score first.
- * A day-and-guests link is only taken when it is the one candidate that day.
+ * The same person and day, but plainly not the same event: another space, or
+ * more than an hour and a half apart (a planner with two events on one day).
  */
-export function linkBookings(fns: FnLite[], bookings: InboxBooking[]): { links: Link[]; wrongRefs: WrongRef[] } {
-  const pairs: { f: FnLite; b: InboxBooking; score: number; how: MatchHow }[] = []
-  const wrongRefs: WrongRef[] = []
-  for (const f of fns) {
-    if (f.status === "hidden") continue
-    for (const b of bookings) {
-      const { score, how } = linkScore(f, b)
-      if (score > 0 && how) pairs.push({ f, b, score, how })
-      else if (f.refs.some((r) => b.refs.includes(r))) {
-        for (const r of f.refs.filter((x) => b.refs.includes(x))) wrongRefs.push({ fnId: f.id, ref: r, belongsTo: b.name, date: b.date })
-      }
-    }
-  }
-  pairs.sort((a, b) => b.score - a.score || b.b.rank - a.b.rank)
-  const takenThread = new Set<string>()
-  const links: Link[] = []
-  for (const p of pairs) {
-    if (takenThread.has(p.b.threadId)) continue
-    if (p.how === "day_pax") {
-      const rivals = pairs.filter((q) => q.b.threadId === p.b.threadId && q.how === "day_pax").length
-      const others = pairs.filter((q) => q.f.id === p.f.id && q.score > 30).length
-      if (rivals > 1 || others > 0) continue
-    }
-    takenThread.add(p.b.threadId)
-    links.push({ fnId: p.f.id, threadId: p.b.threadId, how: p.how })
-  }
-  return { links, wrongRefs }
+function apart(f: Pick<FnLite, "space" | "venue" | "start">, b: Pick<InboxBooking, "space" | "venue" | "start">): boolean {
+  const [s, t] = [spaceKey(f.space || f.venue), spaceKey(b.space || b.venue)]
+  if (s && t && s !== t) return true
+  const [x, y] = [minutesOf(f.start), minutesOf(b.start)]
+  return x != null && y != null && Math.abs(x - y) > 90
 }
 
-/** The booking whose details stand for the function: the latest thread with a real guest count. */
+export function depositNumbers(b: Pick<InboxBooking, "invoices">): string[] {
+  return b.invoices.filter((i) => i.kind === "standard").map((i) => i.number)
+}
+
+/**
+ * The function a booking certainly is, or null. Only a certain match may write
+ * to a function (30 Dec 2026, after looser ones moved one customer's money onto
+ * another's): the same hello@ thread, or the same email address on the same
+ * day. A cancelled function is only ever its own thread on its own day, and not
+ * once hello@ has booked it again. Anything else is maybeSame, below.
+ */
+export function certainMatch(fns: readonly FnLite[], b: InboxBooking): { f: FnLite; how: MatchHow } | null {
+  const holders = fns.filter((f) => f.status !== "hidden" && f.threads.includes(b.threadId))
+  const on = holders.filter(isOn)
+  const that = on.filter((f) => !!f.date && f.date === b.date)
+  if (that.length) return { f: [...that].sort((x, y) => Number(y.refs.includes(b.mainRef)) - Number(x.refs.includes(b.mainRef)) || x.id.localeCompare(y.id))[0], how: "thread" }
+  const off = holders.find((f) => f.status === "cancelled" && !!f.date && f.date === b.date && !bookedAgain(f, depositNumbers(b)))
+  if (off) {
+    // One still on that was given this very invoice ("Same booking" on the daily check) is it all the same.
+    const told = on.filter((f) => f.refs.includes(b.mainRef))
+    return told.length === 1 ? { f: told[0], how: "thread" } : on.length ? null : { f: off, how: "thread" }
+  }
+  if (on.length) return on.length === 1 ? { f: on[0], how: "thread" } : null
+  if (!b.email || !b.date) return null
+  const same = fns.filter((f) => isOn(f) && f.date === b.date && f.customerEmail.trim().toLowerCase() === b.email && !apart(f, b))
+  return same.length === 1 ? { f: same[0], how: "email" } : null
+}
+
+/**
+ * The function a booking might be, with the reason in words, or null when
+ * nothing points to one. Only functions still on: a new booking is never held
+ * back because it looks like a cancelled one.
+ */
+export function maybeSame(fns: readonly FnLite[], b: InboxBooking): Omit<MaybeSame, "threadId"> | null {
+  let best: { score: number; f: FnLite; why: string } | null = null
+  for (const f of fns) {
+    if (!isOn(f)) continue
+    const sameDay = !!f.date && f.date === b.date
+    const mail = f.customerEmail.trim().toLowerCase()
+    // The whole name on it counts as two words, however short ("Jo Sample").
+    const whole = /\S\s+\S/.test(b.name) && named(f).toLowerCase().includes(b.name.trim().toLowerCase())
+    const shared = Math.max(nameOverlap(named(f), b.name), whole ? 2 : 0)
+    const first = !!firstWord(b.name) && nameWords(named(f)).includes(firstWord(b.name))
+    // It has its own email thread and the addresses differ: a first name in common is two people.
+    const other = f.threads.length > 0 && !!mail && !!b.email && mail !== b.email && shared < 2
+    const say = (score: number, why: string) => {
+      if (!best || score > best.score) best = { score, f, why }
+    }
+    if (f.threads.includes(b.threadId)) say(6, "same email thread")
+    else if (f.refs.some((r) => b.refs.includes(r)) && (sameDay || shared > 0 || first)) say(5, "its invoice number is on that one")
+    else if (mail && mail === b.email && (sameDay || !f.date || !b.date)) say(4, !sameDay ? "same email, but one has no day" : apart(f, b) ? "same email and day, but another space or time" : "same email and day")
+    else if (sameDay && (shared > 0 || first) && !other) say(3, shared > 1 ? "same name and day" : "a name in common, same day")
+    else if (sameDay && f.pax != null && f.pax === b.pax && (!f.venue || !b.venue || f.venue === b.venue) && !f.threads.length) say(2, "same day and guest count")
+  }
+  const hit = best as { score: number; f: FnLite; why: string } | null
+  return hit ? { fnId: hit.f.id, name: hit.f.name || "a function", why: hit.why } : null
+}
+
+/**
+ * Every booking against every function: the certain links, the ones that only
+ * might be, and invoice numbers sitting on someone else's function (Georgia
+ * sometimes attached another customer's PDF).
+ */
+export function linkBookings(fns: readonly FnLite[], bookings: readonly InboxBooking[]): { links: Link[]; maybes: MaybeSame[]; wrongRefs: WrongRef[] } {
+  const links: Link[] = []
+  const maybes: MaybeSame[] = []
+  const wrongRefs: WrongRef[] = []
+  for (const b of bookings) {
+    const sure = certainMatch(fns, b)
+    if (sure) links.push({ fnId: sure.f.id, threadId: b.threadId, how: sure.how })
+    else {
+      const m = maybeSame(fns, b)
+      if (m) maybes.push({ ...m, threadId: b.threadId })
+    }
+    for (const f of fns) {
+      if (!isOn(f) || f.id === sure?.f.id || f.threads.includes(b.threadId) || (!!f.date && f.date === b.date)) continue
+      if (nameOverlap(named(f), b.name) > 0 || (!!firstWord(b.name) && nameWords(named(f)).includes(firstWord(b.name)))) continue
+      for (const r of f.refs.filter((x) => b.refs.includes(x))) wrongRefs.push({ fnId: f.id, ref: r, belongsTo: b.name, date: b.date })
+    }
+  }
+  return { links, maybes, wrongRefs }
+}
+
+/** A yes or money is in for it, wherever that was marked. */
+const hasYes = (b: InboxBooking) => b.confirmed || b.paid > 0 || PAID_STATES.includes(b.bookingState)
+
+/**
+ * The booking whose details stand for the function: the latest thread with a
+ * real guest count. A quote the customer turned down, or one never sent, says
+ * nothing about the booking beside it.
+ */
 export function primaryBooking(list: InboxBooking[]): InboxBooking | null {
   if (!list.length) return null
   const live = list.filter((b) => !b.cancelled)
-  const pool = live.length ? live : list
+  const real = live.filter((b) => hasYes(b) || (!b.declined && (b.sent || b.guardLive)))
+  const pool = real.length ? real : live.length ? live : list
   return [...pool].sort((a, b) => Number(!!b.pax && !b.saveTheDate) - Number(!!a.pax && !a.saveTheDate) || b.rank - a.rank)[0]
 }
 
@@ -300,6 +415,8 @@ export function compareWithInvoice(
     ["finish", f.finish, b.finish],
     ["pax", f.pax, b.saveTheDate ? null : b.pax],
     ["venue", f.venue, b.venue],
+    ["space", f.space, b.space],
+    ["style", f.style, b.style],
     ["customerEmail", f.customerEmail, b.email],
     ["customerName", f.customerName, b.name],
   ]
@@ -315,7 +432,8 @@ export function compareWithInvoice(
       continue
     }
     // The customer's name and email differ for good reasons (a partner booked it): note, never flag.
-    if (field === "customerName" || field === "customerEmail") continue
+    // A person's space and package stand too: the invoice words them its own way.
+    if (field === "customerName" || field === "customerEmail" || field === "space" || field === "style") continue
     // Georgia's style and the invoice's package wording rarely line up word for word: not a disagreement.
     if (field === "venue" && !have) continue
     const fixes: FlagFix[] = [
@@ -338,6 +456,9 @@ export function compareWithInvoice(
   return { fill, flags, seen: next }
 }
 
+/** The inbox's own words for "the deposit is in". */
+export const PAID_STATES = ["deposit_paid", "paid", "balance_invoiced"]
+
 /** A brand new function from an invoice the team never put in Georgia's app. */
 export function functionFromBooking(b: InboxBooking): Omit<FnLite, "id"> & {
   customerName: string
@@ -357,7 +478,7 @@ export function functionFromBooking(b: InboxBooking): Omit<FnLite, "id"> & {
     style: b.style,
     venue: b.venue,
     space: b.space,
-    status: b.confirmed || b.paid > 0 ? "confirmed" : "tbc",
+    status: b.confirmed || b.paid > 0 || PAID_STATES.includes(b.bookingState) ? "confirmed" : "tbc",
     refs: b.refs,
     threads: [b.threadId],
     manual: [],
@@ -371,13 +492,25 @@ export function functionFromBooking(b: InboxBooking): Omit<FnLite, "id"> & {
 /** Should an unlinked booking become a function? Confirmed or money in, not cancelled, from `fromDay` on. */
 export function isBooked(b: InboxBooking, fromDay: string): boolean {
   if (b.cancelled || !b.date || b.date < fromDay) return false
-  return b.confirmed || b.paid > 0 || ["deposit_paid", "paid"].includes(b.bookingState)
+  return hasYes(b)
 }
 
-/** An invoice sent but not confirmed, still open: a quote, shown as an enquiry. */
-export function isOpenQuote(b: InboxBooking, fromDay: string): boolean {
-  if (b.cancelled || (b.date && b.date < fromDay)) return false
-  return !isBooked(b, fromDay) && b.sent && b.guardLive
+/**
+ * Does this invoice belong in Functions? Every invoice sent from hello@ with an
+ * event date still to come (Shawna, 16 Dec 2026): booked ones as confirmed, a
+ * save-the-date or quote nobody has answered yet as TBC. Before that only booked
+ * ones made a function, so an unpaid save-the-date never showed. Not one the
+ * customer turned down, and not a draft nobody has sent.
+ */
+export function isFunctionInvoice(b: InboxBooking, fromDay: string): boolean {
+  if (isBooked(b, fromDay)) return true
+  if (b.cancelled || b.declined || !b.date || b.date < fromDay) return false
+  return b.sent || b.guardLive
+}
+
+/** An invoice sent with no event date on it: nothing to put on a day, so it stays an enquiry. */
+export function isOpenQuote(b: InboxBooking): boolean {
+  return !b.cancelled && !b.declined && !b.date && !b.confirmed && b.paid <= 0 && (b.sent || b.guardLive)
 }
 
 export interface EnquiryRow {

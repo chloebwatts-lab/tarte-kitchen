@@ -10,7 +10,9 @@
 import { db } from "@/lib/db"
 import { Prisma } from "@/generated/prisma/client"
 import { addDays } from "@/lib/pastry-orders/shared"
-import { matchNbi, resolveMailSetMenu, withTaskSetMenus } from "./mail"
+import { bookedAgain } from "@/lib/fn/match"
+import { standingInvoices, validDay } from "@/lib/fn/shared"
+import { cancelThreads, matchNbi, resolveMailSetMenu, withTaskSetMenus, type CancelledBooking } from "./mail"
 import { readMailStore } from "./mail-run"
 import { mergeSetMenus, type NbiBookingIn, type SetMenuBooking } from "./rules"
 
@@ -87,8 +89,8 @@ export async function readBookingsByRef(refs: readonly string[]): Promise<NbiBoo
  * booking where there is one.
  */
 export async function loadSetMenuBookings(from: string, to: string): Promise<SetMenuBooking[]> {
-  const [notes, store, tasks] = await Promise.all([readSetMenuBookings(from, to), readMailStore(), readSetMenuTasks()])
-  const recs = withTaskSetMenus(Object.values(store.threads), tasks)
+  const [notes, store, tasks, cancelled] = await Promise.all([readSetMenuBookings(from, to), readMailStore(), readSetMenuTasks(), readCancelledThreads()])
+  const { recs } = cancelThreads(withTaskSetMenus(Object.values(store.threads), tasks), cancelled)
   if (!recs.length) return mergeSetMenus(notes, [])
   const dates = recs.map((r) => r.date).sort()
   const lo = addDays(dates[0], -7)
@@ -109,6 +111,52 @@ export async function loadSetMenuBookings(from: string, to: string): Promise<Set
   }
   const nbi = rows.map((r) => ({ ...toBooking(r), emailHash: r.email_hash }))
   return mergeSetMenus(notes, recs.map((r) => ({ ...resolveMailSetMenu(r, matchNbi(r, nbi)), sentAt: r.sentAt })))
+}
+
+/** Set menus kept on although something on their email thread was cancelled, and any taken off with a to-do still open: for the Functions daily check. */
+export async function readSetMenuDoubts(from: string): Promise<{ thread: string; date: string; name: string; menu: string; why: string; on: boolean }[]> {
+  const [store, tasks, cancelled] = await Promise.all([readMailStore(), readSetMenuTasks(), readCancelledThreads()])
+  return cancelThreads(withTaskSetMenus(Object.values(store.threads), tasks), cancelled)
+    .unsure.filter((u) => u.rec.date >= from)
+    .map((u) => ({ thread: u.rec.thread, date: u.rec.date, name: u.rec.name, menu: u.rec.menu, why: u.why, on: u.on }))
+}
+
+/**
+ * hello@ threads whose booking is off: cancelled in Tarte Inbox (the Cancel
+ * Function label), or its function cancelled in Functions by a person. The
+ * inbox's to-do for the booking stays on the thread after that, so without this
+ * a cancelled set brunch kept showing (10 Jan 2027). A deposit invoice newer than the
+ * cancel means it was booked again (`again`): that one is not off.
+ */
+async function readCancelledThreads(): Promise<CancelledBooking[]> {
+  const out: CancelledBooking[] = []
+  const numbers = new Map<string, string[]>()
+  try {
+    const rows = await db.$queryRaw<{ thread_id: string; id: bigint; kind: string | null; number: string | null; day: string | null; at: Date | null; off: boolean }[]>(Prisma.sql`
+      SELECT thread_id, id, kind, invoice_number AS number, editable->>'event_date' AS day, cancelled_at AS at, cancelled_at IS NOT NULL AS off FROM inbox_invoices WHERE thread_id <> '' AND invoice_number <> 'PENDING'
+      UNION ALL
+      SELECT b.thread_id, b.id, NULL, NULL, b.event_date::date::text, NULL, true FROM inbox_bookings b
+       WHERE b.state = 'cancelled' AND b.id = (SELECT max(id) FROM inbox_bookings x WHERE x.thread_id = b.thread_id)`)
+    for (const r of rows) if (r.number && r.kind === "standard") numbers.set(r.thread_id, [...(numbers.get(r.thread_id) ?? []), r.number])
+    const dated = new Set(rows.filter((r) => r.off && r.at && validDay(r.day)).map((r) => r.thread_id))
+    for (const r of rows) {
+      if (!r.off) continue
+      // The booking's own mark has no day or time: only worth saying when no cancelled invoice gives them.
+      if (!r.number && dated.has(r.thread_id)) continue
+      const { again } = standingInvoices(rows.filter((x) => x.number && x.thread_id === r.thread_id).map((x) => ({ id: Number(x.id), kind: x.kind ?? "", cancelled: x.off })))
+      out.push({ thread: r.thread_id, date: validDay(r.day), at: r.at ? r.at.toISOString() : "", again })
+    }
+  } catch (e) {
+    if (!/inbox_(invoices|bookings)/.test(String(e))) throw e
+  }
+  const fns = await db.fnFunction.findMany({ where: { NOT: { threads: { isEmpty: true } } }, select: { date: true, status: true, threads: true, refs: true, cancelledAt: true } })
+  // The same booking twice in Functions, one copy cancelled: the other one is still on.
+  const live = new Set(fns.filter((f) => f.status === "confirmed" || f.status === "tbc").flatMap((f) => f.threads))
+  for (const f of fns) {
+    if (f.status !== "cancelled") continue
+    for (const t of f.threads) if (!live.has(t)) out.push({ thread: t, date: f.date, at: f.cancelledAt, again: bookedAgain(f, numbers.get(t) ?? []) })
+  }
+  return out
 }
 
 /** Tarte Inbox's booking tasks that name a set menu, from threads seen in the last 120 days. */

@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic"
 
 import Link from "next/link"
 import { FnPage, Legend, Tag, VenueBar, metaLine, Dot } from "@/components/fn/ui"
+import { MissingCheck } from "@/components/fn/MissingCheck"
 import { getHome } from "@/lib/fn/data"
 import { FN_PATH, addDays, clock, longDay, shortDay, validDay } from "@/lib/fn/shared"
 
@@ -31,7 +32,7 @@ export default async function FunctionsHome({ searchParams }: { searchParams: Pr
   ]
 
   // Coming up: functions, Now Book It groups and dated enquiries, next 30 days.
-  type Row = { key: string; date: string; time: string; href?: string; name: string; meta: string; venue: string; dashed?: boolean; tag?: string }
+  type Row = { key: string; date: string; time: string; href?: string; name: string; meta: string; venue: string; dashed?: boolean; tag?: string; set?: string }
   const in30 = addDays(h.today, 30)
   const rows: Row[] = [
     ...h.upcoming.map((f) => ({
@@ -47,6 +48,7 @@ export default async function FunctionsHome({ searchParams }: { searchParams: Pr
     })),
     ...h.nbi.filter((g) => g.date >= h.today && g.date <= in30).map((g) => ({ key: g.ref, date: g.date, time: g.time, name: "Now Book It group", meta: metaLine([clock(g.time), g.service, g.pax]), venue: "nbi", tag: "" })),
     ...h.enquiries.filter((e) => e.date >= h.today && e.date <= in30).map((e) => ({ key: e.id, date: e.date, time: "", href: `${FN_PATH}/enquiries#${e.id}`, name: e.name, meta: metaLine(["Time TBC", e.space, e.pax ? `~${e.pax}` : "pax TBC"]), venue: "", dashed: true, tag: "Enquiry" })),
+    ...h.setMenus.map((s) => ({ key: s.id, date: s.date, time: s.time, name: s.name, meta: metaLine([s.time ? clock(s.time) : "Time TBC", s.space, s.guests ? s.guests : "pax TBC"]), venue: /tea garden/i.test(s.space) ? "Tea Garden" : /burleigh/i.test(s.space) ? "Burleigh" : "Beach House", dashed: /PENDING/.test(s.label), set: s.label })),
   ].sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time))
 
   const needs = h.needs
@@ -87,6 +89,8 @@ export default async function FunctionsHome({ searchParams }: { searchParams: Pr
           {needs.todos > 0 && <NeedRow href={`${FN_PATH}/todos`} text={`${needs.todos} to do${needs.todos === 1 ? "" : "s"}`} />}
         </div>
       )}
+
+      {h.me.manager && h.missing && <MissingCheck items={h.missing.items ?? []} label={h.missing.label} calendarOk={h.missing.calendarOk !== false} />}
 
       {next && (
         <div className="fx-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -147,7 +151,7 @@ export default async function FunctionsHome({ searchParams }: { searchParams: Pr
                   <div className="fx-serif" style={{ fontWeight: 700, fontSize: 14 }}>{r.name}</div>
                   <div className="fx-small fx-mute">{r.meta}</div>
                 </div>
-                {r.tag ? <Tag tag={r.tag} /> : r.venue === "nbi" ? <span className="fx-tag nbi">NBI 10+</span> : null}
+                {r.set ? <span className={`fx-tag ${r.dashed ? "check" : "booked"}`} style={{ fontWeight: 700 }}>{r.set}</span> : r.tag ? <Tag tag={r.tag} /> : r.venue === "nbi" ? <span className="fx-tag nbi">NBI 10+</span> : null}
               </>
             )
             return r.href ? (

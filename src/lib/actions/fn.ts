@@ -16,9 +16,15 @@ import { whoAmI, type Me } from "@/lib/fn/data"
 import { mayOpen } from "@/lib/tier-auth"
 import { FIXABLE_FIELDS, type FlagFix } from "@/lib/fn/flags"
 import { GUEST_OPTIONS } from "@/lib/fn/plan"
-import { FN_PATH, brisbaneIso, cleanTime, newId, plain, validDay } from "@/lib/fn/shared"
+import { FN_PATH, brisbaneIso, cleanTime, dmy, invoiceNumber, newId, plain, validDay } from "@/lib/fn/shared"
+import { bookingsFromInbox, functionFromBooking } from "@/lib/fn/match"
+import { DISMISSED_ROW, MISSING_ROW, readDismissed, readInbox, type MissingState } from "@/lib/fn/scan"
+import { checkSource, functionFromEntry } from "@/lib/fn/calendar-intake"
+import { calendarEntries } from "@/lib/upcoming/merge"
+import { getTeamCalendarEvents } from "@/lib/functions/calendar"
+import type { Prisma } from "@/generated/prisma/client"
 
-type Result = { ok: true; id?: string } | { ok: false; error: string }
+type Result = { ok: true; id?: string } | { ok: false; error: string; /** The invoice is on this other function: the same press with `move` takes it off there. */ on?: string }
 
 const SIGN_IN = "Sign in first."
 const MANAGERS_ONLY = "Only a manager, supervisor or owner can change this."
@@ -81,6 +87,9 @@ function cleanPatch(p: FunctionPatch): Record<string, unknown> {
   return out
 }
 
+/** When it was cancelled: the feed and the daily check tell a booking made again from one that is off by this. */
+const offAt = (status: unknown) => (status === "cancelled" ? brisbaneIso() : "")
+
 export async function updateFunction(id: string, patch: FunctionPatch): Promise<Result> {
   const m = await me()
   if (typeof m === "string") return { ok: false, error: m }
@@ -90,7 +99,7 @@ export async function updateFunction(id: string, patch: FunctionPatch): Promise<
   const changed = Object.keys(data).filter((k) => JSON.stringify((f as Record<string, unknown>)[k]) !== JSON.stringify(data[k]))
   if (!changed.length) return { ok: true }
   const manual = [...new Set([...f.manual, ...changed.filter((k) => k !== "thankYouSent" && k !== "notes")])]
-  await db.fnFunction.update({ where: { id }, data: { ...data, manual, updatedAt: brisbaneIso(), updatedBy: m.name } })
+  await db.fnFunction.update({ where: { id }, data: { ...data, ...(changed.includes("status") ? { cancelledAt: offAt(data.status) } : {}), manual, updatedAt: brisbaneIso(), updatedBy: m.name } })
   await log(id, "Edited", changed.map((k) => `${k}: ${String((f as Record<string, unknown>)[k] ?? "")} -> ${String(data[k] ?? "")}`).join("; "), m)
   // Order numbers follow guests: they are worked out again the next time they are opened.
   refresh(id)
@@ -103,7 +112,8 @@ export async function createFunction(patch: FunctionPatch): Promise<Result> {
   const data = cleanPatch(patch)
   if (!data.name) return { ok: false, error: "Give it a name." }
   const id = newId("fn")
-  await db.fnFunction.create({ data: { id, name: String(data.name), ...data, manual: Object.keys(data), source: "manual", updatedAt: brisbaneIso(), updatedBy: m.name } as never })
+  // A hold added here is not a person's last word on the status: it turns confirmed when the deposit comes in.
+  await db.fnFunction.create({ data: { id, name: String(data.name), ...data, cancelledAt: offAt(data.status), manual: Object.keys(data).filter((k) => k !== "status"), source: "manual", updatedAt: brisbaneIso(), updatedBy: m.name } as never })
   await log(id, "Created", "Added by hand", m)
   refresh(id)
   return { ok: true, id }
@@ -123,7 +133,7 @@ export async function resolveFlag(flagId: string, fixIndex: number | null, note 
     const r = await updateFunction(flag.functionId, { [fix.field]: fix.value } as FunctionPatch)
     if (!r.ok) return r
   } else if (fix?.kind === "hide" && flag.functionId) {
-    await db.fnFunction.update({ where: { id: flag.functionId }, data: { status: "hidden", updatedAt: brisbaneIso(), updatedBy: m.name } })
+    await db.fnFunction.update({ where: { id: flag.functionId }, data: { status: "hidden", cancelledAt: "", updatedAt: brisbaneIso(), updatedBy: m.name } })
     await log(flag.functionId, "Hidden", flag.reason, m)
   } else if (fix?.kind === "invoice") {
     const inv = await db.fnInvoice.findUnique({ where: { id: fix.invoiceId } })
@@ -132,6 +142,11 @@ export async function resolveFlag(flagId: string, fixIndex: number | null, note 
       if (fix.patch.status === "paid") patch.paidAt = fix.patch.paidAt || brisbaneIso().slice(0, 10)
       if (fix.patch.status === "paid" && !fix.patch.paidHow) patch.paidHow = m.name
       await db.fnInvoice.update({ where: { id: inv.id }, data: { ...patch, manual: [...new Set([...inv.manual, ...Object.keys(fix.patch)])] } })
+      // Someone else's PDF taken off: its number comes off the function too, or it keeps showing as this booking's reference.
+      if (fix.patch.number === "" && inv.number) {
+        const f = await db.fnFunction.findUnique({ where: { id: inv.functionId }, select: { refs: true } })
+        if (f?.refs.includes(inv.number)) await db.fnFunction.update({ where: { id: inv.functionId }, data: { refs: f.refs.filter((r) => r !== inv.number) } })
+      }
       await log(inv.functionId, "Invoice", `${fix.label}: ${inv.kind} ${inv.number}`.trim(), m)
     }
   } else if (fix?.kind === "package") {
@@ -164,6 +179,41 @@ export interface InvoicePatch {
   amount?: number
   due?: string
   status?: string
+  /** The number is on another function: take the booking's invoices off there and put them here. */
+  move?: boolean
+}
+
+/**
+ * Put a TARTE number on a function: its reference and hello@ thread come too, so
+ * the next scan keeps it here. When the number (or another invoice on the same
+ * thread) sits on a different function, `move` brings those lines across.
+ */
+async function claimNumber(functionId: string, number: string, move: boolean, m: Me, inbox: Awaited<ReturnType<typeof readInbox>>): Promise<{ ok: true; rowId: string | null } | { ok: false; error: string; on?: string }> {
+  const f = await db.fnFunction.findUnique({ where: { id: functionId } })
+  if (!f) return { ok: false, error: "Function not found." }
+  const here = await db.fnInvoice.findFirst({ where: { functionId, number } })
+  if (here && f.refs.includes(number)) return { ok: true, rowId: here.id }
+  const thread = inbox.invoices.find((i) => i.number === number)?.threadId ?? ""
+  const booking = thread ? bookingsFromInbox(inbox.invoices.filter((i) => i.threadId === thread)).find((b) => b.threadId === thread) : undefined
+  const numbers = booking ? [...new Set([number, ...booking.refs])] : [number]
+  const rows = await db.fnInvoice.findMany({ where: { number: { in: numbers }, NOT: { functionId: "" } } })
+  const others = await db.fnFunction.findMany({ where: { id: { not: functionId }, status: { not: "hidden" }, OR: [{ id: { in: rows.map((r) => r.functionId) } }, ...(thread ? [{ threads: { has: thread } }] : []), { refs: { has: number } }] } })
+  if (others.length && !move) {
+    const o = others[0]
+    return { ok: false, error: `${number} is on "${o.name}"${o.date ? `, ${dmy(o.date)}` : ""}.`, on: o.name }
+  }
+  const at = brisbaneIso()
+  for (const o of others) {
+    const mine = rows.filter((r) => r.functionId === o.id)
+    await db.fnFunction.update({ where: { id: o.id }, data: { refs: o.refs.filter((r) => !numbers.includes(r)), threads: o.threads.filter((t) => t !== thread), updatedAt: at, updatedBy: m.name } })
+    if (mine.length) await db.fnInvoice.updateMany({ where: { id: { in: mine.map((r) => r.id) } }, data: { functionId, updatedAt: at, updatedBy: m.name } })
+    await log(o.id, "Invoice moved", `${numbers.join(", ")} moved to "${f.name}"`, m)
+    await log(functionId, "Invoice moved", `${numbers.join(", ")} moved here from "${o.name}"`, m)
+  }
+  await db.fnFunction.update({ where: { id: functionId }, data: { refs: [...new Set([...f.refs, ...numbers])].sort(), threads: thread ? [...new Set([...f.threads, thread])] : f.threads } })
+  if (thread && others.length) await db.fnEnquiry.updateMany({ where: { threadId: thread, functionId: { in: others.map((o) => o.id) } }, data: { functionId, updatedAt: at, updatedBy: m.name } })
+  const row = await db.fnInvoice.findFirst({ where: { functionId, number } })
+  return { ok: true, rowId: row?.id ?? null }
 }
 
 export async function saveInvoice(functionId: string, invoiceId: string | null, p: InvoicePatch): Promise<Result> {
@@ -172,7 +222,13 @@ export async function saveInvoice(functionId: string, invoiceId: string | null, 
   const data: Record<string, unknown> = {}
   if (p.kind && ["deposit", "balance", "other"].includes(p.kind)) data.kind = p.kind
   if (typeof p.label === "string") data.label = plain(p.label, 120)
-  if (typeof p.number === "string") data.number = /^TARTE-\d{4}-\d{5}$/.test(p.number.trim().toUpperCase()) ? p.number.trim().toUpperCase() : ""
+  const inbox = p.number?.trim() ? await readInbox() : null
+  if (typeof p.number === "string") {
+    const n = invoiceNumber(p.number, inbox?.invoices.map((i) => i.number))
+    // Never saved without its number in silence: that looked like nothing had happened.
+    if (n === null) return { ok: false, error: `"${plain(p.number, 40)}" does not look like an invoice number. Type it like TARTE-2026-00000, or leave it blank.` }
+    data.number = n
+  }
   if (typeof p.amount === "number" && Number.isFinite(p.amount)) data.amount = Math.max(0, Math.round(p.amount * 100) / 100)
   if (typeof p.due === "string") data.due = validDay(p.due)
   if (p.status === "paid" || p.status === "outstanding") {
@@ -184,14 +240,131 @@ export async function saveInvoice(functionId: string, invoiceId: string | null, 
   if (invoiceId) {
     const inv = await db.fnInvoice.findUnique({ where: { id: invoiceId } })
     if (!inv || inv.functionId !== functionId) return { ok: false, error: "Invoice not found." }
+    if (data.number && data.number !== inv.number) {
+      const c = await claimNumber(functionId, String(data.number), !!p.move, m, inbox!)
+      if (!c.ok) return c
+    }
     await db.fnInvoice.update({ where: { id: invoiceId }, data: { ...data, manual: [...new Set([...inv.manual, ...Object.keys(data)])], updatedAt: at, updatedBy: m.name } })
     await log(functionId, "Invoice", `${inv.kind} ${inv.number}: ${Object.entries(data).map(([k, v]) => `${k} ${v}`).join(", ")}`, m)
   } else {
+    if (!data.number && !(Number(data.amount) > 0)) return { ok: false, error: "Type the invoice number or the amount." }
+    if (data.number) {
+      const c = await claimNumber(functionId, String(data.number), !!p.move, m, inbox!)
+      if (!c.ok) return c
+      if (c.rowId) {
+        // It is on this function already (just moved here, or the scan had it): what was typed goes on that line.
+        const typed = Object.fromEntries(Object.entries(data).filter(([k, v]) => k !== "number" && k !== "kind" && v !== "" && !(k === "amount" && !(Number(v) > 0))))
+        const row = await db.fnInvoice.findUnique({ where: { id: c.rowId } })
+        if (row && Object.keys(typed).length) await db.fnInvoice.update({ where: { id: c.rowId }, data: { ...typed, manual: [...new Set([...row.manual, ...Object.keys(typed)])], updatedAt: at, updatedBy: m.name } })
+        await log(functionId, "Invoice added", `${data.number}${typed.amount ? ` ${typed.amount}` : ""}`, m)
+        refresh()
+        refresh(functionId)
+        return { ok: true }
+      }
+    }
     const id = newId("inv")
     await db.fnInvoice.create({ data: { id, functionId, kind: String(data.kind ?? "other"), ...data, source: "manual", manual: Object.keys(data), updatedAt: at, updatedBy: m.name } as never })
     await log(functionId, "Invoice added", `${data.kind ?? "other"} ${data.number ?? ""} ${data.amount ?? ""}`, m)
   }
   refresh(functionId)
+  return { ok: true }
+}
+
+// ---- the daily check: on the calendar or invoiced, not in Functions ----------
+
+/** Put one line of the daily check in Functions: from its calendar entry, or its hello@ invoice. */
+export async function addFromCheck(key: string): Promise<Result> {
+  const m = await me()
+  if (typeof m === "string") return { ok: false, error: m }
+  const state = (await db.fnScan.findUnique({ where: { id: MISSING_ROW } }))?.stats as unknown as MissingState | null
+  const item = state?.items.find((i) => i.key === key)
+  if (!item || !item.date) return { ok: false, error: "That one is no longer on the list." }
+  const at = brisbaneIso()
+  const from = checkSource(key)
+  let id = ""
+  if (from.cal) {
+    const events = await getTeamCalendarEvents(item.date, item.date)
+    if (!events) return { ok: false, error: "The hello@ calendar could not be read just now. Try again in a minute." }
+    const c = calendarEntries(events, { from: item.date, to: item.date }).find((x) => x.item.id === `cal:${from.cal}`)
+    const raw = events.find((e) => e.id === from.cal)
+    if (!c || !raw) return { ok: false, error: "That entry has moved or gone from the calendar." }
+    const f = functionFromEntry(raw, c)
+    id = f.id
+    const was = await db.fnFunction.findUnique({ where: { id }, select: { status: true, manual: true } })
+    if (was?.status === "cancelled" || was?.status === "hidden") {
+      // It was taken off here, and a person says it is on.
+      await db.fnFunction.update({ where: { id }, data: { date: f.date, start: f.start, finish: f.finish, ...(f.pax ? { pax: f.pax } : {}), status: f.status, cancelledAt: "", manual: was.manual.filter((x) => x !== "status"), updatedAt: at, updatedBy: m.name } })
+      await log(id, "On again", `From the daily check: ${f.title}`, m)
+    } else if (!was) {
+      await db.fnFunction.create({ data: { id, name: f.name, date: f.date, start: f.start, finish: f.finish, pax: f.pax, venue: f.venue, space: f.space, style: f.style, status: f.status, source: "calendar", updatedAt: at, updatedBy: m.name } })
+      await log(id, "Created", `From the daily check: ${f.title}`, m)
+    }
+  } else {
+    const ref = from.inv ?? ""
+    const inbox = await readInbox()
+    // The booking the invoice stands for, or, when a newer one on the same emails is for another day, that invoice on its own.
+    const b =
+      bookingsFromInbox(inbox.invoices, inbox.payments).find((x) => x.mainRef === ref) ??
+      bookingsFromInbox(inbox.invoices.filter((i) => i.number === ref), inbox.payments.filter((p) => p.invoiceNumber === ref))[0]
+    if (!b || !b.date) return { ok: false, error: "That invoice could not be read." }
+    const holders = await db.fnFunction.findMany({ where: { threads: { has: b.threadId } }, select: { id: true, date: true, status: true, manual: true } })
+    // Already on for that day. One hidden here comes back; one that was cancelled stays as it was and a new one is made.
+    const on = holders.find((h) => (h.status === "confirmed" || h.status === "tbc") && h.date === b.date)
+    const hid = holders.find((h) => h.status === "hidden")
+    id = on?.id ?? hid?.id ?? newId("fn")
+    if (!on && hid) {
+      await db.fnFunction.update({ where: { id }, data: { date: b.date, status: functionFromBooking(b).status, cancelledAt: "", manual: hid.manual.filter((x) => x !== "status"), updatedAt: at, updatedBy: m.name } })
+      await log(id, "On again", `From the daily check: ${ref}`, m)
+    } else if (!on) {
+      const f = functionFromBooking(b)
+      await db.fnFunction.create({ data: { id, name: f.name, customerName: f.customerName, customerEmail: f.customerEmail, eventType: f.eventType, style: f.style, venue: f.venue, space: f.space, date: f.date, start: f.start, finish: f.finish, pax: f.pax, status: f.status, dietText: f.dietText, extras: f.extras, refs: f.refs, threads: f.threads, source: "scan", updatedAt: at, updatedBy: m.name } })
+      await log(id, "Created", `From the daily check: ${ref}`, m)
+    }
+  }
+  await db.fnScan.update({ where: { id: MISSING_ROW }, data: { stats: { ...state!, items: state!.items.filter((i) => i.key !== key) } as unknown as Prisma.InputJsonValue } })
+  refresh(id)
+  return { ok: true, id }
+}
+
+/**
+ * "Same booking": a person says the invoice on the daily check is this
+ * function. It gets the invoice's email thread, so the next scan is certain of
+ * it and fills in the rest. A calendar entry has nothing to carry over: it is
+ * only ticked off.
+ */
+export async function sameFromCheck(key: string): Promise<Result> {
+  const m = await me()
+  if (typeof m === "string") return { ok: false, error: m }
+  const { inv } = checkSource(key)
+  if (!inv) return dismissFromCheck(key)
+  const state = (await db.fnScan.findUnique({ where: { id: MISSING_ROW } }))?.stats as unknown as MissingState | null
+  const item = state?.items.find((i) => i.key === key)
+  if (!state || !item?.fnId) return { ok: false, error: "That one is no longer on the list." }
+  const f = await db.fnFunction.findUnique({ where: { id: item.fnId } })
+  if (!f || f.status === "cancelled" || f.status === "hidden") return { ok: false, error: "That function is no longer on. Use Add it instead." }
+  const inbox = await readInbox()
+  const b = bookingsFromInbox(inbox.invoices, inbox.payments).find((x) => x.mainRef === inv)
+  if (!b) return { ok: false, error: "That invoice could not be read." }
+  const taken = await db.fnFunction.findFirst({ where: { id: { not: f.id }, status: { in: ["confirmed", "tbc"] }, threads: { has: b.threadId } }, select: { name: true } })
+  if (taken) return { ok: false, error: `${inv} is on "${taken.name}" now.` }
+  await db.fnFunction.update({ where: { id: f.id }, data: { threads: [...new Set([...f.threads, b.threadId])], refs: [...new Set([...f.refs, ...b.refs])].sort(), updatedAt: brisbaneIso(), updatedBy: m.name } })
+  await log(f.id, "Invoice linked", `${b.refs.join(", ")}, from the daily check. The next check fills in the rest.`, m)
+  await db.fnScan.update({ where: { id: MISSING_ROW }, data: { stats: { ...state, items: state.items.filter((i) => i.key !== key) } as unknown as Prisma.InputJsonValue } })
+  refresh(f.id)
+  return { ok: true, id: f.id }
+}
+
+/** "Not a function": it drops off the daily check and stays off. */
+export async function dismissFromCheck(key: string): Promise<Result> {
+  const m = await me()
+  if (typeof m === "string") return { ok: false, error: m }
+  const state = (await db.fnScan.findUnique({ where: { id: MISSING_ROW } }))?.stats as unknown as MissingState | null
+  const item = state?.items.find((i) => i.key === key)
+  if (!state || !item) return { ok: true }
+  const stats = { keys: { ...(await readDismissed()), [key]: { by: m.name, at: brisbaneIso(), text: item.text.slice(0, 200) } } } as unknown as Prisma.InputJsonValue
+  await db.fnScan.upsert({ where: { id: DISMISSED_ROW }, create: { id: DISMISSED_ROW, stats }, update: { stats } })
+  await db.fnScan.update({ where: { id: MISSING_ROW }, data: { stats: { ...state, items: state.items.filter((i) => i.key !== key) } as unknown as Prisma.InputJsonValue } })
+  refresh()
   return { ok: true }
 }
 

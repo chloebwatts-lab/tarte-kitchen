@@ -307,6 +307,43 @@ export function withTaskSetMenus(mail: readonly MailSetMenu[], tasks: readonly {
   return [...out.values()]
 }
 
+/** A hello@ booking that is off: its thread, its day ("" when not known) and when it was cancelled ("" when not known). */
+export interface CancelledBooking {
+  thread: string
+  date: string
+  at: string
+  /** hello@ has a deposit invoice made after the cancel: booked again. */
+  again?: boolean
+}
+
+/**
+ * Set menus on a thread whose booking for that day was cancelled after hello@
+ * booked it are off. Only the same thread and the same day: a guest who swaps a
+ * high tea for a set lunch is still coming to the lunch. When the cancel has no
+ * day or no time, or hello@ booked it again after it, the set menu stays on and
+ * comes back in `unsure` for the daily check (30 Dec 2026).
+ *
+ * A record read from a to-do (msg "tasks") has no time of its own: Tarte Inbox
+ * moves the thread's time whenever it is opened or labelled, so a later one is
+ * not a new booking. It is off, and in `unsure` with `on: false` so that is said.
+ */
+export function cancelThreads(recs: readonly MailSetMenu[], cancelled: readonly CancelledBooking[]): { recs: MailSetMenu[]; unsure: { rec: MailSetMenu; why: string; on: boolean }[] } {
+  const unsure: { rec: MailSetMenu; why: string; on: boolean }[] = []
+  const out = recs.map((r) => {
+    if (r.cancelledAt) return r
+    const on = cancelled.filter((x) => x.thread === r.thread && (!x.date || x.date === r.date))
+    const dated = on.filter((x) => !!x.date && !!x.at && !x.again)
+    const off = dated.find((x) => Date.parse(r.sentAt) <= Date.parse(x.at)) ?? (r.msg === "tasks" ? dated[0] : undefined)
+    if (off) {
+      if (Date.parse(r.sentAt) > Date.parse(off.at)) unsure.push({ rec: r, on: false, why: "the booking was cancelled, hello@ still has a to-do for it" })
+      return { ...r, cancelledAt: off.at }
+    }
+    if (on.length) unsure.push({ rec: r, on: true, why: on.some((x) => x.again || (!!x.date && !!x.at)) ? "cancelled, then booked again in hello@" : "a booking on the same email thread was cancelled, and it does not say which day" })
+    return r
+  })
+  return { recs: out, unsure }
+}
+
 // ---------------------------------------------------------------------------
 // Matching to Now Book It
 

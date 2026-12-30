@@ -3,6 +3,8 @@ export const dynamic = "force-dynamic"
 import { ArrowUpRight, CalendarDays, PartyPopper, TriangleAlert, Users } from "lucide-react"
 import { KitchenBreadcrumb } from "@/components/kitchen/KitchenBreadcrumb"
 import { FUNCTIONS_APP_URL, getUpcomingFunctions } from "@/lib/functions/calendar"
+import { readSetMenuCards } from "@/lib/fn/data"
+import { addDays, clock } from "@/lib/fn/shared"
 
 function dayHeading(day: string, today: string): string {
   const d = new Date(`${day}T12:00:00+10:00`)
@@ -16,8 +18,12 @@ function dayHeading(day: string, today: string): string {
 }
 
 export default async function FunctionsPage() {
-  const result = await getUpcomingFunctions(90)
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane" }).format(new Date())
+  const [result, setMenus] = await Promise.all([getUpcomingFunctions(90), readSetMenuCards(today, addDays(today, 90))])
+  // A day with only a set menu on it still gets its card.
+  const days = result.ok
+    ? [...result.days, ...[...new Set(setMenus.map((s) => s.date))].filter((d) => !result.days.some((x) => x.day === d)).map((day) => ({ day, events: [], clashes: [] }))].sort((a, b) => a.day.localeCompare(b.day))
+    : []
 
   return (
     <div className="space-y-8">
@@ -70,12 +76,12 @@ export default async function FunctionsPage() {
           <div className="rounded-[16px] border border-[var(--tk-line)] bg-white px-5 py-4 text-[15px] text-[var(--tk-ink-soft)]">
             The calendar could not be loaded. {result.reason}
           </div>
-        ) : result.days.length === 0 ? (
+        ) : days.length === 0 ? (
           <div className="rounded-[16px] border border-[var(--tk-line)] bg-white px-5 py-4 text-[15px] text-[var(--tk-ink-soft)]">
             Nothing booked in the next 90 days.
           </div>
         ) : (
-          result.days.map((d) => (
+          days.map((d) => (
             <div key={d.day} className="rounded-[16px] border border-[var(--tk-line)] bg-white px-5 py-4">
               <div className="text-[15px] font-semibold text-[var(--tk-charcoal)]">{dayHeading(d.day, today)}</div>
               {d.clashes.length > 0 && (
@@ -109,12 +115,29 @@ export default async function FunctionsPage() {
                     )}
                   </div>
                 ))}
+                {setMenus.filter((s) => s.date === d.day).map((s) => (
+                  <div key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
+                    <div className="w-[150px] shrink-0 text-[14px] font-semibold tabular-nums text-[var(--tk-ink-soft)]">{s.time ? clock(s.time) : "Time not set"}</div>
+                    <div className="min-w-0 flex-1 text-[16px] leading-snug text-[var(--tk-charcoal)]">{`${s.name}, ${s.space}`}</div>
+                    {s.guests !== null && (
+                      <div className="flex shrink-0 items-center gap-1 text-[14px] font-semibold text-[var(--tk-ink-soft)]">
+                        <Users className="h-4 w-4" /> {s.guests}
+                      </div>
+                    )}
+                    <div
+                      className="shrink-0 rounded-full px-3 py-1 text-[12px] font-semibold"
+                      style={/PENDING/.test(s.label) ? { background: "var(--tk-warn-soft)", color: "var(--tk-warn)" } : { background: "var(--tk-sage-soft)", color: "var(--tk-sage)" }}
+                    >
+                      {s.label}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           ))
         )}
         <p className="px-1 text-[13px] leading-snug text-[var(--tk-ink-mute)]">
-          Functions come straight from the hello@ calendar, plus Now Book It high-tea groups of 10 or more. To change a booking, change it there, not here.
+          Functions come straight from the hello@ calendar, plus Now Book It high-tea groups of 10 or more and set lunches and brunches. Pending means it is not in Now Book It yet. To change a booking, change it there, not here.
         </p>
       </div>
     </div>

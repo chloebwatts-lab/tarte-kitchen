@@ -4263,6 +4263,8 @@ model FnFunction {
   kidsPax       Int      @default(0)
   /// confirmed | tbc | cancelled | hidden
   status        String   @default("confirmed")
+  /// When a person cancelled it, "" when it is on (updatedAt moves with every later edit).
+  cancelledAt   String   @default("")
   setupNotes    String   @default("")
   setupImage    String   @default("")
   /// Short summary of what the customer asked for.

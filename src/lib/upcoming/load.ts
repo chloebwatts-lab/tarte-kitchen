@@ -16,7 +16,7 @@ import { getTeamCalendarEvents } from "@/lib/functions/calendar"
 import { pastryFeedRows, type PastryFeedRow, type PastryLine } from "@/lib/pastry-orders/shared"
 import { loadSetMenuBookings } from "@/lib/set-menus/data"
 import { setMenuFeedItems } from "@/lib/set-menus/rules"
-import { buildFeed, type CakeRowIn, type FeedItem, type FeedRange, type InvoiceRowIn } from "./merge"
+import { buildFeed, type CakeRowIn, type FeedItem, type FeedRange, type InvoiceRowIn, type OffFunction } from "./merge"
 
 interface InvoiceSql {
   id: bigint | number | string
@@ -28,6 +28,7 @@ interface InvoiceSql {
   editable: Record<string, unknown> | null
   booking_state: string | null
   sent_seen_at: Date | string | null
+  cancelled_at: Date | string | null
   guard_state: string | null
 }
 
@@ -41,7 +42,7 @@ export async function readFunctionInvoices(range: FeedRange): Promise<InvoiceRow
   let rows: InvoiceSql[]
   try {
     rows = await db.$queryRaw<InvoiceSql[]>(Prisma.sql`
-      SELECT i.id, i.invoice_number, i.kind, i.thread_id, i.customer_name, i.amount, i.editable, i.sent_seen_at,
+      SELECT i.id, i.invoice_number, i.kind, i.thread_id, i.customer_name, i.amount, i.editable, i.sent_seen_at, i.cancelled_at,
              (SELECT g.state FROM inbox_calendar_guard g WHERE g.thread_id = i.thread_id) AS guard_state,
              (SELECT b.state FROM inbox_bookings b WHERE b.thread_id = i.thread_id ORDER BY b.id DESC LIMIT 1) AS booking_state
         FROM inbox_invoices i
@@ -70,6 +71,7 @@ export async function readFunctionInvoices(range: FeedRange): Promise<InvoiceRow
     bookingState: r.booking_state,
     sentSeen: r.sent_seen_at !== null,
     guardState: r.guard_state,
+    cancelled: r.cancelled_at !== null,
   }))
 }
 
@@ -111,9 +113,18 @@ export async function readPastryOrders(range: FeedRange): Promise<{ rows: Pastry
   return { rows, orderNumbers: [...new Set(rows.map((r) => r.id.split(":")[1]))] }
 }
 
+/** What people have cancelled in Functions, and the hello@ threads of the functions still on. */
+export async function readOffFunctions(): Promise<{ off: OffFunction[]; liveThreads: Set<string> }> {
+  const rows = await db.fnFunction.findMany({ where: { OR: [{ NOT: { threads: { isEmpty: true } } }, { source: "calendar" }] }, select: { id: true, date: true, threads: true, refs: true, status: true, cancelledAt: true } })
+  return {
+    off: rows.filter((r) => r.status === "cancelled").map((r) => ({ id: r.id, date: r.date, threads: r.threads, refs: r.refs, cancelledAt: r.cancelledAt })),
+    liveThreads: new Set(rows.filter((r) => r.status === "confirmed" || r.status === "tbc").flatMap((r) => r.threads)),
+  }
+}
+
 export async function loadUpcomingFeed(range: FeedRange): Promise<{ items: FeedItem[]; warnings: string[] }> {
   const warnings: string[] = []
-  const [invoices, calendar, cakes, pastry, setMenus] = await Promise.all([
+  const [invoices, calendar, cakes, pastry, setMenus, functions] = await Promise.all([
     readFunctionInvoices(range),
     getTeamCalendarEvents(range.from, range.to).catch(() => null),
     readCakePickups(range),
@@ -127,9 +138,14 @@ export async function loadUpcomingFeed(range: FeedRange): Promise<{ items: FeedI
       console.error("[upcoming-events] set menus", e instanceof Error ? e.message : e)
       return null
     }),
+    // Nor Functions: without it a cancelled booking shows, which beats a real one missing.
+    readOffFunctions().catch((e) => {
+      console.error("[upcoming-events] functions", e instanceof Error ? e.message : e)
+      return null
+    }),
   ])
   if (pastry === null) warnings.push("pastry orders not readable this time")
   if (setMenus === null) warnings.push("Now Book It set menus not readable this time")
   if (calendar === null) warnings.push("hello@ calendar not readable this time: calendar-only entries missing, onCalendar is null")
-  return { items: buildFeed({ range, invoices, calendar, cakes, pastry: pastry?.rows, pastryOrderNumbers: pastry?.orderNumbers, setMenus: setMenus ?? [] }), warnings }
+  return { items: buildFeed({ range, invoices, calendar, cakes, pastry: pastry?.rows, pastryOrderNumbers: pastry?.orderNumbers, setMenus: setMenus ?? [], off: functions?.off, liveThreads: functions?.liveThreads }), warnings }
 }

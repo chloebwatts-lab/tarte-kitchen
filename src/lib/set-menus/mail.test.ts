@@ -2,6 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
   applyReply,
+  cancelThreads,
   dayIn,
   emptyStore,
   guestOf,
@@ -18,7 +19,7 @@ import {
   timeIn,
   type MailSetMenu,
 } from "./mail"
-import { mergeSetMenus, planSetMenuLines, setMenuFeedItems, setMenuPastryLine, type NbiBookingIn } from "./rules"
+import { mergeSetMenus, planSetMenuLines, setMenuFeedItems, setMenuLabel, setMenuPastryLine, type NbiBookingIn } from "./rules"
 import { setMenusNotFunctions, type FeedItem } from "@/lib/upcoming/merge"
 
 // Made-up guests only: this repo is public.
@@ -195,9 +196,32 @@ test("resolved: Now Book It gives the time, guests and status; without it the em
   assert.match(alone.notes ?? "", /Not found in Now Book It yet/)
 
   const [item] = setMenuFeedItems([alone], "2026-12-26", "2026-12-26")
-  assert.deepEqual([item.id, item.kind, item.status, item.time, item.guests, item.source], ["mail:18f0a1b2c3d4e5f6", "set", "lunch", "1:00pm", 4, "hello_email"])
+  assert.deepEqual([item.id, item.kind, item.status, item.time, item.guests, item.source], ["mail:18f0a1b2c3d4e5f6", "set", "lunch_pending", "1:00pm", 4, "hello_email"])
   const line = setMenuPastryLine(alone, "2026-12-22T17:00:00+10:00")!
-  assert.deepEqual([line.id, line.qty, line.date, line.time, line.customer], ["NBISET-M18f0a1b2c3d4e5f6-1", 4, "2026-12-26", "13:00", "Set lunch: Jo Bloggs"])
+  assert.deepEqual([line.id, line.qty, line.date, line.time, line.customer], ["NBISET-M18f0a1b2c3d4e5f6-1", 4, "2026-12-26", "13:00", "Set lunch, PENDING: Jo Bloggs"])
+
+  // In Now Book It: no longer pending, on the feed or in Pastry Orders.
+  const [inNbi] = setMenuFeedItems([m], "2026-12-26", "2026-12-26")
+  assert.equal(inNbi.status, "lunch")
+  assert.match(setMenuPastryLine(m, "2026-12-22T17:00:00+10:00")!.customer, /^Set lunch: /)
+})
+
+test("the label every screen shows: pending until it is in Now Book It", () => {
+  assert.equal(setMenuLabel("brunch_pending"), "SET BRUNCH, PENDING")
+  assert.equal(setMenuLabel("lunch_pending"), "SET LUNCH, PENDING")
+  assert.equal(setMenuLabel("brunch"), "SET BRUNCH")
+  assert.equal(setMenuLabel("lunch"), "SET LUNCH")
+})
+
+test("a cancelled booking takes its set menu with it; one booked again after the cancel stays", () => {
+  const off = (r: typeof rec, at: string) => resolveMailSetMenu(cancelThreads([r], [{ thread: r.thread, date: r.date, at }]).recs[0], null)
+  const after = new Date(Date.parse(rec.sentAt) + 3_600_000).toISOString()
+  const before = new Date(Date.parse(rec.sentAt) - 3_600_000).toISOString()
+  assert.equal(off(rec, after).live, false)
+  assert.equal(off(rec, before).live, true)
+  assert.equal(off({ ...rec, msg: "tasks" }, after).live, false)
+  assert.equal(resolveMailSetMenu(cancelThreads([rec], [{ thread: "another-thread", date: rec.date, at: after }]).recs[0], null).live, true)
+  assert.deepEqual(setMenuFeedItems([off(rec, after)], "2026-12-26", "2026-12-26"), [])
 })
 
 test("one booking, one card: the email wins over the same booking's own note, and a function the same day wins over both", () => {
