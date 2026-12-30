@@ -135,7 +135,7 @@ test("calendar days are Brisbane days: a 7am start is the day before in UTC; an 
   assert.deepEqual(p.missing, [])
 })
 
-const row = (i: InboxInvoiceRow): InvoiceRowIn => ({ id: i.id, invoiceNumber: i.number, kind: i.kind, threadId: i.threadId, customerName: i.customerName, amount: i.amount, editable: i.editable, bookingState: i.bookingState, sentSeen: i.sentSeen, guardState: i.guardState })
+const row = (i: InboxInvoiceRow): InvoiceRowIn => ({ id: i.id, invoiceNumber: i.number, kind: i.kind, threadId: i.threadId, customerName: i.customerName, amount: i.amount, editable: i.editable, bookingState: i.bookingState, sentSeen: i.sentSeen, guardState: i.guardState, cancelled: i.cancelled })
 /** The feed Tarte Shifts reads, after the scan has run on these functions (as upcoming/load.ts builds it). */
 function feedAfterScan(w: World) {
   const fns = applied(w, scan(w)).functions ?? []
@@ -584,6 +584,63 @@ describe("what a cancel, a tick and an email address can prove", () => {
   })
 })
 
+// Fourth look, 30 Dec 2026: each of these failed no test when the rule was taken out of the code.
+describe("only a certain match, rule by rule", () => {
+  const mail = { customerName: "Jo Sample", customerEmail: "jo@example.com" }
+  const one = inv({ number: "TARTE-2026-00901", threadId: "t1" })
+  const off = { status: "cancelled", manual: ["status"], cancelledAt: THEN }
+
+  test("a cancelled function with the same email and day is not the new booking: it is made", () => {
+    assert.deepEqual(scan({ inbox: [one], functions: [pf({ id: "f1", ...mail, ...off })] }).creates.map((c) => c.booking.mainRef), ["TARTE-2026-00901"])
+  })
+
+  test("two functions with that email and day: neither is written to, a person is asked", () => {
+    const p = scan({ inbox: [one], functions: [pf({ id: "f1", ...mail }), pf({ id: "f2", ...mail })] })
+    assert.deepEqual([p.updates, p.creates, p.missing.map((m) => m.kind)], [[], [], ["check"]])
+  })
+
+  test("cancelled for one day, and its own invoice moved to another: on, not off", () => {
+    const p = scan({ inbox: [one], functions: [pf({ id: "f1", date: "2027-03-14", threads: ["t1"], refs: [one.number], ...off })] })
+    assert.deepEqual([p.creates.map((c) => c.fn.date), p.missing.map((m) => m.kind)], [[DAY], ["check"]])
+  })
+
+  test("two functions on one email thread, neither on the invoice's day: asked, not picked; one on that day with the invoice number is the one", () => {
+    const p = scan({ inbox: [one], functions: [pf({ id: "f1", date: "2027-03-07", threads: ["t1"] }), pf({ id: "f2", date: "2027-03-14", threads: ["t1"] })] })
+    assert.deepEqual([p.updates, p.creates, p.missing.map((m) => m.kind)], [[], [], ["check"]])
+    const q = scan({ inbox: [one], functions: [pf({ id: "f1", threads: ["t1"] }), pf({ id: "f2", threads: ["t1"], refs: [one.number] })] })
+    assert.deepEqual(q.updates.map((u) => u.fnId), ["f2"])
+  })
+
+  test("a calendar entry with the same name in the other space is asked about, not taken as the function", () => {
+    const p = scan({ calendar: [allDay("e1", DAY, "HOLD Jo Sample Tea Garden private lunch")], functions: [pf({ id: "f1" })] })
+    assert.deepEqual([p.calendarCovered, p.missing.map((m) => m.kind)], [[], ["check"]])
+  })
+
+  test("a paid booking moved to another day, and a second thread on the old day: the paid one is not dropped in silence", { todo: "live on main too: both land on the one function and only the newer is said" }, () => {
+    const w: World = {
+      inbox: [inv({ number: "TARTE-2026-00901", threadId: "t1" }, { event_date: "2027-03-14", customer_confirmed: true, amount_paid: 890 }), inv({ number: "TARTE-2026-00902", threadId: "t2" })],
+      functions: [pf({ id: "f1", ...mail, threads: ["t1"], refs: ["TARTE-2026-00901"] })],
+    }
+    const p = scan(w)
+    assert.ok(applied(w, p).functions?.some((f) => f.date === "2027-03-14") || p.missing.some((m) => m.text.includes("TARTE-2026-00901")) || p.flags.some((f) => f.reason.includes("TARTE-2026-00901")))
+  })
+
+  test("a second day on one email thread, added from the daily check as it asks: the next scan does not say to hide it", { todo: "new here: the duplicate flag sees one thread and says to hide the one just added" }, () => {
+    const inbox = [inv({ number: "TARTE-2026-00901", threadId: "t1" }, { customer_confirmed: true, amount_paid: 890 }), inv({ number: "TARTE-2026-00902", threadId: "t1" }, { event_date: "2027-03-14", customer_confirmed: true })]
+    const p = scan({ inbox, functions: [pf({ id: "f2", date: "2027-03-14", threads: ["t1"], refs: ["TARTE-2026-00901", "TARTE-2026-00902"] }), pf({ id: "added", threads: ["t1"], refs: ["TARTE-2026-00901"] })] })
+    assert.deepEqual(p.flags.filter((f) => f.functionId === "added" && f.kind === "duplicate"), [])
+  })
+
+  test("cancelled in hello@, invoiced again and that one paid: the paid invoice is the one that says paid", { todo: "new here: the old line takes the money first" }, () => {
+    const w: World = {
+      inbox: [inv({ number: "TARTE-2026-00901", threadId: "t1", cancelled: true }, { amount_paid: 890 }), inv({ number: "TARTE-2026-00902", threadId: "t1" }, { flat_deposit_amount: 500, customer_confirmed: true, amount_paid: 500 })],
+      functions: [pf({ id: "f1", threads: ["t1"], refs: ["TARTE-2026-00901"] })],
+      invoices: [line({ id: "i1" })],
+    }
+    assert.equal(applied(w, scan(w)).invoices?.find((l) => l.number === "TARTE-2026-00902")?.status, "paid")
+  })
+})
+
 // Rule 5 as one test: whatever is on the calendar or invoiced for a day still to come ends up in exactly one place.
 describe("every booking in one place: on a function, made into one, or on the daily check with the reason", () => {
   /** A small fixed random source, so a failure can be run again. */
@@ -633,6 +690,12 @@ describe("every booking in one place: on a function, made into one, or on the da
     }
     assert.equal(new Set(p.calendarCovered.map((c) => c.fnId)).size, p.calendarCovered.length, say("one entry to one function"))
     for (const c of p.calendarCovered) assert.ok(!["cancelled", "hidden"].includes(fnOf(c.fnId)?.status ?? "tbc"), say("covered by a function that is off"))
+    // An entry taken as a function already on, by its name: not one in the other space.
+    for (const c of p.calendarCovered.filter((x) => fnOf(x.fnId) && calendarFnId(x.eventId) !== x.fnId)) {
+      const space = p.updates.find((u) => u.fnId === c.fnId)?.changes.find((x) => x.field === "space")?.to ?? fnOf(c.fnId)!.space
+      const title = w.calendar?.find((e) => e.id === c.eventId)?.summary ?? ""
+      assert.ok(!space || title.includes("Hideout") === title.includes("Tea Garden") || title.includes(String(space).replace("The ", "")), say(`"${title}" taken as ${c.fnId} in ${space}`))
+    }
 
     // Invoices, by email thread.
     for (const b of bookings) {
@@ -641,6 +704,10 @@ describe("every booking in one place: on a function, made into one, or on the da
       const on = p.updates.some((u) => u.threads.includes(b.threadId))
       assert.ok(made || on || listed(`inv:${b.mainRef}`).length > 0, say(`${b.mainRef} is nowhere`))
       assert.ok(!(made && on), say(`${b.mainRef} is on two functions`))
+      // Booked: never folded away, unless that very booking was cancelled.
+      const lines = listed(`inv:${b.mainRef}`)
+      const offHere = w.functions?.some((f) => f.status === "cancelled" && f.threads.includes(b.threadId) && f.date === b.date)
+      if (!b.cancelled && (b.confirmed || b.paid > 0) && b.date && lines.length && !offHere) assert.ok(lines.some((m) => m.kind !== "off"), say(`${b.mainRef} is booked and folded away`))
     }
 
     // Only a certain match writes: the same thread, or the same email address on the same day. Never to one that is off, never from a cancelled booking.
@@ -650,6 +717,8 @@ describe("every booking in one place: on a function, made into one, or on the da
       for (const t of u.threads.filter((x) => !f.threads.includes(x))) {
         const b = bookings.find((x) => x.threadId === t)!
         assert.ok(f.customerEmail && f.customerEmail === b.email && f.date === b.date, say(`${u.fnId} took ${t} on a guess`))
+        const same = (w.functions ?? []).filter((x) => (x.status === "confirmed" || x.status === "tbc") && x.customerEmail === b.email && x.date === b.date && !(x.space && b.space && x.space !== b.space) && !(x.start && b.start && Math.abs(Number(x.start.slice(0, 2)) - Number(b.start.slice(0, 2))) > 1))
+        assert.deepEqual(same.map((x) => x.id), [f.id], say(`${t} could be more than one, or not that one`))
       }
       if (u.changes.length) assert.ok(bookings.some((b) => u.threads.includes(b.threadId) && !b.cancelled), say("a cancelled booking changed a function"))
     }
