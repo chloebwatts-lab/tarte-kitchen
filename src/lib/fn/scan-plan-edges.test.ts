@@ -961,6 +961,55 @@ describe("holding a draft back never costs a booking (guard)", () => {
   })
 })
 
+// Pre-push guard, second run, 30 Dec 2026: what is still open once a person acts on a held back invoice. Each needs two deposit invoices on one email thread.
+describe("a person acts on an invoice that is held back (guard, still open)", () => {
+  const NEW = "2027-03-14"
+  const paid = { customer_confirmed: true, amount_paid: 890 }
+  const dep = { threadId: "t1", bookingState: "deposit_paid" }
+  const first = inv({ number: "TARTE-2026-00901", ...dep, sentSeen: true }, paid)
+  const draft = (ed: Record<string, unknown> = {}, p: Partial<InboxInvoiceRow> = {}) => inv({ number: "TARTE-2026-00902", ...dep, sentSeen: false, ...p }, { ...paid, event_date: NEW, ...ed })
+  const f1 = pf({ id: "f1", threads: ["t1"], refs: ["TARTE-2026-00901", "TARTE-2026-00902"] })
+  const off = { status: "cancelled", manual: ["status"], cancelledAt: THEN }
+  const lines = [line({ id: "i1" })]
+
+  test("cancelled in Functions with the draft already on it: the draft's day does not stay on the venue list", { todo: "new here: it stays on as tbc until that day has passed" }, () => {
+    const w: World = { inbox: [first, draft()], functions: [{ ...f1, refs: ["TARTE-2026-00901"] }], invoices: lines }
+    const hourLater = applied(w, scan(w))
+    assert.deepEqual(feedAfterScan({ ...hourLater, functions: hourLater.functions?.map((f) => ({ ...f, ...off })) }), [])
+  })
+
+  test("a person moved it to the draft's day, then cancelled it: it does not come back on the old day", { todo: "new here with a draft, on main with one invoice: made again, and said to be booked again in hello@" }, () => {
+    const w: World = { inbox: [first, draft({ customer_confirmed: false })], functions: [{ ...f1, date: NEW, ...off, manual: ["date", "status"] }], invoices: lines }
+    assert.deepEqual(applied(w, scan(w)).functions?.map((f) => f.status), ["cancelled"])
+  })
+
+  test("a person moved it to the draft's day, as the daily check says: the venue list has that day", { todo: "new here when the draft has no yes: only the old day is listed" }, () => {
+    const live = { guardState: "live" }
+    const w: World = { inbox: [{ ...first, ...live }, draft({ customer_confirmed: false }, live)], functions: [{ ...f1, date: NEW, manual: ["date"] }], invoices: lines }
+    assert.ok(feedAfterScan(w).some(([, day]) => day === NEW))
+  })
+
+  test("a second event added from the daily check, then its invoice is sent: the first, paid day is on the venue list or somebody is told", { todo: "off the list on main too, but nothing says so any more" }, () => {
+    const w: World = { inbox: [first, draft({}, { sentSeen: true })], functions: [f1, pf({ id: "second", date: NEW, threads: ["t1"], refs: ["TARTE-2026-00902"] })], invoices: lines }
+    const p = scan(w)
+    assert.ok(feedAfterScan(w).some(([, day]) => day === DAY) || p.missing.some((m) => m.text.includes("TARTE-2026-00901")) || p.flags.some((f) => f.functionId === "f1" && f.kind === "duplicate"))
+  })
+
+  test("the draft's line comes off where another thread's invoice stands: the deposit still shows as paid", { todo: "new here: 901 has no line to go on, so the $890 shows nowhere" }, () => {
+    const w: World = {
+      inbox: [first, draft({ event_date: DAY, customer_confirmed: false }), inv({ number: "TARTE-2026-00903", threadId: "t2", sentSeen: false }, { customer_confirmed: true })],
+      functions: [{ ...f1, threads: ["t1", "t2"], refs: ["TARTE-2026-00901", "TARTE-2026-00902", "TARTE-2026-00903"] }],
+      invoices: [line({ id: "i2", number: "TARTE-2026-00902", paidAmount: 0, status: "outstanding" })],
+    }
+    assert.equal((applied(w, scan(w)).invoices ?? []).filter((l) => l.functionId).reduce((s, l) => s + l.paidAmount, 0), 890)
+  })
+
+  test("cancelled in hello@, quoted again for one day, then a yes for another: the yes is on the venue list", { todo: "new here, and only with a new number after a cancel, which the inbox no longer makes" }, () => {
+    const inbox = [inv({ number: "TARTE-2026-00901", threadId: "t1", cancelled: true }, { amount_paid: 890 }), draft({ customer_confirmed: false }, { bookingState: null }), inv({ number: "TARTE-2026-00903", threadId: "t1", sentSeen: false }, paid)]
+    assert.ok(feedAfterScan({ inbox }).some(([, day]) => day === DAY))
+  })
+})
+
 // Rule 5 as one test: whatever is on the calendar or invoiced for a day still to come ends up in exactly one place.
 describe("every booking in one place: on a function, made into one, or on the daily check with the reason", () => {
   /** A small fixed random source, so a failure can be run again. */
