@@ -467,6 +467,21 @@ describe("money: a line is paid only up to what came in, and the lines together 
     assert.deepEqual([owing(settled), scan(settled).invoicePatches], [1280, []])
   })
 
+  test("a deposit added by hand with the amount left blank: the money in is the deposit's, the balance is still owing", { todo: "live on main too: the $890 goes on the balance, which shows as paid" }, () => {
+    for (const status of ["paid", "outstanding"]) {
+      const w: World = { inbox: twice(1780, { customer_confirmed: true, amount_paid: 890 }), functions: [pf({ id: "f1", threads: ["t1"] })], invoices: [line({ id: "i1", source: "manual", manual: ["kind", "number", "amount"], amount: 0, paidAmount: 0, status }), unpaid(890)] }
+      const row = applied(w, scan(w)).invoices!.find((l) => l.id === "i2")!
+      assert.deepEqual([row.amount - row.paidAmount, row.status], [890, "outstanding"], `the deposit line is ${status}`)
+    }
+  })
+
+  test("a package quoted for another day and never taken up, then a save-the-date: its total is not asked for", { todo: "new here, only with two deposit invoices on one thread: the balance takes the highest total on the thread" }, () => {
+    const quote = inv({ number: "TARTE-2026-00901", threadId: "t1" }, { event_date: "2027-03-14" })
+    const [dep, bal] = twice(500, { ...save, customer_confirmed: true, amount_paid: 500 })
+    const w: World = { inbox: [quote, { ...dep, number: "TARTE-2026-00903", id: 903 }, { ...bal, number: "TARTE-2026-00904", id: 904 }], functions: [pf({ id: "f1", threads: ["t1"] })] }
+    assert.deepEqual((applied(w, scan(w)).invoices ?? []).filter((l) => l.kind === "balance" && l.amount > 0), [])
+  })
+
   test("a line a person set stands, and its money is not given to another line", () => {
     const inbox = [inv({ number: "TARTE-2026-00901", threadId: "t1" }, { customer_confirmed: true, amount_paid: 890 }), inv({ number: "TARTE-2026-00902", threadId: "t1", kind: "balance" }, { customer_confirmed: true, amount_paid: 890 })]
     const go = (p: Partial<PlanInvoice>) => scan({ inbox, functions: [pf({ id: "f1", threads: ["t1"] })], invoices: [line({ id: "i1", ...p }), line({ id: "i2", kind: "balance", number: "TARTE-2026-00902", paidAmount: 0, status: "outstanding" })] }).invoicePatches
