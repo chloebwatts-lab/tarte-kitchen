@@ -31,6 +31,7 @@ interface InvoiceSql {
   sent_seen_at: Date | string | null
   cancelled_at: Date | string | null
   guard_state: string | null
+  paid_here: boolean
 }
 
 /**
@@ -45,7 +46,8 @@ export async function readFunctionInvoices(range: FeedRange): Promise<InvoiceRow
     rows = await db.$queryRaw<InvoiceSql[]>(Prisma.sql`
       SELECT i.id, i.invoice_number, i.kind, i.thread_id, i.customer_name, i.amount, i.editable, i.sent_seen_at, i.cancelled_at,
              (SELECT g.state FROM inbox_calendar_guard g WHERE g.thread_id = i.thread_id) AS guard_state,
-             (SELECT b.state FROM inbox_bookings b WHERE b.thread_id = i.thread_id ORDER BY b.id DESC LIMIT 1) AS booking_state
+             (SELECT b.state FROM inbox_bookings b WHERE b.thread_id = i.thread_id ORDER BY b.id DESC LIMIT 1) AS booking_state,
+             EXISTS (SELECT 1 FROM inbox_payments p WHERE p.thread_id = i.thread_id AND p.invoice_number = i.invoice_number AND p.status = 'verified' AND p.amount > 0) AS paid_here
         FROM inbox_invoices i
        WHERE i.invoice_number <> 'PENDING'
          AND i.thread_id IS NOT NULL AND i.thread_id <> ''
@@ -74,6 +76,7 @@ export async function readFunctionInvoices(range: FeedRange): Promise<InvoiceRow
     editable: r.editable,
     bookingState: r.booking_state,
     sentSeen: r.sent_seen_at !== null || sent.has(r.invoice_number),
+    paidHere: r.paid_here,
     guardState: r.guard_state,
     cancelled: r.cancelled_at !== null,
   }))

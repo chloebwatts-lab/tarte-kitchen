@@ -28,6 +28,8 @@ export interface InboxInvoiceRow {
   createdAt: string
   editable: Record<string, unknown> | null
   sentSeen: boolean
+  /** A verified payment names this invoice (bookingsFromInbox fills it in). */
+  paidHere?: boolean
   cancelled: boolean
   bookingState: string | null
   guardState: string | null
@@ -82,7 +84,7 @@ export interface InboxBooking {
   invoices: InboxInvoiceRow[]
   /** Deposit invoices a later one on the same thread replaced (the team sent it again with new numbers). */
   superseded: string[]
-  /** Newer deposit invoices nobody can say were sent (unsentDrafts): in none of the above, only on the daily check. */
+  /** Newer deposit invoices nobody can say were sent (unsentDrafts): only in `refs` and on the daily check, they change nothing. */
   drafts: { number: string; date: string }[]
   /** Customer says they paid and the inbox has not found it. */
   claimed: { amount: number | null; at: string }[]
@@ -139,8 +141,9 @@ export function bookingsFromInbox(invoices: InboxInvoiceRow[], payments: InboxPa
     threads.set(r.threadId, [...(threads.get(r.threadId) ?? []), r])
   }
   const out: InboxBooking[] = []
-  for (const [threadId, all] of threads) {
-    all.sort((a, b) => b.id - a.id)
+  for (const [threadId, rows] of threads) {
+    const paidFor = new Set(payments.filter((p) => p.threadId === threadId && p.status === "verified" && (p.amount ?? 0) > 0).map((p) => p.invoiceNumber))
+    const all = rows.map((r) => ({ ...r, paidHere: paidFor.has(r.number) })).sort((a, b) => b.id - a.id)
     // Booked again after a cancel: only the invoices since then count, and the money on them.
     const { list: stand, again } = standingInvoices(all)
     const drafts = unsentDrafts(stand)
@@ -162,7 +165,7 @@ export function bookingsFromInbox(invoices: InboxInvoiceRow[], payments: InboxPa
     const verifiedSum = pays.filter((p) => p.status === "verified").reduce((s, p) => s + (p.amount ?? 0), 0)
     out.push({
       threadId,
-      refs: all.filter((r) => !drafts.includes(r)).map((r) => r.number).sort(),
+      refs: all.map((r) => r.number).sort(),
       mainRef: main.number,
       name: plain(str(ed.customer_name) || main.customerName || "", 200),
       email: (str(ed.customer_email) || main.customerEmail || "").toLowerCase(),

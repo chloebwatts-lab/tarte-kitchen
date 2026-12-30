@@ -211,15 +211,17 @@ export interface LinePlan {
  *  - What is owing on a balance is what the inbox works out: that invoice's
  *    total less the money received. A balance invoice made for a save-the-date
  *    totals only the save-the-date, so its line goes to $0, "Nothing owing".
+ *  - A second day on the same emails is its own function: `elsewhere` is the lines of the others from
+ *    those emails. An invoice is a line on one of them, and its money counts there.
  *  - Lines a person or Georgia's app set stand, and their money is taken out first
  *    in the same order.
  *  - "deposit paid" in the inbox with no figure is one deposit, not all of them.
  *  - A line already marked paid is only turned back when a known amount does not
  *    cover it. With no figure to go on it is left as it is (it was marked on something).
  */
-export function moneyLines(b: InboxBooking, rows: readonly PlanInvoice[], addNew: boolean): LinePlan {
+export function moneyLines(b: InboxBooking, rows: readonly PlanInvoice[], addNew: boolean, elsewhere: readonly PlanInvoice[] = []): LinePlan {
   const out: LinePlan = { adds: [], patches: [], replaced: [] }
-  for (const n of b.superseded) {
+  for (const n of [...b.superseded, ...b.drafts.map((d) => d.number)]) {
     const row = rows.find((r) => r.number === n)
     if (row && row.source === "scan" && !(row.manual ?? []).length) out.replaced.push({ id: row.id, number: n })
   }
@@ -232,7 +234,7 @@ export function moneyLines(b: InboxBooking, rows: readonly PlanInvoice[], addNew
   for (const inv of stands) {
     const kind = kindOf(inv)
     let row = left.find((r) => r.number === inv.number) ?? null
-    if (!row && !addNew) continue
+    if (!row && (!addNew || elsewhere.some((r) => r.number === inv.number))) continue
     if (!row) {
       // The one line of this kind has no number yet: it is this invoice.
       const open = left.filter((r) => r.kind === kind && !r.number && !used.has(r.id))
@@ -252,11 +254,13 @@ export function moneyLines(b: InboxBooking, rows: readonly PlanInvoice[], addNew
   items.sort((x, y) => (LINE_ORDER[x.kind] ?? 1) - (LINE_ORDER[y.kind] ?? 1) || (x.inv?.id ?? 0) - (y.inv?.id ?? 0))
 
   const measured = b.paid > 0
-  let pool = b.paid
+  // Already on another function from the same emails, against another invoice: the same dollar does not count here too.
+  const spent = elsewhere.filter((r) => r.status === "paid" && !!r.number && b.refs.includes(r.number) && !left.some((x) => x.number === r.number))
+  let pool = Math.max(0, cents(b.paid - spent.reduce((s, r) => s + (r.paidAmount > 0 ? r.paidAmount : r.amount), 0)))
   // Marked paid in the inbox with no figure: the first deposit, or everything when it says paid in full.
   let marks = measured || !PAID_STATES.includes(b.bookingState) ? 0 : b.bookingState === "paid" ? Infinity : 1
   // A deposit already marked paid is the one it says.
-  marks = Math.max(0, marks - items.filter((x) => x.kind !== "balance" && x.row?.status === "paid").length)
+  marks = Math.max(0, marks - items.filter((x) => x.kind !== "balance" && x.row?.status === "paid").length - spent.filter((r) => r.kind !== "balance").length)
   let main = b.deposit
   let others = 0
   for (const { inv, row, kind } of items) {
@@ -335,6 +339,9 @@ export function planScan(input: ScanInput): ScanPlan {
   const paymentLinks: ScanPlan["paymentLinks"] = []
   /** Each linked function's invoice lines as this scan leaves them. */
   const linesNow = new Map<string, PlanInvoice[]>()
+  /** The lines of the other functions on from the same emails (a second day someone added). */
+  const elsewhere = (b: InboxBooking, fnId: string) =>
+    input.invoices.filter((i) => i.functionId !== fnId && input.functions.some((f) => f.id === i.functionId && f.status !== "cancelled" && f.status !== "hidden" && f.threads.includes(b.threadId)))
 
   // 1. Every function on its own: impossible values, TBC, Georgia's oddities.
   for (const f of input.functions) flags.push(...rowChecks(f, today, "scan"))
@@ -368,7 +375,7 @@ export function planScan(input: ScanInput): ScanPlan {
     const patched = new Map(mine.map((m) => [m.id, m]))
     for (const b of list.filter((x) => !x.cancelled)) {
       const rows = mine.filter((m) => b.refs.includes(m.number) || (b === main && !listed.has(m.number)))
-      const lines = moneyLines(b, rows, b === main)
+      const lines = moneyLines(b, rows, b === main, elsewhere(b, fnId))
       for (const r of lines.replaced) {
         replacedInvoices.push({ ...r, functionId: fnId, by: b.mainRef })
         patched.delete(r.id)
@@ -549,6 +556,9 @@ export function planScan(input: ScanInput): ScanPlan {
     const l = links.find((x) => f.threads.includes(x.threadId) && x.fnId !== f.id)
     const other = l && fnById.get(l.fnId)
     if (!other || other.status === "cancelled") continue
+    // Two days invoiced on the same emails are two functions, each on its own day.
+    const b = byThread.get(l.threadId)
+    if (b && f.date && f.date !== other.date && [...b.invoices.map((i) => validDay(i.editable?.event_date)), ...b.drafts.map((d) => d.date)].includes(f.date)) continue
     flags.push({
       key: `${f.id}:same_booking:${other.id}`,
       functionId: f.id,
@@ -699,11 +709,14 @@ export function planScan(input: ScanInput): ScanPlan {
       list("check", "otherday", `the same emails have a newer invoice, ${b.mainRef}${b.date ? `, for ${shortDay(b.date)}` : ""}: if this day is still on too, add it`, true, { ref: i.number, date: day })
     }
 
-    // A newer one on the same emails that nobody can say was sent: it changes nothing yet. Its day is said, if it is another one.
+    // A newer one on the same emails that nobody can say was sent: it changes nothing yet, and that is said.
     for (const d of b.cancelled ? [] : b.drafts) {
-      if (!d.date || d.date < today || d.date === b.date) continue
-      if (now.some((f) => isOn(f) && f.date === d.date && f.threads.includes(b.threadId))) continue
-      list("check", "draft", `not seen sent yet, and the same emails have ${b.mainRef}${b.date ? ` for ${shortDay(b.date)}` : ""}: if this day is on, add it`, true, { ref: d.number, date: d.date })
+      const ahead = d.date >= today
+      if (!ahead && (b.date ? b.date < today : !!d.date || b.createdAt.slice(0, 10) < since)) continue
+      const other = ahead && d.date !== b.date
+      if (other && now.some((f) => isOn(f) && f.date === d.date && f.threads.includes(b.threadId))) continue
+      const has = `${b.mainRef}${b.date ? ` for ${shortDay(b.date)}` : ""}`
+      list("check", "draft", other ? `not seen sent yet, and the same emails have ${has}: if the booking moved, change its day; if it is a second one, add it` : `not seen sent yet, so ${has} still stands: send it, or tick it off here if it is not needed`, other, { ref: d.number, date: ahead ? d.date : b.date })
     }
 
     if (b.date && b.date < today) continue

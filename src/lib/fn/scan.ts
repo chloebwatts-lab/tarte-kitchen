@@ -63,7 +63,8 @@ async function tableMissing<T>(p: Promise<T>, empty: T): Promise<T> {
 }
 
 export async function readInbox(): Promise<{ invoices: InboxInvoiceRow[]; payments: InboxPaymentRow[]; enquiries: EnquiryRow[] }> {
-  const [inv, pay, enq] = await Promise.all([
+  const [found, inv, pay, enq] = await Promise.all([
+    readSentNumbers(),
     tableMissing(
       db.$queryRaw<InvoiceSql[]>(Prisma.sql`
         SELECT i.id, i.invoice_number, i.kind, i.thread_id, i.customer_name, i.customer_email, i.amount, i.created_at,
@@ -101,7 +102,7 @@ export async function readInbox(): Promise<{ invoices: InboxInvoiceRow[]; paymen
       amount: Number(i.amount) || 0,
       createdAt: iso(i.created_at),
       editable: i.editable,
-      sentSeen: i.sent_seen_at != null,
+      sentSeen: i.sent_seen_at != null || found.includes(i.invoice_number),
       cancelled: i.cancelled_at != null,
       bookingState: i.booking_state,
       guardState: i.guard_state,
@@ -359,15 +360,13 @@ export async function runScan(opts: { dry?: boolean; now?: Date; timelines?: boo
   if (!state.functions.some((f) => f.source === "georgia")) {
     return { ok: true, dry: !!opts.dry, at, stats: { waitingForImport: 1 }, flagsNew: 0, flagsClosed: 0, changes: 0 }
   }
-  const known = await readSentNumbers()
-  for (const i of inbox.invoices) if (known.includes(i.number)) i.sentSeen = true
   const drafts = draftsToCheck(inbox, today)
   const sent = await findSent([...new Set([...drafts, ...unsentToCheck(inbox, state.functions, today)])])
   for (const i of inbox.invoices) if (sent.has(i.number)) i.sentSeen = true
   // Only the ones that were waiting on it are kept, for the venue list (upcoming/load.ts), which does not read the mailbox.
   const nowSent = drafts.filter((n) => sent.has(n))
   if (nowSent.length && !opts.dry) {
-    const stats = { numbers: [...new Set([...known, ...nowSent])] }
+    const stats = { numbers: [...new Set([...(await readSentNumbers()), ...nowSent])] }
     await db.fnScan.upsert({ where: { id: SENT_ROW }, create: { id: SENT_ROW, stats }, update: { stats } })
   }
   const to = addDays(today, CALENDAR_AHEAD_DAYS)

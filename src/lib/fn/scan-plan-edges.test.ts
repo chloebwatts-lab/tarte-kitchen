@@ -136,7 +136,7 @@ test("calendar days are Brisbane days: a 7am start is the day before in UTC; an 
   assert.deepEqual(p.missing, [])
 })
 
-const row = (i: InboxInvoiceRow): InvoiceRowIn => ({ id: i.id, invoiceNumber: i.number, kind: i.kind, threadId: i.threadId, customerName: i.customerName, amount: i.amount, editable: i.editable, bookingState: i.bookingState, sentSeen: i.sentSeen, guardState: i.guardState, cancelled: i.cancelled })
+const row = (i: InboxInvoiceRow): InvoiceRowIn => ({ id: i.id, invoiceNumber: i.number, kind: i.kind, threadId: i.threadId, customerName: i.customerName, amount: i.amount, editable: i.editable, bookingState: i.bookingState, sentSeen: i.sentSeen, guardState: i.guardState, cancelled: i.cancelled, paidHere: i.paidHere })
 /** The feed Tarte Shifts reads, after the scan has run on these functions (as upcoming/load.ts builds it). */
 function feedAfterScan(w: World) {
   const fns = applied(w, scan(w)).functions ?? []
@@ -714,7 +714,7 @@ describe("only a certain match, rule by rule", () => {
     assert.deepEqual([p.calendarCovered, p.missing.map((m) => m.kind)], [[], ["check"]])
   })
 
-  test("a second day on one email thread, added from the daily check as it asks: the next scan does not say to hide it", { todo: "new here: the duplicate flag sees one thread and says to hide the one just added" }, () => {
+  test("a second day on one email thread, added from the daily check as it asks: the next scan does not say to hide it", () => {
     const inbox = [inv({ number: "TARTE-2026-00901", threadId: "t1" }, { customer_confirmed: true, amount_paid: 890 }), inv({ number: "TARTE-2026-00902", threadId: "t1" }, { event_date: "2027-03-14", customer_confirmed: true })]
     const p = scan({ inbox, functions: [pf({ id: "f2", date: "2027-03-14", threads: ["t1"], refs: ["TARTE-2026-00901", "TARTE-2026-00902"] }), pf({ id: "added", threads: ["t1"], refs: ["TARTE-2026-00901"] })] })
     assert.deepEqual(p.flags.filter((f) => f.functionId === "added" && f.kind === "duplicate"), [])
@@ -859,6 +859,108 @@ describe("a paid booking moved to another day is on its new day, and nothing is 
   })
 })
 
+// Pre-push guard, 30 Dec 2026: "sent" false means not known, so a draft may be a real booking, and one that is held back is always said.
+describe("holding a draft back never costs a booking (guard)", () => {
+  const NEW = "2027-03-14"
+  const paid = { customer_confirmed: true, amount_paid: 890 }
+  const dep = { bookingState: "deposit_paid" }
+  const at = (n: string, ed: Record<string, unknown> = {}, p: Partial<InboxInvoiceRow> = {}) => inv({ number: `TARTE-2026-00${n}`, threadId: "t1", sentSeen: false, ...p }, ed)
+  const f1 = pf({ id: "f1", threads: ["t1"], refs: ["TARTE-2026-00901"] })
+  const off = { status: "cancelled", manual: ["status"], cancelledAt: THEN }
+  const told = (p: ScanPlan, ref: string) => p.missing.some((m) => m.text.includes(ref) && m.kind !== "off")
+
+  test("a quote was sent and not taken up, then a yes for another day: the yes is on the venue list and on its function", () => {
+    for (const guardState of ["declined", "live", null]) {
+      const w: World = { inbox: [at("901", {}, { sentSeen: true, guardState }), at("902", { event_date: NEW, customer_confirmed: true }, { guardState })] }
+      assert.ok(feedAfterScan(w).some(([, day]) => day === NEW), `guard ${guardState}: the booking is not on the venue list`)
+    }
+    const w: World = { inbox: [at("901", {}, { sentSeen: true, guardState: "declined" }), at("902", { event_date: NEW, customer_confirmed: true }, { guardState: "declined" })], functions: [pf({ id: "f1", date: NEW, threads: ["t1"], refs: ["TARTE-2026-00901", "TARTE-2026-00902"] })] }
+    assert.deepEqual(applied(w, scan(w)).functions?.map((f) => [f.date, f.status]), [[NEW, "confirmed"]])
+  })
+
+  test("the new day typed twice, neither sent: the paid booking is still on its own day", () => {
+    const w: World = { inbox: [at("901", paid, { ...dep, sentSeen: true }), at("902", { ...paid, event_date: NEW }, dep), at("903", { ...paid, event_date: NEW, guests: 24 }, dep)], functions: [f1], invoices: [line({ id: "i1" })] }
+    assert.ok(feedAfterScan(w).some(([, day]) => day === DAY))
+    assert.deepEqual(applied(w, scan(w)).functions?.map((f) => f.date), [DAY])
+  })
+
+  test("paid before a day was set, then an invoice with the day: it is on that day", () => {
+    const save = at("901", { ...paid, amount_paid: 500, flat_deposit_amount: 500, per_person_price: null, guests: null, event_date: "" }, { ...dep, amount: 500, sentSeen: true })
+    const w: World = { inbox: [save, at("902", { amount_paid: 500 }, { ...dep, guardState: "live" })], functions: [pf({ id: "f1", threads: ["t1"], refs: ["TARTE-2026-00901", "TARTE-2026-00902"] })] }
+    assert.deepEqual(feedAfterScan(w).map(([, day]) => day), [DAY])
+  })
+
+  test("a draft for a day the same customer already has a paid booking on, on other emails: the paid one is what the venue sees", () => {
+    const real = at("902", { ...paid, event_date: NEW, guests: 30 }, { ...dep, threadId: "t2", sentSeen: true })
+    const w: World = { inbox: [real, at("901", paid, { ...dep, sentSeen: true }), at("903", { ...paid, event_date: NEW, guests: 12, venue_space: "Tea Garden", package_name: "Private Tea Garden High Tea" }, dep)] }
+    // In another space it may be a second event: both show. In the same space the paid one does.
+    assert.deepEqual(feedAfterScan(w), [["fn:TARTE-2026-00901", DAY], ["fn:TARTE-2026-00902", NEW], ["fn:TARTE-2026-00903", NEW]])
+    const same: World = { inbox: w.inbox!.map((i) => (i.number.endsWith("903") ? { ...i, editable: { ...i.editable, venue_space: "The Hideout", package_name: "Private High Tea" } } : i)) }
+    assert.deepEqual(feedAfterScan(same), [["fn:TARTE-2026-00901", DAY], ["fn:TARTE-2026-00902", NEW]])
+  })
+
+  test("marked paid with no figure: it is for the invoice they said yes to, not the quote before it", () => {
+    const w: World = { inbox: [at("901", {}, { ...dep, sentSeen: true }), at("902", { event_date: NEW, customer_confirmed: true }, dep)] }
+    assert.deepEqual(feedAfterScan(w), [["fn:TARTE-2026-00902", NEW]])
+  })
+
+  test("each invoice has its own payment: the later one stands", () => {
+    const w: World = { inbox: [at("901", paid, { ...dep, paidHere: true }), at("902", { event_date: NEW, amount_paid: 1780 }, { ...dep, paidHere: true })] }
+    assert.deepEqual(feedAfterScan(w), [["fn:TARTE-2026-00902", NEW]])
+  })
+
+  test("held back on the booking's own day: it is on the daily check, booking on or cancelled", () => {
+    const inbox = [at("901", paid, { ...dep, sentSeen: true }), at("902", { amount_paid: 890, guests: 30 }, dep)]
+    assert.ok(told(scan({ inbox, functions: [pf({ ...f1, ...off })] }), "TARTE-2026-00902"), "cancelled here, invoiced again")
+    assert.ok(told(scan({ inbox, functions: [f1] }), "TARTE-2026-00902"), "new numbers")
+  })
+
+  test("the payment names the newer invoice: the venue list goes by it as well", () => {
+    const rows = [at("901", { amount_paid: 890 }, dep), at("902", { event_date: NEW, amount_paid: 890 }, dep)]
+    assert.deepEqual(feedAfterScan({ inbox: rows }).map(([, day]) => day), [DAY])
+    assert.deepEqual(feedAfterScan({ inbox: [rows[0], { ...rows[1], paidHere: true }] }).map(([, day]) => day), [NEW])
+  })
+
+  test("cancelled in hello@, then a draft that only carries the old money: it does not come back on the venue list until it is sent, paid or a yes", () => {
+    const go = (ed: Record<string, unknown>, p: Partial<InboxInvoiceRow>) => feedAfterScan({ inbox: [at("901", paid, { cancelled: true, sentSeen: true }), at("902", { amount_paid: 890, ...ed }, p)] }).length
+    assert.deepEqual([go({}, {}), go({}, { sentSeen: true }), go({}, { paidHere: true }), go({ customer_confirmed: true }, {})], [0, 1, 1, 1])
+  })
+
+  test("a line the scan made for the draft comes off, and the paid one says paid", () => {
+    const w: World = { inbox: [at("901", paid, { ...dep, sentSeen: true }), at("902", { amount_paid: 890, guests: 30 }, dep)], functions: [pf({ ...f1, refs: ["TARTE-2026-00901", "TARTE-2026-00902"] })], invoices: [line({ id: "i2", number: "TARTE-2026-00902", amount: 890, paidAmount: 890, status: "paid" })] }
+    assert.deepEqual(applied(w, scan(w)).invoices?.filter((l) => l.functionId).map((l) => [l.number, l.status, l.paidAmount]), [["TARTE-2026-00901", "paid", 890]])
+  })
+
+  test("a quote nobody answered, then another for a new day, neither known sent: the newer one stands, as before", () => {
+    const w: World = { inbox: [at("901", {}, { sentSeen: true, guardState: "live" }), at("902", { event_date: NEW }, { guardState: "live" })] }
+    assert.deepEqual(feedAfterScan(w), [["fn:TARTE-2026-00902", NEW]])
+  })
+
+  const spread = (w: World) => (applied(w, scan(w)).invoices ?? []).filter((l) => l.functionId).reduce((s, l) => s + l.paidAmount, 0)
+
+  test("the draft's day added from the daily check, then the draft is sent: the $890 shows once", () => {
+    const added = pf({ id: "added", date: NEW, threads: ["t1"], refs: ["TARTE-2026-00902"] })
+    assert.equal(spread({ inbox: [at("901", paid, { ...dep, sentSeen: true }), at("902", { ...paid, event_date: NEW }, { ...dep, sentSeen: true })], functions: [f1, added], invoices: [line({ id: "i1" })] }), 890)
+  })
+
+  test("the old day added from the daily check, two threads on one function: the $890 shows once", () => {
+    const inbox = [at("901", paid, { ...dep, sentSeen: true }), at("902", { event_date: NEW, customer_confirmed: true }, { threadId: "t2" })]
+    const both = pf({ id: "f1", date: NEW, threads: ["t1", "t2"], refs: ["TARTE-2026-00901", "TARTE-2026-00902"] })
+    const w: World = { inbox, functions: [both, pf({ id: "added", threads: ["t1"], refs: ["TARTE-2026-00901"] })], invoices: [line({ id: "i1" })] }
+    assert.equal(spread(w), 890)
+    assert.equal(applied(w, scan(w)).invoices?.filter((l) => l.number === "TARTE-2026-00901").length, 1, "one line for one invoice, so nobody is asked for it again")
+  })
+
+  test("the payment names the newer invoice: that one stands, whatever was copied onto the older one", () => {
+    const w: World = {
+      inbox: [at("901", { amount_paid: 890 }, dep), at("902", { event_date: NEW, amount_paid: 890 }, dep)],
+      payments: [{ threadId: "t1", invoiceNumber: "TARTE-2026-00902", amount: 890, status: "verified", claimedAt: null, verifiedAt: "2026-12-29T00:00:00Z" }],
+      functions: [pf({ id: "f1", date: NEW, threads: ["t1"], refs: ["TARTE-2026-00901", "TARTE-2026-00902"] })],
+    }
+    assert.deepEqual(applied(w, scan(w)).functions?.map((f) => f.date), [NEW])
+  })
+})
+
 // Rule 5 as one test: whatever is on the calendar or invoiced for a day still to come ends up in exactly one place.
 describe("every booking in one place: on a function, made into one, or on the daily check with the reason", () => {
   /** A small fixed random source, so a failure can be run again. */
@@ -893,6 +995,13 @@ describe("every booking in one place: on a function, made into one, or on the da
     })
     return { inbox, calendar, functions }
   }
+
+  /** The newest deposit invoice of each thread that is not cancelled, and any later than the one that stands, straight from the inbox. */
+  const standing = (inbox: InboxInvoiceRow[]) =>
+    [...new Set(inbox.map((i) => i.threadId))].flatMap((t) => {
+      const mine = inbox.filter((i) => i.threadId === t && i.kind === "standard").sort((a, b) => b.id - a.id)
+      return mine.length && !inbox.some((i) => i.threadId === t && (i.cancelled || i.bookingState === "cancelled")) ? [mine[0]] : []
+    })
 
   /** The rules every single scan has to keep. */
   function check(w: World, p: ScanPlan, say: (what: string) => string) {
@@ -937,12 +1046,20 @@ describe("every booking in one place: on a function, made into one, or on the da
       assert.ok(listed(`inv:${b.mainRef}`).length || p.flags.some((f) => mine.some((m) => f.key === `${m.id}:date:${b.date}`)), say(`${b.mainRef} is on ${mine.map((f) => f.date)} and nobody is told it says ${b.date}`))
     }
     for (const b of bookings.filter((x) => !x.cancelled))
-      for (const d of b.drafts.filter((x) => x.date >= TODAY && x.date !== b.date))
-        assert.ok(listed(`inv:${d.number}`).length || now.some((f) => isOn(f) && f.date === d.date && f.threads.includes(b.threadId)), say(`${d.number}, not seen sent, is nowhere`))
+      for (const d of b.drafts.filter((x) => (x.date || b.date) >= TODAY))
+        assert.ok(listed(`inv:${d.number}`).length || (d.date !== b.date && now.some((f) => isOn(f) && f.date === d.date && f.threads.includes(b.threadId))), say(`${d.number}, not seen sent, is nowhere`))
+    // A yes with a day to come is on the venue list for that day, sent or not known, unless it was cancelled.
     // The venue list has every booking with a yes or money in on its day, unless that very booking was cancelled.
     const venue = feedAfterScan(w)
+    for (const i of standing(w.inbox ?? []).filter((x) => x.editable?.customer_confirmed === true && x.sentSeen === false)) {
+      const day = String(i.editable?.event_date ?? "")
+      if (day < TODAY || w.functions?.some((f) => f.status === "cancelled" && f.threads.includes(i.threadId) && f.date === day)) continue
+      assert.ok(venue.some(([, d]) => d === day), say(`${i.number} says yes for ${day} and is not on the venue list`))
+    }
     for (const b of bookings.filter((x) => !x.cancelled && (x.confirmed || x.paid > 0 || ["deposit_paid", "paid"].includes(x.bookingState)) && x.date >= "2027-01-01")) {
       if (w.functions?.some((f) => f.status === "cancelled" && f.threads.includes(b.threadId) && f.date === b.date)) continue
+      // Invoiced again after a cancel, not seen sent and no yes: its money may only be copied from the cancelled one.
+      if (!b.sent && !b.confirmed && w.inbox?.some((i) => i.threadId === b.threadId && i.cancelled)) continue
       assert.ok(venue.some(([, day]) => day === b.date), say(`${b.mainRef} is booked for ${b.date} and not on the venue list`))
     }
 

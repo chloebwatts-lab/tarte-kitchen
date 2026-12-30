@@ -70,6 +70,8 @@ export interface InvoiceRowIn {
   bookingState: string | null
   /** inbox_invoices.sent_seen_at is set: tarte-inbox saw this invoice emailed from hello@ (Sent). */
   sentSeen?: boolean
+  /** A verified payment in inbox_payments names this invoice. */
+  paidHere?: boolean
   /** inbox_calendar_guard.state for the thread: "live" while tarte-inbox's calendar guard holds it as an open TBC (or booked) entry; "declined" / "dropped" once it left the tier. */
   guardState?: string | null
   /** inbox_invoices.cancelled_at is set. */
@@ -225,6 +227,8 @@ interface InvoiceFn {
   rank: number
   /** Its hello@ thread with that thread's deposit invoice numbers, and the older threads merged into it (same customer, same day). */
   threads: { id: string; numbers: string[] }[]
+  /** From an invoice nobody can say was sent (unsentDrafts): shown beside the booking, never instead of one. */
+  maybe?: boolean
 }
 
 /** A function a person cancelled in Functions (/kitchen/fn). */
@@ -331,7 +335,9 @@ export function functionsFromInvoices(rows: InvoiceRowIn[], range: FeedRange): I
     const main = list.find((r) => r.kind === "standard") ?? list[0]
     const confirmed = main.editable?.customer_confirmed === true
     const paid = Math.max(0, ...list.map((r) => num(r.editable?.amount_paid) ?? 0))
-    const on = paid > 0 || list.some((r) => r.editable?.customer_confirmed === true || PAID_STATES.includes(r.bookingState ?? ""))
+    // Invoiced again after a cancel: the money on the new one may only be copied from the old one, so it counts once that invoice is known to be sent or paid.
+    const moneyIn = (paid > 0 || stand.some((r) => PAID_STATES.includes(r.bookingState ?? ""))) && (!again || list.some((r) => r.sentSeen || r.paidHere))
+    const on = moneyIn || list.some((r) => r.editable?.customer_confirmed === true)
     // Invoice emailed (seen in hello@ Sent) but no yes yet: a TBC hold.
     // And the calendar guard must still hold it as open (hello@ wrote last, invoice under 30 days old, no decline in the thread): a declined or aged-out quote is never shown.
     if (!on && !(list.some((r) => r.sentSeen === true) && list.some((r) => r.guardState === "live"))) continue
@@ -349,13 +355,15 @@ export function functionsFromInvoices(rows: InvoiceRowIn[], range: FeedRange): I
       if (status === "booked" && PAID_STATES.includes(main.bookingState ?? "")) status = "deposit_paid"
       // Not confirmed and no money in: TBC. (Money in means they said yes in practice.)
       if (!confirmed && status === "booked") status = "tbc"
-      out.push(invoiceFn(main, list, date, status, saveTheDate ? 0 : amount))
+      const f = invoiceFn(main, list, date, status, saveTheDate ? 0 : amount)
+      f.numbers.push(...drafts.map((r) => r.invoiceNumber))
+      out.push(f)
     }
     // Maybe moved there: no figure on it, so the booking is not counted twice in the forecast.
     for (const r of on ? drafts : []) {
       const day = dayOf(r)
       if (r.editable?.customer_confirmed !== true || day === date || !inRange(day, range)) continue
-      const f = invoiceFn(r, [r], day, "tbc", 0)
+      const f: InvoiceFn = { ...invoiceFn(r, [r], day, "tbc", 0), rank: 0, maybe: true }
       f.item.notes = [`Not certain: this booking also has ${main.invoiceNumber}${date ? ` for ${shortDay(date)}` : ""}. Check which day is on.`, f.item.notes].filter(Boolean).join(" ")
       out.push(f)
     }
@@ -364,8 +372,9 @@ export function functionsFromInvoices(rows: InvoiceRowIn[], range: FeedRange): I
   // thread and the live one): one function, the latest thread's details.
   // Two that are both booked, in two spaces or hours apart, are two functions.
   const keyOf = (f: InvoiceFn) => `${f.item.date}|${f.item.title.split(",")[0].toLowerCase().trim()}`
+  const sure = (f: InvoiceFn) => f.item.status !== "tbc" || !!f.maybe
   const two = (a: InvoiceFn, b: InvoiceFn) =>
-    a.item.status !== "tbc" && b.item.status !== "tbc" &&
+    sure(a) && sure(b) &&
     ((!!a.space && !!b.space && a.space !== b.space) || (a.item.startMinutes != null && b.item.startMinutes != null && Math.abs(a.item.startMinutes - b.item.startMinutes) > 90))
   const one: InvoiceFn[] = []
   for (const f of out.sort((a, b) => b.rank - a.rank)) {

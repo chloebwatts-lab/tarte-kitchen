@@ -207,23 +207,29 @@ export const SENT_ROW = "sent-seen"
  *
  * What the inbox knows is thin: "sent" is only noted when its calendar guard had
  * to look, an invoice typed on the form always says the customer said yes, and
- * the money already in is copied onto every new one. So a newer invoice stands
- * when it was seen sent, when the money is its own, or when it says yes for the
- * same day. Otherwise the last one that was sent, said yes to or paid stands,
- * until the scan finds the new one in Sent mail.
+ * the money already in is copied onto every invoice of the thread. So, oldest
+ * first, each one is held against what stands before it, never against another
+ * draft. It takes over when it was seen sent, when a payment names it, when
+ * nothing before it had a yes or money (there is no booking to protect), when it
+ * gives the day the booking did not have, or when it says yes for the same day.
+ * The rest wait until the scan finds them in Sent mail, and are on the daily check.
  */
-export function unsentDrafts<T extends { id: number; kind: string; sentSeen?: boolean; bookingState?: string | null; editable: Record<string, unknown> | null }>(list: readonly T[]): T[] {
-  const std = list.filter((r) => r.kind === "standard").sort((a, b) => b.id - a.id)
+export function unsentDrafts<T extends { id: number; kind: string; sentSeen?: boolean; paidHere?: boolean; bookingState?: string | null; editable: Record<string, unknown> | null }>(list: readonly T[]): T[] {
+  const std = list.filter((r) => r.kind === "standard").sort((a, b) => a.id - b.id)
+  // The one the money is for: named by the payment, else the oldest that has it, else (marked paid, no figure) the first with a yes, or the first.
   const yes = (r: T) => r.editable?.customer_confirmed === true
-  // Copied onto the later ones, so it is the oldest one's. Marked paid with no figure: the first one asked for it.
-  const withMoney = std.filter((r) => (num(r.editable?.amount_paid) ?? 0) > 0)
-  const paid = withMoney.at(-1) ?? (std.some((r) => PAID_STATES.includes(r.bookingState ?? "")) ? std.at(-1) : undefined)
+  const money = std.find((r) => r.paidHere) ?? std.find((r) => (num(r.editable?.amount_paid) ?? 0) > 0) ?? (std.some((r) => PAID_STATES.includes(r.bookingState ?? "")) ? (std.find(yes) ?? std[0]) : undefined)
   const out: T[] = []
-  for (const [i, r] of std.entries()) {
-    if (r.sentSeen || r === paid) break
-    const before = std.slice(i + 1).find((o) => o.sentSeen || yes(o) || o === paid)
-    if (!before || (yes(r) && validDay(r.editable?.event_date) === validDay(before.editable?.event_date))) break
-    out.push(r)
+  let day = ""
+  let booked = false
+  for (const r of std) {
+    const its = validDay(r.editable?.event_date)
+    if (booked && !r.sentSeen && !r.paidHere && r !== money && !(its && !day) && !(yes(r) && its === day)) {
+      out.push(r)
+      continue
+    }
+    day = its || day
+    booked ||= yes(r) || r === money
   }
   return out
 }
