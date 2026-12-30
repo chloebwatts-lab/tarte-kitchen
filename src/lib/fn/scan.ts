@@ -19,8 +19,8 @@ import { checkKey, type MissingItem } from "./calendar-intake"
 import { readSetMenuDoubts } from "@/lib/set-menus/data"
 import type { FlagDraft } from "./flags"
 import { bookingsFromInbox, nbiGroups, parseXeroPayment, type AccountsPayment, type EnquiryRow, type InboxInvoiceRow, type InboxPaymentRow, type NbiRow } from "./match"
-import { CALENDAR_AHEAD_DAYS, planScan, type PlanEnquiry, type PlanFn, type PlanInvoice, type ScanPlan } from "./scan-plan"
-import { addDays, brisbaneDay, brisbaneIso, helloThreadLink, newId } from "./shared"
+import { CALENDAR_AHEAD_DAYS, draftsToCheck, planScan, type PlanEnquiry, type PlanFn, type PlanInvoice, type ScanPlan } from "./scan-plan"
+import { SENT_ROW, addDays, brisbaneDay, brisbaneIso, helloThreadLink, newId } from "./shared"
 
 /** Flags the scan closes by itself once what it said is no longer true. */
 const AUTO_CLOSE = new Set(["tbc", "overdue", "payment", "no_invoice", "says_paid", "time", "pax", "date", "venue", "calendar"])
@@ -214,6 +214,12 @@ async function readGroups(from: string, to: string): Promise<{ date: string; nam
   return nbiGroups(list, from, to).map((g) => ({ date: g.date, name: g.name, pax: g.pax, start: g.time }))
 }
 
+/** Invoices the scan has found in Sent mail that the inbox never noted as sent. */
+export async function readSentNumbers(): Promise<string[]> {
+  const row = await db.fnScan.findUnique({ where: { id: SENT_ROW } })
+  return (row?.stats as { numbers?: string[] } | null)?.numbers ?? []
+}
+
 export async function readDismissed(): Promise<Record<string, { by: string; at: string }>> {
   const row = await db.fnScan.findUnique({ where: { id: DISMISSED_ROW } })
   return ((row?.stats as { keys?: Record<string, { by: string; at: string }> } | null)?.keys ?? {}) as Record<string, { by: string; at: string }>
@@ -353,8 +359,17 @@ export async function runScan(opts: { dry?: boolean; now?: Date; timelines?: boo
   if (!state.functions.some((f) => f.source === "georgia")) {
     return { ok: true, dry: !!opts.dry, at, stats: { waitingForImport: 1 }, flagsNew: 0, flagsClosed: 0, changes: 0 }
   }
-  const sent = await findSent(unsentToCheck(inbox, state.functions, today))
+  const known = await readSentNumbers()
+  for (const i of inbox.invoices) if (known.includes(i.number)) i.sentSeen = true
+  const drafts = draftsToCheck(inbox, today)
+  const sent = await findSent([...new Set([...drafts, ...unsentToCheck(inbox, state.functions, today)])])
   for (const i of inbox.invoices) if (sent.has(i.number)) i.sentSeen = true
+  // Only the ones that were waiting on it are kept, for the venue list (upcoming/load.ts), which does not read the mailbox.
+  const nowSent = drafts.filter((n) => sent.has(n))
+  if (nowSent.length && !opts.dry) {
+    const stats = { numbers: [...new Set([...known, ...nowSent])] }
+    await db.fnScan.upsert({ where: { id: SENT_ROW }, create: { id: SENT_ROW, stats }, update: { stats } })
+  }
   const to = addDays(today, CALENDAR_AHEAD_DAYS)
   const [calendar, groups, dismissed, menus] = await Promise.all([getTeamCalendarRaw(today, to).catch(() => null), readGroups(today, to).catch(() => []), readDismissed(), readSetMenuDoubts(today).catch(() => [])])
   const doubts = menus.map((d) => ({ key: checkKey(`set:${d.thread}`, { why: d.on ? "on" : "off", date: d.date }), date: d.date, text: `Set ${d.menu}: ${d.name} (${d.on ? "still on" : "off"}: ${d.why})`, kind: d.on ? ("check" as const) : ("off" as const), canAdd: false }))

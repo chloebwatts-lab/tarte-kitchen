@@ -26,7 +26,7 @@
 
 import { isTeamBooking, toFunctionEvent, type RawCalendarEvent } from "@/lib/functions/calendar"
 import type { PastryFeedRow } from "@/lib/pastry-orders/shared"
-import { calendarFnId, standingInvoices } from "@/lib/fn/shared"
+import { PAID_STATES, calendarFnId, shortDay, standingInvoices, unsentDrafts } from "@/lib/fn/shared"
 
 export type FeedVenue = "BEACH_HOUSE" | "TEA_GARDEN" | "BURLEIGH"
 export type FeedStatus = "booked" | "deposit_paid" | "paid" | "tbc" | "new" | "seen" | "ready" | "lunch" | "brunch" | "lunch_pending" | "brunch_pending"
@@ -260,6 +260,48 @@ export function dropOffFunctions(items: FeedItem[], invoices: InvoiceFn[], off: 
   return items.filter((i) => !gone.has(i) && !goneEntry(i))
 }
 
+/** Only a save-the-date deposit was invoiced: no guests x price on it yet. */
+function isSaveTheDate(r: InvoiceRowIn): boolean {
+  const ed = r.editable ?? {}
+  return (num(ed.flat_deposit_amount) ?? 0) > 0 && !((num(ed.per_person_price) ?? 0) > 0 && (num(ed.guests) ?? 0) > 0)
+}
+
+/** One feed function from the invoice that stands for it. `worth`: what the function comes to, 0 when that is not known. */
+function invoiceFn(main: InvoiceRowIn, list: InvoiceRowIn[], date: string, status: FeedStatus, worth: number): InvoiceFn {
+  const ed = main.editable ?? {}
+  const name = str(ed.customer_name) ?? str(main.customerName) ?? "Function"
+  const space = str(ed.venue_space)
+  const pkg = str(ed.package_name) ?? str(ed.event_type) ?? "Function"
+  const what = space && !pkg.toLowerCase().includes(space.toLowerCase().replace(/^the\s+/, "")) ? `${pkg} in ${space}` : pkg
+  const timeLabel = str(ed.time_label)
+  const diet = str(ed.dietaries)
+  const standard = list.filter((r) => r.kind === "standard")
+  return {
+    item: {
+      id: `fn:${main.invoiceNumber}`,
+      kind: "function",
+      venue: /tea garden/i.test(space ?? "") ? "TEA_GARDEN" : "BEACH_HOUSE",
+      date,
+      time: timeLabel,
+      startMinutes: startMinutesOf(timeLabel),
+      title: plain(`${name}, ${what}`),
+      guests: num(ed.guests),
+      space,
+      status,
+      notes: diet ? `Dietaries: ${diet}` : null,
+      source: "invoice",
+      onCalendar: false,
+      // A save-the-date invoice is only the deposit, not what the function is worth.
+      ...(worth > 0 ? { amountExGst: Math.round((worth / 1.1) * 100) / 100 } : {}),
+    },
+    words: nameWords(name),
+    numbers: list.map((r) => r.invoiceNumber),
+    space: spaceOf(space),
+    rank: standard[0]?.id ?? main.id,
+    threads: [{ id: main.threadId, numbers: standard.map((r) => r.invoiceNumber) }],
+  }
+}
+
 /**
  * One function per email thread: the standard invoice (latest one if the
  * thread has several), or the latest row when there is no standard. Confirmed
@@ -268,6 +310,11 @@ export function dropOffFunctions(items: FeedItem[], invoices: InvoiceFn[], off: 
  * "tbc". An unsent, unconfirmed invoice is left out. Never a cancelled one. amount_paid is often missing
  * when the deposit went straight into Xero, so nothing is ever "unpaid":
  * booked is the neutral word.
+ *
+ * A yes or money anywhere on the thread keeps it on (30 Dec 2026), and a newer
+ * invoice nobody can say was sent takes nothing over from it (unsentDrafts). One
+ * that says yes for another day shows as well, as "tbc": the booking may have
+ * moved there, and shown twice beats hidden.
  */
 export function functionsFromInvoices(rows: InvoiceRowIn[], range: FeedRange): InvoiceFn[] {
   const threads = new Map<string, InvoiceRowIn[]>()
@@ -278,58 +325,40 @@ export function functionsFromInvoices(rows: InvoiceRowIn[], range: FeedRange): I
   const out: InvoiceFn[] = []
   for (const all of threads.values()) {
     all.sort((a, b) => b.id - a.id)
-    const { list, again } = standingInvoices(all)
+    const { list: stand, again } = standingInvoices(all)
+    const drafts = unsentDrafts(stand)
+    const list = stand.filter((r) => !drafts.includes(r))
     const main = list.find((r) => r.kind === "standard") ?? list[0]
-    const ed = main.editable ?? {}
-    const confirmed = ed.customer_confirmed === true
+    const confirmed = main.editable?.customer_confirmed === true
+    const paid = Math.max(0, ...list.map((r) => num(r.editable?.amount_paid) ?? 0))
+    const on = paid > 0 || list.some((r) => r.editable?.customer_confirmed === true || PAID_STATES.includes(r.bookingState ?? ""))
     // Invoice emailed (seen in hello@ Sent) but no yes yet: a TBC hold.
     // And the calendar guard must still hold it as open (hello@ wrote last, invoice under 30 days old, no decline in the thread): a declined or aged-out quote is never shown.
-    if (!confirmed && !(list.some((r) => r.sentSeen === true) && list.some((r) => r.guardState === "live"))) continue
+    if (!on && !(list.some((r) => r.sentSeen === true) && list.some((r) => r.guardState === "live"))) continue
     if (!again && list.some((r) => r.bookingState === "cancelled")) continue
-    const date = validDay(str(ed.event_date))
-    if (!inRange(date, range)) continue
-
-    const paid = Math.max(0, ...list.map((r) => num(r.editable?.amount_paid) ?? 0))
-    const amount = Math.max(main.amount, ...list.map((r) => r.amount))
-    const saveTheDate = (num(ed.flat_deposit_amount) ?? 0) > 0 && !((num(ed.per_person_price) ?? 0) > 0 && (num(ed.guests) ?? 0) > 0)
-    let status: "tbc" | "booked" | "deposit_paid" | "paid" = paid > 0 && paid >= amount - 0.005 ? "paid" : paid > 0 ? "deposit_paid" : "booked"
-    // A save-the-date invoice paid in full is still only the deposit.
-    if (status === "paid" && saveTheDate) status = "deposit_paid"
-    // The booking says a deposit landed even when amount_paid was never typed.
-    if (status === "booked" && ["deposit_paid", "balance_invoiced", "paid"].includes(main.bookingState ?? "")) status = "deposit_paid"
-    // Not confirmed and no money in: TBC. (Money in means they said yes in practice.)
-    if (!confirmed && status === "booked") status = "tbc"
-
-    const name = str(ed.customer_name) ?? str(main.customerName) ?? "Function"
-    const space = str(ed.venue_space)
-    const pkg = str(ed.package_name) ?? str(ed.event_type) ?? "Function"
-    const what = space && !pkg.toLowerCase().includes(space.toLowerCase().replace(/^the\s+/, "")) ? `${pkg} in ${space}` : pkg
-    const timeLabel = str(ed.time_label)
-    const diet = str(ed.dietaries)
-    out.push({
-      item: {
-        id: `fn:${main.invoiceNumber}`,
-        kind: "function",
-        venue: /tea garden/i.test(space ?? "") ? "TEA_GARDEN" : "BEACH_HOUSE",
-        date,
-        time: timeLabel,
-        startMinutes: startMinutesOf(timeLabel),
-        title: plain(`${name}, ${what}`),
-        guests: num(ed.guests),
-        space,
-        status,
-        notes: diet ? `Dietaries: ${diet}` : null,
-        source: "invoice",
-        onCalendar: false,
-        // A save-the-date invoice is only the deposit, not what the function is worth.
-        ...(!saveTheDate && amount > 0 ? { amountExGst: Math.round((amount / 1.1) * 100) / 100 } : {}),
-      },
-      words: nameWords(name),
-      numbers: list.map((r) => r.invoiceNumber),
-      space: spaceOf(space),
-      rank: list.filter((r) => r.kind === "standard")[0]?.id ?? main.id,
-      threads: [{ id: main.threadId, numbers: list.filter((r) => r.kind === "standard").map((r) => r.invoiceNumber) }],
-    })
+    const dayOf = (r: InvoiceRowIn) => validDay(str(r.editable?.event_date))
+    // The newest invoice left the day out: the booking keeps the day it had.
+    const date = dayOf(main) ?? list.map(dayOf).find(Boolean) ?? null
+    if (inRange(date, range)) {
+      const amount = Math.max(main.amount, ...list.map((r) => r.amount))
+      const saveTheDate = isSaveTheDate(main)
+      let status: "tbc" | "booked" | "deposit_paid" | "paid" = paid > 0 && paid >= amount - 0.005 ? "paid" : paid > 0 ? "deposit_paid" : "booked"
+      // A save-the-date invoice paid in full is still only the deposit.
+      if (status === "paid" && saveTheDate) status = "deposit_paid"
+      // The booking says a deposit landed even when amount_paid was never typed.
+      if (status === "booked" && PAID_STATES.includes(main.bookingState ?? "")) status = "deposit_paid"
+      // Not confirmed and no money in: TBC. (Money in means they said yes in practice.)
+      if (!confirmed && status === "booked") status = "tbc"
+      out.push(invoiceFn(main, list, date, status, saveTheDate ? 0 : amount))
+    }
+    // Maybe moved there: no figure on it, so the booking is not counted twice in the forecast.
+    for (const r of on ? drafts : []) {
+      const day = dayOf(r)
+      if (r.editable?.customer_confirmed !== true || day === date || !inRange(day, range)) continue
+      const f = invoiceFn(r, [r], day, "tbc", 0)
+      f.item.notes = [`Not certain: this booking also has ${main.invoiceNumber}${date ? ` for ${shortDay(date)}` : ""}. Check which day is on.`, f.item.notes].filter(Boolean).join(" ")
+      out.push(f)
+    }
   }
   // The same customer on the same day across two threads (a save-the-date
   // thread and the live one): one function, the latest thread's details.

@@ -14,6 +14,7 @@ import { CAKE_ORDERS_RETIRED } from "@/lib/cakes/shared"
 import { Prisma } from "@/generated/prisma/client"
 import { getTeamCalendarEvents } from "@/lib/functions/calendar"
 import { pastryFeedRows, type PastryFeedRow, type PastryLine } from "@/lib/pastry-orders/shared"
+import { SENT_ROW } from "@/lib/fn/shared"
 import { loadSetMenuBookings } from "@/lib/set-menus/data"
 import { setMenuFeedItems } from "@/lib/set-menus/rules"
 import { buildFeed, type CakeRowIn, type FeedItem, type FeedRange, type InvoiceRowIn, type OffFunction } from "./merge"
@@ -60,6 +61,9 @@ export async function readFunctionInvoices(range: FeedRange): Promise<InvoiceRow
     if (String(e).includes("inbox_invoices")) return []
     throw e
   }
+  // What the Functions scan found in Sent mail and the inbox never noted. Without it a moved booking shows on both days.
+  const found = await db.fnScan.findUnique({ where: { id: SENT_ROW }, select: { stats: true } }).catch(() => null)
+  const sent = new Set((found?.stats as { numbers?: string[] } | null)?.numbers ?? [])
   return rows.map((r) => ({
     id: Number(r.id),
     invoiceNumber: r.invoice_number,
@@ -69,7 +73,7 @@ export async function readFunctionInvoices(range: FeedRange): Promise<InvoiceRow
     amount: Number(r.amount) || 0,
     editable: r.editable,
     bookingState: r.booking_state,
-    sentSeen: r.sent_seen_at !== null,
+    sentSeen: r.sent_seen_at !== null || sent.has(r.invoice_number),
     guardState: r.guard_state,
     cancelled: r.cancelled_at !== null,
   }))

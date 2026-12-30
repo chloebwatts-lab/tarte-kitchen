@@ -33,10 +33,9 @@ import {
   type MatchHow,
   type MaybeSame,
   type AccountsPayment,
-  PAID_STATES,
   payerMatches,
 } from "./match"
-import { addDays, dmy, money, nameWords, plain, shortDay, validDay } from "./shared"
+import { PAID_STATES, addDays, dmy, money, nameWords, plain, shortDay, validDay } from "./shared"
 
 export interface PlanFn extends FnLite {
   arrive: string
@@ -310,6 +309,13 @@ export function moneyLines(b: InboxBooking, rows: readonly PlanInvoice[], addNew
     if (Object.keys(patch).length) out.patches.push({ id: row.id, patch })
   }
   return out
+}
+
+/** Newer invoices that wait until they are seen sent (unsentDrafts), on a booking with a day still to come: worth asking Sent mail about. */
+export function draftsToCheck(inbox: Pick<ScanInput["inbox"], "invoices" | "payments">, today: string): string[] {
+  return bookingsFromInbox(inbox.invoices, inbox.payments)
+    .filter((b) => !b.cancelled)
+    .flatMap((b) => b.drafts.filter((d) => b.date >= today || d.date >= today).map((d) => d.number))
 }
 
 export function planScan(input: ScanInput): ScanPlan {
@@ -689,8 +695,15 @@ export function planScan(input: ScanInput): ScanPlan {
     for (const i of b.invoices) {
       const day = validDay(i.editable?.event_date)
       if (i.kind !== "standard" || i.number === b.mainRef || i.cancelled || b.superseded.includes(i.number) || !day || day < today || day === b.date) continue
-      if (input.functions.some((f) => isOn(f) && f.date === day && f.threads.includes(b.threadId))) continue
+      if (now.some((f) => isOn(f) && f.date === day && f.threads.includes(b.threadId))) continue
       list("check", "otherday", `the same emails have a newer invoice, ${b.mainRef}${b.date ? `, for ${shortDay(b.date)}` : ""}: if this day is still on too, add it`, true, { ref: i.number, date: day })
+    }
+
+    // A newer one on the same emails that nobody can say was sent: it changes nothing yet. Its day is said, if it is another one.
+    for (const d of b.cancelled ? [] : b.drafts) {
+      if (!d.date || d.date < today || d.date === b.date) continue
+      if (now.some((f) => isOn(f) && f.date === d.date && f.threads.includes(b.threadId))) continue
+      list("check", "draft", `not seen sent yet, and the same emails have ${b.mainRef}${b.date ? ` for ${shortDay(b.date)}` : ""}: if this day is on, add it`, true, { ref: d.number, date: d.date })
     }
 
     if (b.date && b.date < today) continue
@@ -712,6 +725,10 @@ export function planScan(input: ScanInput): ScanPlan {
         if (g.status !== "cancelled" || !g.threads.includes(b.threadId) || (g.date === b.date && !bookedAgain(g, depositNumbers(b)))) continue
         list("check", "again", `cancelled in Functions${g.date ? ` on ${shortDay(g.date)}` : ""}, then booked again in hello@, so it is on`, false, { fnId: g.id })
       }
+      // On a function that is on another day: two threads for one booking that moved. Which day is a flag when a person typed it, else said here.
+      const f = now.find((x) => x.id === on?.fnId)
+      if (f && !b.cancelled && b.date && f.date && f.date !== b.date && !flags.some((x) => x.key === `${f.id}:date:${b.date}`) && !now.some((x) => isOn(x) && x.date === b.date && x.threads.includes(b.threadId)))
+        list("check", "movedday", `on "${plain(f.name, 80)}", which is on ${shortDay(f.date)} now: if this day is still on too, add it`, true, { fnId: f.id })
       continue
     }
     const like = maybeOf.get(b.threadId)
