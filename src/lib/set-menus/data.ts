@@ -154,7 +154,7 @@ async function readCancelledThreads(): Promise<CancelledBooking[]> {
   const live = new Set(fns.filter((f) => f.status === "confirmed" || f.status === "tbc").flatMap((f) => f.threads))
   for (const f of fns) {
     if (f.status !== "cancelled") continue
-    for (const t of f.threads) if (!live.has(t)) out.push({ thread: t, date: f.date, at: f.cancelledAt, again: bookedAgain(f, numbers.get(t) ?? []) })
+    for (const t of f.threads) if (!live.has(t)) out.push({ thread: t, date: f.date, at: f.cancelledAt ?? "", again: bookedAgain(f, numbers.get(t) ?? []) })
   }
   return out
 }

@@ -10,6 +10,8 @@ import { planScan, type PlanFn, type PlanInvoice, type ScanPlan } from "./scan-p
 // Made-up people and invoice numbers only: this repo is public.
 const TODAY = "2026-12-30"
 const DAY = "2027-02-21"
+/** When the made-up cancels were made. */
+const THEN = "2026-12-20T09:00:00+10:00"
 
 function inv(p: Partial<InboxInvoiceRow> & { number: string; threadId: string }, ed: Record<string, unknown> = {}): InboxInvoiceRow {
   return {
@@ -100,7 +102,7 @@ describe("a second scan of the same hour changes nothing", () => {
       assert.deepEqual([p.creates.length, p.calendarCreates.length], [0, 0], status)
       assert.equal(p.updates.flatMap((u) => u.changes).some((c) => c.field === "status"), false, status)
     }
-    const hold = pf({ id: calendarFnId("e1"), name: "Jo Sample Hideout High Tea", source: "calendar", status: "cancelled", manual: ["status"] })
+    const hold = pf({ id: calendarFnId("e1"), name: "Jo Sample Hideout High Tea", source: "calendar", status: "cancelled", manual: ["status"], cancelledAt: THEN })
     assert.equal(scan({ calendar: w.calendar, functions: [hold] }).calendarCreates.length, 0)
   })
 })
@@ -151,14 +153,14 @@ function feedAfterScan(w: World) {
 describe("a real booking is never lost from the feed", () => {
   test("cancelled, then booked again on the same thread for another day", () => {
     const again = inv({ number: "TARTE-2026-00902", threadId: "t1" }, { event_date: "2027-03-14", customer_confirmed: true, amount_paid: 890 })
-    const w: World = { inbox: [inv({ number: "TARTE-2026-00901", threadId: "t1" }), again], functions: [pf({ id: "f1", threads: ["t1"], refs: ["TARTE-2026-00901"], status: "cancelled", manual: ["status"] })] }
+    const w: World = { inbox: [inv({ number: "TARTE-2026-00901", threadId: "t1" }), again], functions: [pf({ id: "f1", threads: ["t1"], refs: ["TARTE-2026-00901"], status: "cancelled", manual: ["status"], cancelledAt: THEN })] }
     assert.deepEqual(feedAfterScan(w), [["fn:TARTE-2026-00902", "2027-03-14"]])
   })
 
   test("a double cancelled instead of hidden: the one still on keeps the booking on the feed", () => {
     const w: World = {
       inbox: [inv({ number: "TARTE-2026-00901", threadId: "t1" }, { customer_confirmed: true, amount_paid: 890 })],
-      functions: [pf({ id: "real", customerEmail: "jo@example.com", source: "manual" }), pf({ id: "double", threads: ["t1"], status: "cancelled", manual: ["status"] })],
+      functions: [pf({ id: "real", customerEmail: "jo@example.com", source: "manual" }), pf({ id: "double", threads: ["t1"], status: "cancelled", manual: ["status"], cancelledAt: THEN })],
     }
     assert.deepEqual(feedAfterScan(w), [["fn:TARTE-2026-00901", DAY]])
   })
@@ -194,7 +196,7 @@ describe("cancelled here", () => {
   test("a new customer the same day with the same guests is never swallowed by a cancelled function", () => {
     const w: World = {
       inbox: [inv({ number: "TARTE-2026-00903", threadId: "t9", customerName: "Lee Other", customerEmail: "lee@example.com" }, { ...twenty, customer_name: "Lee Other", customer_email: "lee@example.com" })],
-      functions: [pf({ id: "f1", threads: ["t1"], status: "cancelled", manual: ["status"] })],
+      functions: [pf({ id: "f1", threads: ["t1"], status: "cancelled", manual: ["status"], cancelledAt: THEN })],
     }
     assert.equal(scan(w).creates.length, 1)
     assert.deepEqual(feedAfterScan(w), [["fn:TARTE-2026-00903", DAY]])
@@ -202,7 +204,7 @@ describe("cancelled here", () => {
 
   test("a newer deposit invoice for the same day: on again as its own function, and said; an old one is not", () => {
     const old = inv({ number: "TARTE-2026-00901", threadId: "t1" }, twenty)
-    const f = pf({ id: "f1", threads: ["t1"], refs: ["TARTE-2026-00901"], status: "cancelled", manual: ["status"] })
+    const f = pf({ id: "f1", threads: ["t1"], refs: ["TARTE-2026-00901"], status: "cancelled", manual: ["status"], cancelledAt: THEN })
     const before = scan({ inbox: [old], functions: [f] })
     assert.deepEqual([before.updates, before.creates, before.missing.map((m) => m.kind)], [[], [], ["off"]])
     const p = scan({ inbox: [old, inv({ number: "TARTE-2026-00904", threadId: "t1" }, twenty)], functions: [f] })
@@ -211,7 +213,7 @@ describe("cancelled here", () => {
   })
 
   test("cancelled on another day than its invoice says: the booking stays on, and it is said", () => {
-    const f = pf({ id: "f1", date: "2027-02-28", threads: ["t1"], status: "cancelled", manual: ["status", "date"], scanSeen: { date: DAY } })
+    const f = pf({ id: "f1", date: "2027-02-28", threads: ["t1"], status: "cancelled", manual: ["status", "date"], cancelledAt: THEN, scanSeen: { date: DAY } })
     assert.equal(scan({ inbox: [inv({ number: "TARTE-2026-00901", threadId: "t1" }, twenty)], functions: [f] }).creates.length, 1)
     assert.deepEqual(scan({ inbox: [inv({ number: "TARTE-2026-00901", threadId: "t1" }, twenty)], functions: [f] }).missing.map((m) => m.kind), ["check"])
   })
@@ -300,7 +302,7 @@ describe("the calendar against what is there", () => {
 // Second look, 30 Dec 2026.
 describe("after the first fixes", () => {
   const paid = { customer_confirmed: true, amount_paid: 890 }
-  const off = { status: "cancelled", manual: ["status"] }
+  const off = { status: "cancelled", manual: ["status"], cancelledAt: THEN }
   const once = (w: World) => applied(w, scan(w))
 
   test("two customers with one first name on one day: a cancelled booking never moves onto the other's function", () => {
@@ -451,7 +453,7 @@ describe("nothing is left out in silence", () => {
 // Third look, 30 Dec 2026.
 describe("against the new rules", () => {
   const paid = { customer_confirmed: true, amount_paid: 890 }
-  const off = { status: "cancelled", manual: ["status"] }
+  const off = { status: "cancelled", manual: ["status"], cancelledAt: THEN }
   const once = (w: World) => applied(w, scan(w))
   /** Was this calendar entry made into a function, or listed for a person? */
   const said = (w: World, entry: string) => {
@@ -555,6 +557,15 @@ describe("what a cancel, a tick and an email address can prove", () => {
     assert.deepEqual(go("2026-12-22T00:00:00.000Z"), [["check", true]])
   })
 
+  test("cancelled before the time was kept: it stays on the feed and a person is asked, for an invoice and for a calendar hold", () => {
+    const booked = inv({ number: "TARTE-2026-00901", threadId: "t1" }, paid)
+    const was = (cancelledAt: string | null): World => ({ inbox: [booked], functions: [pf({ id: "f1", threads: ["t1"], refs: [booked.number], status: "cancelled", manual: ["status"], cancelledAt })] })
+    assert.deepEqual([feedAfterScan(was(null)), scan(was(null)).missing.map((m) => m.kind)], [[["fn:TARTE-2026-00901", DAY]], ["check"]])
+    assert.deepEqual([feedAfterScan(was(THEN)), scan(was(THEN)).missing.map((m) => m.kind)], [[], ["off"]])
+    const hold: World = { calendar: [{ ...allDay("e1", DAY, "TBC Jo Sample Hideout"), updated: "2026-12-19T00:00:00.000Z" }], functions: [pf({ id: calendarFnId("e1"), source: "calendar", status: "cancelled", manual: ["status"], cancelledAt: null })] }
+    assert.deepEqual([feedAfterScan(hold), scan(hold).missing.map((m) => m.kind)], [[["cal:e1", DAY]], ["check"]])
+  })
+
   test("cancelled in hello@ and booked again: the money on the old invoice is not the new one's", () => {
     const inbox = [inv({ number: "TARTE-2026-00901", threadId: "t1", cancelled: true, bookingState: "cancelled" }, paid), inv({ number: "TARTE-2026-00902", threadId: "t1", bookingState: "cancelled" })]
     const p = scan({ inbox, payments: [{ threadId: "t1", invoiceNumber: "TARTE-2026-00901", amount: 890, status: "verified", claimedAt: "", verifiedAt: "2026-12-10T00:00:00.000Z" }] })
@@ -603,7 +614,7 @@ describe("every booking in one place: on a function, made into one, or on the da
     const functions = Array.from({ length: Math.floor(r() * 5) }, (_, k) => {
       const name = pick(NAMES)
       const own = some(0.3)
-      return pf({ id: own ? calendarFnId(`e${k}`) : `f${k}`, source: own ? "calendar" : pick(["scan", "manual"]), name, customerName: some(0.5) ? name : "", customerEmail: some(0.4) ? mail(name) : "", date: some(0.1) ? "" : pick(DAYS), start: pick(["", "11:00", "14:00"]), pax: pick([null, 12, 20]), space: pick(["", "The Hideout", "Tea Garden"]), status: pick(["confirmed", "tbc", "cancelled", "hidden"]), cancelledAt: pick(["", "2026-12-25T00:00:00.000Z"]), threads: own || some(0.4) ? [] : [`t${Math.floor(r() * 4)}`], refs: some(0.2) ? ["TARTE-2026-00910"] : [] })
+      return pf({ id: own ? calendarFnId(`e${k}`) : `f${k}`, source: own ? "calendar" : pick(["scan", "manual"]), name, customerName: some(0.5) ? name : "", customerEmail: some(0.4) ? mail(name) : "", date: some(0.1) ? "" : pick(DAYS), start: pick(["", "11:00", "14:00"]), pax: pick([null, 12, 20]), space: pick(["", "The Hideout", "Tea Garden"]), status: pick(["confirmed", "tbc", "cancelled", "hidden"]), cancelledAt: pick([null, "2026-12-25T00:00:00.000Z"]), threads: own || some(0.4) ? [] : [`t${Math.floor(r() * 4)}`], refs: some(0.2) ? ["TARTE-2026-00910"] : [] })
     })
     return { inbox, calendar, functions }
   }

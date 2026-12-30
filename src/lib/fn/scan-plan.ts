@@ -5,7 +5,7 @@
  */
 
 import type { RawCalendarEvent } from "@/lib/functions/calendar"
-import { checkKey, flagNewFromCalendar, planCalendar, type CalendarFunction, type Intake, type IntakeFn, type MissingItem } from "./calendar-intake"
+import { NO_CANCEL_TIME, checkKey, flagNewFromCalendar, planCalendar, type CalendarFunction, type Intake, type IntakeFn, type MissingItem } from "./calendar-intake"
 import type { DiffOther } from "./calendar-diff"
 import { duplicateChecks, overdueCheck, rowChecks, type FlagDraft } from "./flags"
 import {
@@ -46,8 +46,8 @@ export interface PlanFn extends FnLite {
   extras: string
   eventType: string
   source: string
-  /** When a person cancelled it, "" when not known. */
-  cancelledAt?: string
+  /** When a person cancelled it, null when not known. */
+  cancelledAt?: string | null
 }
 
 export interface PlanInvoice {
@@ -688,7 +688,11 @@ export function planScan(input: ScanInput): ScanPlan {
     const linked = on && fnById.get(on.fnId)
     if (linked?.status === "cancelled") {
       // The function for this very booking was cancelled here. Money since then is news.
-      const later = [...b.verified, ...b.claimed].some((p) => !!p.at && !!linked.cancelledAt && Date.parse(p.at) > Date.parse(linked.cancelledAt))
+      if (!linked.cancelledAt) {
+        list("check", "notime", NO_CANCEL_TIME, true, { fnId: linked.id })
+        continue
+      }
+      const later = [...b.verified, ...b.claimed].some((p) => !!p.at && Date.parse(p.at) > Date.parse(linked.cancelledAt!))
       list(later ? "check" : "off", later ? "paidafter" : "cancelled", later ? "cancelled in Functions, and money came in after that" : "cancelled in Functions", true, { fnId: linked.id })
       continue
     }

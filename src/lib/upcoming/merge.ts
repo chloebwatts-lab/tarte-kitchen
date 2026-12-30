@@ -234,8 +234,8 @@ export interface OffFunction {
   threads: string[]
   /** The invoices it had when it was cancelled. */
   refs: string[]
-  /** When a person cancelled it, "" when not known. */
-  cancelledAt?: string
+  /** When a person cancelled it, null when not known. */
+  cancelledAt?: string | null
 }
 
 /**
@@ -249,11 +249,12 @@ export interface OffFunction {
  * it. A function made from a calendar entry has no thread: its own entry comes
  * off, on that day, until someone changes that entry after the cancel (it may
  * say deposit paid now). `entryChanged` is when each entry was last changed.
+ * A function with no cancel time (cancelled before it was kept) takes nothing off.
  */
 export function dropOffFunctions(items: FeedItem[], invoices: InvoiceFn[], off: OffFunction[], liveThreads: ReadonlySet<string>, entryChanged: ReadonlyMap<string, string | undefined> = new Map()): FeedItem[] {
   if (!off.length) return items
   const cancelled = (f: InvoiceFn, t: InvoiceFn["threads"][number]) =>
-    !liveThreads.has(t.id) && off.some((o) => !!o.date && o.date === f.item.date && o.threads.includes(t.id) && t.numbers.every((n) => o.refs.includes(n)))
+    !liveThreads.has(t.id) && off.some((o) => !!o.cancelledAt && !!o.date && o.date === f.item.date && o.threads.includes(t.id) && t.numbers.every((n) => o.refs.includes(n)))
   const gone = new Set(invoices.filter((f) => f.threads.every((t) => cancelled(f, t))).map((f) => f.item))
   const goneEntry = (i: FeedItem) => i.id.startsWith("cal:") && off.some((o) => o.id === calendarFnId(i.id.slice(4)) && o.date === i.date && Date.parse(entryChanged.get(i.id.slice(4)) ?? "") <= Date.parse(o.cancelledAt ?? ""))
   return items.filter((i) => !gone.has(i) && !goneEntry(i))

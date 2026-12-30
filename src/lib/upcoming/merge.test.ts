@@ -543,11 +543,11 @@ test("cancelled in Functions: the booking and its calendar entry come off; hidde
   const base = { range: JAN, invoices: [row], calendar: [guardTbc], cakes: [] }
   const day = String(row.editable?.event_date)
   assert.equal(buildFeed(base).length, 1)
-  const off = [{ id: "f1", date: day, threads: [row.threadId], refs: [row.invoiceNumber] }]
+  const off = [{ id: "f1", date: day, threads: [row.threadId], refs: [row.invoiceNumber], cancelledAt: "2026-12-20T09:00:00+10:00" }]
   assert.deepEqual(buildFeed({ ...base, off }), [])
-  assert.equal(buildFeed({ ...base, off: [{ id: "f1", date: "2027-01-20", threads: [row.threadId], refs: [row.invoiceNumber] }] }).length, 1)
+  assert.equal(buildFeed({ ...base, off: [{ id: "f1", date: "2027-01-20", threads: [row.threadId], refs: [row.invoiceNumber], cancelledAt: "2026-12-20T09:00:00+10:00" }] }).length, 1)
   assert.equal(buildFeed({ ...base, off, liveThreads: new Set([row.threadId]) }).length, 1)
-  assert.equal(buildFeed({ ...base, off: [{ id: "f1", date: day, threads: ["someone-else"], refs: [row.invoiceNumber] }] }).length, 1)
+  assert.equal(buildFeed({ ...base, off: [{ id: "f1", date: day, threads: ["someone-else"], refs: [row.invoiceNumber], cancelledAt: "2026-12-20T09:00:00+10:00" }] }).length, 1)
 })
 
 test("cancelled in Functions: a hold made from the calendar has no thread, so its own entry comes off, on that day only, until the entry is changed", () => {
@@ -558,7 +558,7 @@ test("cancelled in Functions: a hold made from the calendar has no thread, so it
   assert.deepEqual(buildFeed({ ...base, off: [off] }), [])
   assert.equal(buildFeed({ ...base, off: [{ ...off, date: "2027-01-23" }] }).length, 1)
   assert.equal(buildFeed({ ...base, calendar: [{ ...hold, updated: "2026-12-21T00:00:00.000Z", summary: "DEPOSIT PAID Jo Sample Hideout High Tea" }], off: [off] }).length, 1, "changed after the cancel")
-  assert.equal(buildFeed({ ...base, off: [{ ...off, cancelledAt: "" }] }).length, 1, "no time to go by: it stays on")
+  assert.equal(buildFeed({ ...base, off: [{ ...off, cancelledAt: null }] }).length, 1, "no time to go by: it stays on")
 })
 
 test("cancelled in hello@ and invoiced again: the new invoice is on the feed", () => {
@@ -585,20 +585,21 @@ test("the same customer on two threads, the later one cancelled in Functions and
   const day = String(first.editable?.event_date)
   const base = { range: JAN, invoices: [first, later], calendar: [], cakes: [] }
   assert.equal(buildFeed(base).length, 1)
-  assert.equal(buildFeed({ ...base, off: [{ id: "f2", date: day, threads: ["t-later"], refs: ["TARTE-2026-00932"] }], liveThreads: new Set([first.threadId]) }).length, 1)
+  assert.equal(buildFeed({ ...base, off: [{ id: "f2", date: day, threads: ["t-later"], refs: ["TARTE-2026-00932"], cancelledAt: "2026-12-20T09:00:00+10:00" }], liveThreads: new Set([first.threadId]) }).length, 1)
 })
 
 test("cancelled in Functions: when in doubt it stays on", () => {
   const row = fionaRow({}, { customer_confirmed: true })
   const day = String(row.editable?.event_date)
-  const off = { id: "f1", date: day, threads: [row.threadId], refs: [row.invoiceNumber] }
+  const off = { id: "f1", date: day, threads: [row.threadId], refs: [row.invoiceNumber], cancelledAt: "2026-12-20T09:00:00+10:00" }
   const feed = (invoices: InvoiceRowIn[], o: Partial<typeof off>[]) => buildFeed({ range: JAN, invoices, calendar: [], cakes: [], off: o.map((x) => ({ ...off, ...x })) }).length
   assert.equal(feed([row], [{}]), 0)
   assert.equal(feed([row], [{ date: "" }]), 1, "cancelled with no day")
+  assert.equal(buildFeed({ range: JAN, invoices: [row], calendar: [], cakes: [], off: [{ ...off, cancelledAt: null }] }).length, 1, "cancelled before the time was kept")
   const again = { ...row, id: row.id + 5, invoiceNumber: "TARTE-2026-00941" }
   assert.equal(feed([row, again], [{}]), 1, "a deposit invoice newer than the cancel: booked again")
   assert.equal(feed([row, { ...again, kind: "balance" }], [{}]), 0, "the inbox makes balance invoices by itself")
   const second = { ...again, threadId: "t-second" }
   assert.equal(feed([row, second], [{}]), 1, "the same customer's other thread that day was not cancelled")
-  assert.equal(feed([row, second], [{}, { id: "f2", threads: ["t-second"], refs: [second.invoiceNumber] }]), 0)
+  assert.equal(feed([row, second], [{}, { id: "f2", threads: ["t-second"], refs: [second.invoiceNumber], cancelledAt: "2026-12-20T09:00:00+10:00" }]), 0)
 })

@@ -133,8 +133,8 @@ export interface IntakeFn extends DiffFunction {
   manual?: string[]
   /** A hello@ invoice is linked: the invoice decides the details, not the calendar. */
   hasInvoice?: boolean
-  /** When a person cancelled it, "" when not known. */
-  cancelledAt?: string
+  /** When a person cancelled it, null when not known. */
+  cancelledAt?: string | null
 }
 
 export interface Intake {
@@ -187,8 +187,11 @@ export function entryTie(f: DiffFunction, c: CalEntry): { tie: "sure" | "maybe" 
   return linkScore(c.item.title, ours) > 0 ? { tie: "maybe", rank: details } : { tie: "none", rank: 0 }
 }
 
+/** Cancelled before the time of a cancel was kept: nothing is taken off by it, a person says. */
+export const NO_CANCEL_TIME = "cancelled in Functions, but not known when, so the venue still sees it. If it is off, open it, set it to TBC and cancel it again"
+
 /** Has the entry been changed on the calendar since the function was cancelled here? Yes when it cannot be told. */
-export function changedSinceCancel(updated: string | undefined, cancelledAt: string | undefined): boolean {
+export function changedSinceCancel(updated: string | undefined, cancelledAt: string | null | undefined): boolean {
   const [u, c] = [Date.parse(updated ?? ""), Date.parse(cancelledAt ?? "")]
   return !(u <= c)
 }
@@ -284,6 +287,7 @@ export function planCalendar(input: { from: string; to: string; functions: Intak
       const word = made.status === "hidden" ? "hidden" : "cancelled"
       if (made.date !== c.item.date) list("check", "moved", `${word} in Functions${made.date ? ` on ${shortDay(made.date)}` : ""}, now on this day`, true, made.id)
       else if (word === "hidden") list(what.status === "confirmed" ? "check" : "off", "hidden", "hidden in Functions", true, made.id)
+      else if (!made.cancelledAt) list("check", "notime", NO_CANCEL_TIME, true, made.id)
       else if (changedSinceCancel(raw?.updated, made.cancelledAt)) list("check", "changed", "cancelled in Functions, but the calendar was changed after that, so the venue still sees it. If it is off, mark it CANCELLED on the calendar", true, made.id)
       else list("off", "cancelled", "cancelled in Functions", true, made.id)
       continue

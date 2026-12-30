@@ -88,7 +88,7 @@ function cleanPatch(p: FunctionPatch): Record<string, unknown> {
 }
 
 /** When it was cancelled: the feed and the daily check tell a booking made again from one that is off by this. */
-const offAt = (status: unknown) => (status === "cancelled" ? brisbaneIso() : "")
+const offAt = (status: unknown) => (status === "cancelled" ? brisbaneIso() : null)
 
 export async function updateFunction(id: string, patch: FunctionPatch): Promise<Result> {
   const m = await me()
@@ -133,7 +133,7 @@ export async function resolveFlag(flagId: string, fixIndex: number | null, note 
     const r = await updateFunction(flag.functionId, { [fix.field]: fix.value } as FunctionPatch)
     if (!r.ok) return r
   } else if (fix?.kind === "hide" && flag.functionId) {
-    await db.fnFunction.update({ where: { id: flag.functionId }, data: { status: "hidden", cancelledAt: "", updatedAt: brisbaneIso(), updatedBy: m.name } })
+    await db.fnFunction.update({ where: { id: flag.functionId }, data: { status: "hidden", cancelledAt: null, updatedAt: brisbaneIso(), updatedBy: m.name } })
     await log(flag.functionId, "Hidden", flag.reason, m)
   } else if (fix?.kind === "invoice") {
     const inv = await db.fnInvoice.findUnique({ where: { id: fix.invoiceId } })
@@ -293,7 +293,7 @@ export async function addFromCheck(key: string): Promise<Result> {
     const was = await db.fnFunction.findUnique({ where: { id }, select: { status: true, manual: true } })
     if (was?.status === "cancelled" || was?.status === "hidden") {
       // It was taken off here, and a person says it is on.
-      await db.fnFunction.update({ where: { id }, data: { date: f.date, start: f.start, finish: f.finish, ...(f.pax ? { pax: f.pax } : {}), status: f.status, cancelledAt: "", manual: was.manual.filter((x) => x !== "status"), updatedAt: at, updatedBy: m.name } })
+      await db.fnFunction.update({ where: { id }, data: { date: f.date, start: f.start, finish: f.finish, ...(f.pax ? { pax: f.pax } : {}), status: f.status, cancelledAt: null, manual: was.manual.filter((x) => x !== "status"), updatedAt: at, updatedBy: m.name } })
       await log(id, "On again", `From the daily check: ${f.title}`, m)
     } else if (!was) {
       await db.fnFunction.create({ data: { id, name: f.name, date: f.date, start: f.start, finish: f.finish, pax: f.pax, venue: f.venue, space: f.space, style: f.style, status: f.status, source: "calendar", updatedAt: at, updatedBy: m.name } })
@@ -313,7 +313,7 @@ export async function addFromCheck(key: string): Promise<Result> {
     const hid = holders.find((h) => h.status === "hidden")
     id = on?.id ?? hid?.id ?? newId("fn")
     if (!on && hid) {
-      await db.fnFunction.update({ where: { id }, data: { date: b.date, status: functionFromBooking(b).status, cancelledAt: "", manual: hid.manual.filter((x) => x !== "status"), updatedAt: at, updatedBy: m.name } })
+      await db.fnFunction.update({ where: { id }, data: { date: b.date, status: functionFromBooking(b).status, cancelledAt: null, manual: hid.manual.filter((x) => x !== "status"), updatedAt: at, updatedBy: m.name } })
       await log(id, "On again", `From the daily check: ${ref}`, m)
     } else if (!on) {
       const f = functionFromBooking(b)
