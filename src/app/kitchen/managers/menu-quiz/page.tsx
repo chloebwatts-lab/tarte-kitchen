@@ -3,9 +3,9 @@ export const dynamic = "force-dynamic"
 import { db } from "@/lib/db"
 import { requireManager } from "@/lib/manager-auth"
 import { KitchenBreadcrumb } from "@/components/kitchen/KitchenBreadcrumb"
-import { PASS_SCORE } from "@/lib/menu-guide/quiz"
+import { LEVELS } from "@/lib/menu-guide/quiz"
 import {
-  GUIDE_PATH, GUIDE_SINCE, VENUE_WORD, dayTime, dueBeforeShift, guideViews, rosterWindow, trackerRows, usualVenues,
+  GUIDE_PATH, GUIDE_SINCE, VENUE_WORD, dayTime, dueBeforeShift, guideViews, levelName, passFor, rosterWindow, trackerRows, usualVenues,
   type DueRow, type PersonRow,
 } from "@/lib/menu-guide/tracker"
 import { SALARY_ID_PREFIX } from "@/lib/shifts/labour"
@@ -19,10 +19,10 @@ const STALE_MS = 2 * 3_600_000
 const card = "overflow-x-auto rounded-2xl border border-[var(--tk-line)] bg-[var(--tk-card)]"
 const head = "text-[12px] uppercase tracking-wider text-[var(--tk-ink-mute)]"
 
-function Score({ best, total }: { best: number | null; total: number }) {
+function Score({ best, total, level = 1 }: { best: number | null; total: number; level?: number }) {
   if (best === null) return <span className="text-[var(--tk-warn)] font-semibold">Not tried</span>
   return (
-    <span className={`rounded-full px-2.5 py-1 text-[15px] font-semibold ${best >= PASS_SCORE ? "bg-[var(--tk-done-soft)] text-[var(--tk-done)]" : "bg-[var(--tk-warn-soft)] text-[var(--tk-warn)]"}`}>
+    <span className={`rounded-full px-2.5 py-1 text-[15px] font-semibold ${best >= passFor(level) ? "bg-[var(--tk-done-soft)] text-[var(--tk-done)]" : "bg-[var(--tk-warn-soft)] text-[var(--tk-warn)]"}`}>
       {best} / {total}
     </span>
   )
@@ -83,7 +83,7 @@ function Everyone({ rows }: { rows: PersonRow[] }) {
             <th className="px-2 py-3 font-semibold">Quizzes</th>
             <th className="px-2 py-3 font-semibold">Best</th>
             <th className="px-2 py-3 font-semibold">Latest</th>
-            <th className="px-2 py-3 font-semibold">Passed</th>
+            <th className="px-2 py-3 font-semibold">Level</th>
             <th className="px-4 py-3 font-semibold">Keeps missing</th>
           </tr>
         </thead>
@@ -96,10 +96,13 @@ function Everyone({ rows }: { rows: PersonRow[] }) {
               <td className="px-2 py-3 text-[var(--tk-ink-soft)]">{r.lastOpened ? dayTime(r.lastOpened) : ""}</td>
               <td className="px-2 py-3"><Read pct={r.readPct} opened={r.opened} asked={r.asked} /></td>
               <td className="px-2 py-3 text-[var(--tk-charcoal)]">{r.attempts}</td>
-              <td className="px-2 py-3">{r.attempts > 0 ? <Score best={r.best} total={r.total} /> : <span className="text-[var(--tk-ink-mute)]">None</span>}</td>
+              <td className="px-2 py-3">
+                {r.attempts > 0 ? <Score best={r.best} total={r.total} level={r.onLevel} /> : <span className="text-[var(--tk-ink-mute)]">None</span>}
+                {r.onLevel > 1 && <div className="mt-1.5 text-[13px] text-[var(--tk-ink-soft)]">on {levelName(r.onLevel)}</div>}
+              </td>
               <td className="px-2 py-3 text-[var(--tk-ink-soft)]">{r.latest === null ? "" : `${r.latest} / ${r.total}`}</td>
               <td className="px-2 py-3">
-                {r.passed ? <span className="font-bold text-[var(--tk-done)]">Yes</span> : <span className="font-bold text-[var(--tk-warn)]">No</span>}
+                {r.level > 0 ? <span className="font-bold text-[var(--tk-done)]">{levelName(r.level)}</span> : <span className="font-bold text-[var(--tk-warn)]">None yet</span>}
               </td>
               <td className="px-4 py-3 text-[15px] leading-snug text-[var(--tk-charcoal)]">
                 {r.missed.length === 0 ? (
@@ -181,12 +184,12 @@ export default async function MenuGuideTrackerPage() {
         <div className="tk-display leading-none text-[var(--tk-charcoal)]" style={{ fontSize: 44, fontWeight: 700, letterSpacing: "-0.025em" }}>
           Menu guide tracker
         </div>
-        <p className="mt-2 text-[17px] text-[var(--tk-ink-soft)]">{PASS_SCORE} out of 12 is a pass. How far they read shows from 26 Dec.</p>
+        <p className="mt-2 text-[17px] text-[var(--tk-ink-soft)]">Four levels: {LEVELS.map((l) => l.name).join(", ")}. Passing the first makes a Beginner. How far they read shows from 26 Dec.</p>
       </div>
 
       <section className="space-y-3">
         <h2 className="px-1 text-[24px] font-bold leading-tight text-[var(--tk-charcoal)]">
-          Rostered in the next {DAYS_AHEAD} days and not passed yet{dueCount > 0 ? `: ${dueCount}` : ""}
+          Rostered in the next {DAYS_AHEAD} days and not a Beginner yet{dueCount > 0 ? `: ${dueCount}` : ""}
         </h2>
         {stale && (
           <p className="rounded-2xl bg-[var(--tk-warn-soft)] p-4 text-[16px] font-semibold text-[var(--tk-warn)]">
@@ -194,7 +197,7 @@ export default async function MenuGuideTrackerPage() {
           </p>
         )}
         {dueCount === 0 ? (
-          <p className="rounded-2xl border border-[var(--tk-line)] bg-[var(--tk-card)] p-5 text-[17px] font-semibold text-[var(--tk-done)]">Everyone rostered has passed.</p>
+          <p className="rounded-2xl border border-[var(--tk-line)] bg-[var(--tk-card)] p-5 text-[17px] font-semibold text-[var(--tk-done)]">Everyone rostered has passed Beginner.</p>
         ) : (
           <>
             <DueTable title="Beach House front of house" rows={due.beachHouseFoh} />

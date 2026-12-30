@@ -4,12 +4,59 @@
 import { useState, useTransition } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Check, X } from "lucide-react"
+import { Check, Lock, X } from "lucide-react"
 import { submitMenuQuiz } from "@/lib/actions/menu-guide"
-import { PASS_SCORE, type Marked, type PublicQuestion } from "@/lib/menu-guide/quiz"
+import { LEVELS, type Marked, type PublicQuestion } from "@/lib/menu-guide/quiz"
 
-export function MenuQuiz({ seed, questions, best }: { seed: number; questions: PublicQuestion[]; best: { score: number; total: number } | null }) {
+const quizHref = (n: number) => `/kitchen/menu/quiz?level=${n}`
+
+/**
+ * The four levels across the top: a tick on the ones passed, a lock on the
+ * ones still shut. `reached` is the highest passed, `open` the highest they
+ * may do.
+ */
+function LevelStrip({ level, reached, open }: { level: number; reached: number; open: number }) {
+  return (
+    <div className="grid grid-cols-4 gap-1.5">
+      {LEVELS.map((l) => {
+        const on = l.n === level
+        const done = l.n <= reached
+        const locked = l.n > open
+        const box = `flex min-h-[64px] flex-col items-center justify-center rounded-2xl border-2 px-1 py-2 text-center leading-tight ${on ? "border-[var(--tk-charcoal)] bg-[var(--tk-sage-soft)]" : "border-[var(--tk-line)] bg-[var(--tk-card)]"} ${locked ? "opacity-50" : ""}`
+        const inner = (
+          <>
+            <span className="flex items-center gap-1 text-[12px] font-bold uppercase tracking-wider text-[var(--tk-ink-mute)]">
+              Level {l.n}
+              {done && <Check className="h-3.5 w-3.5 text-[var(--tk-done)]" />}
+              {locked && <Lock className="h-3 w-3" />}
+            </span>
+            <span className="mt-0.5 text-[14px] font-bold text-[var(--tk-charcoal)]">{l.name}</span>
+          </>
+        )
+        return locked || on ? (
+          <div key={l.n} className={box} aria-current={on ? "step" : undefined}>{inner}</div>
+        ) : (
+          <Link key={l.n} href={quizHref(l.n)} className={box}>{inner}</Link>
+        )
+      })}
+    </div>
+  )
+}
+
+export function MenuQuiz({ seed, questions, best, level = 1, reached = 0, open = 1 }: {
+  seed: number
+  questions: PublicQuestion[]
+  best: { score: number; total: number } | null
+  /** The level these questions are. */
+  level?: number
+  /** The highest level already passed, 0 for none. */
+  reached?: number
+  /** The highest level they may do. */
+  open?: number
+}) {
   const router = useRouter()
+  const lvl = LEVELS.find((l) => l.n === level) ?? LEVELS[0]
+  const after = LEVELS.find((l) => l.n === lvl.n + 1)
   const [at, setAt] = useState(0)
   const [answers, setAnswers] = useState<number[]>([])
   const [result, setResult] = useState<Marked | null>(null)
@@ -34,25 +81,39 @@ export function MenuQuiz({ seed, questions, best }: { seed: number; questions: P
     setError("")
     start(async () => {
       try {
-        setResult(await submitMenuQuiz(seed, answers))
+        setResult(await submitMenuQuiz(seed, answers, lvl.n))
       } catch {
         setError("That did not save. Tap Finish again.")
       }
     })
   }
 
+  /** A fresh set at this level. The page deals a new quiz on every render. */
+  function again() {
+    if (window.location.search === `?level=${lvl.n}`) router.refresh()
+    else router.push(quizHref(lvl.n))
+  }
+
   if (result) {
     const wrong = result.rows.filter((r) => !r.ok)
     return (
       <div className="space-y-5">
+        <LevelStrip level={lvl.n} reached={result.passed ? Math.max(reached, lvl.n) : reached} open={result.passed ? Math.max(open, Math.min(LEVELS.length, lvl.n + 1)) : open} />
         <div className={`rounded-2xl p-6 text-center ${result.passed ? "bg-[var(--tk-done-soft)]" : "bg-[var(--tk-warn-soft)]"}`}>
           <div className="tk-display leading-none text-[var(--tk-charcoal)]" style={{ fontSize: 72, fontWeight: 700 }}>
             {result.score} / {result.total}
           </div>
           <div className={`mt-3 text-[20px] font-bold ${result.passed ? "text-[var(--tk-done)]" : "text-[var(--tk-warn)]"}`}>
-            {result.passed ? "Passed. Nice work." : `Not yet. ${PASS_SCORE} is a pass. Have another go.`}
+            {result.passed ? `Passed. You are ${/^[AEIOU]/.test(lvl.name) ? "an" : "a"} ${lvl.name}.` : `Not yet. ${lvl.pass} is a pass. Have another go.`}
           </div>
         </div>
+
+        {result.passed && after && (
+          <Link href={quizHref(after.n)} className="block rounded-2xl bg-[var(--tk-charcoal)] px-4 py-5 text-center text-[19px] font-bold text-white">
+            Next: Level {after.n}, {after.name}
+            <span className="mt-1 block text-[15px] font-semibold opacity-80">{after.about}</span>
+          </Link>
+        )}
 
         {wrong.length > 0 && (
           <div className="space-y-3">
@@ -75,8 +136,8 @@ export function MenuQuiz({ seed, questions, best }: { seed: number; questions: P
         )}
 
         <div className="grid grid-cols-2 gap-2">
-          <button type="button" onClick={() => router.refresh()} className="rounded-2xl bg-[var(--tk-charcoal)] px-4 py-4 text-[17px] font-semibold text-white">
-            New quiz
+          <button type="button" onClick={again} className={`rounded-2xl px-4 py-4 text-[17px] font-semibold ${result.passed && after ? "border border-[var(--tk-line)] bg-[var(--tk-card)] text-[var(--tk-charcoal)]" : "bg-[var(--tk-charcoal)] text-white"}`}>
+            {result.passed ? "Do it again" : "Try again"}
           </button>
           <Link href="/kitchen/menu" className="rounded-2xl border border-[var(--tk-line)] bg-[var(--tk-card)] px-4 py-4 text-center text-[17px] font-semibold text-[var(--tk-charcoal)]">
             Menu guide
@@ -88,6 +149,10 @@ export function MenuQuiz({ seed, questions, best }: { seed: number; questions: P
 
   return (
     <div className="space-y-5">
+      <LevelStrip level={lvl.n} reached={reached} open={open} />
+      <div className="px-1 text-[16px] font-semibold text-[var(--tk-ink-soft)]">
+        {lvl.about} {lvl.pass} out of {questions.length} is a pass.
+      </div>
       <div className="px-1">
         <div className="flex items-baseline justify-between text-[15px] font-semibold text-[var(--tk-ink-soft)]">
           <span>Question {at + 1} of {questions.length}</span>

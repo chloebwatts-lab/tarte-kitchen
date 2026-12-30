@@ -22,7 +22,7 @@
 
 import { factKey } from "./data"
 import { GUIDE_KEYS, cleanGuideKeys, readPercent } from "./guide-keys"
-import { PASS_SCORE, QUIZ_LENGTH } from "./quiz"
+import { LEVELS, QUIZ_LENGTH, levelReached } from "./quiz"
 import { bucketFor } from "@/lib/labour/buckets"
 import type { Venue } from "@/generated/prisma/client"
 
@@ -37,6 +37,8 @@ export interface AttemptIn {
   personName: string
   score: number
   total: number
+  /** Quiz level, 1 to 4. Attempts kept before levels have none and are level 1. */
+  level?: number | null
   missed: string[]
   createdAt: Date
 }
@@ -102,9 +104,17 @@ export interface PersonRow {
   /** Has asked a question in the guide's Ask box. */
   asked: boolean
   attempts: number
+  /**
+   * Best and latest score on the level they are working on (`onLevel`: the
+   * highest level they have tried), out of `total`.
+   */
   best: number | null
   latest: number | null
   total: number
+  onLevel: number
+  /** The highest level passed, 0 for none (quiz.ts LEVELS). */
+  level: number
+  /** Has passed level 1, Beginner. */
   passed: boolean
   /** The questions they got wrong most, most often first, at most three. */
   missed: { prompt: string; times: number }[]
@@ -126,13 +136,14 @@ export function trackerRows(
   const byId = new Map<string, PersonRow>()
   const nameAt = new Map<string, number>()
   const misses = new Map<string, Map<string, { times: number; last: number }>>()
+  const byLevel = new Map<string, { level: number; score: number }[]>()
   const row = (personId: string, name: string, at: Date) => {
     let r = byId.get(personId)
     if (!r) {
       r = {
         personId, name, venue: venueById.get(personId) ?? null, opened: null, lastOpened: null, readPct: null, lastRead: null, asked: false,
         attempts: 0, best: null, latest: null,
-        total: QUIZ_LENGTH, passed: false, missed: [], lastActive: at,
+        total: QUIZ_LENGTH, onLevel: 1, level: 0, passed: false, missed: [], lastActive: at,
       }
       byId.set(personId, r)
     }
@@ -149,9 +160,20 @@ export function trackerRows(
   for (const a of inOrder) {
     const r = row(a.personId, a.personName, a.createdAt)
     r.attempts += 1
-    r.best = r.best === null ? a.score : Math.max(r.best, a.score)
-    r.latest = a.score
-    r.total = a.total
+    const lvl = a.level ?? 1
+    // The scores shown are for the highest level tried: a new level starts them again.
+    if (lvl > r.onLevel) {
+      r.onLevel = lvl
+      r.best = null
+    }
+    if (lvl === r.onLevel) {
+      r.best = r.best === null ? a.score : Math.max(r.best, a.score)
+      r.latest = a.score
+      r.total = a.total
+    }
+    const mine0 = byLevel.get(a.personId) ?? []
+    mine0.push({ level: lvl, score: a.score })
+    byLevel.set(a.personId, mine0)
     const mine = misses.get(a.personId) ?? new Map<string, { times: number; last: number }>()
     for (const m of a.missed) {
       const cur = mine.get(m) ?? { times: 0, last: 0 }
@@ -177,9 +199,10 @@ export function trackerRows(
   }
 
   return [...byId.values()]
+    .map((r) => ({ ...r, level: levelReached(byLevel.get(r.personId) ?? []) }))
     .map((r) => ({
       ...r,
-      passed: r.best !== null && r.best >= PASS_SCORE,
+      passed: r.level >= 1,
       missed: [...(misses.get(r.personId) ?? new Map<string, { times: number; last: number }>()).entries()]
         .sort((a, b) => b[1].times - a[1].times || b[1].last - a[1].last)
         .slice(0, MISSED_SHOWN)
@@ -324,6 +347,12 @@ export function dueBeforeShift(roster: RosterIn[], people: PersonRow[], now: Dat
 // ---------------------------------------------------------------------
 // Words
 // ---------------------------------------------------------------------
+
+/** "Beginner", "Allergy Pro" and so on for the highest level passed; "" for none. */
+export const levelName = (level: number): string => LEVELS.find((l) => l.n === level)?.name ?? ""
+
+/** The score that passes a level. */
+export const passFor = (level: number): number => (LEVELS.find((l) => l.n === level) ?? LEVELS[0]).pass
 
 export const VENUE_WORD: Record<Venue, string> = {
   BURLEIGH: "Burleigh",

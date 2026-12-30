@@ -80,7 +80,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
     icon: BookOpen,
     tools: [
       { title: "Menu guide", sub: "Currumbin: what to say, what to offer, allergens", href: "/kitchen/menu", icon: BookOpen },
-      { title: "Menu quiz", sub: "12 quick questions. 10 is a pass", href: "/kitchen/menu/quiz", icon: GraduationCap },
+      { title: "Menu quiz", sub: "Four levels. Start at Beginner", href: "/kitchen/menu/quiz", icon: GraduationCap },
     ],
   },
   {

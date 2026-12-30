@@ -6,7 +6,7 @@ import { assertPage } from "@/lib/tier-auth"
 import { getPerson, personIsManager } from "@/lib/person-session"
 import { isOurCloudinaryUrl } from "@/lib/checklists/thank-you"
 import { ITEMS } from "@/lib/menu-guide/data"
-import { markQuiz, type Marked } from "@/lib/menu-guide/quiz"
+import { levelOf, levelReached, markQuiz, mayOpenLevel, type Marked } from "@/lib/menu-guide/quiz"
 import { cleanGuideKeys } from "@/lib/menu-guide/tracker"
 
 /**
@@ -14,11 +14,18 @@ import { cleanGuideKeys } from "@/lib/menu-guide/tracker"
  * browser) and keeps the result for the managers page. The office login
  * with nobody signed in underneath can try the quiz; nothing is kept.
  */
-export async function submitMenuQuiz(seed: number, answers: number[]): Promise<Marked> {
+export async function submitMenuQuiz(seed: number, answers: number[], levelNo: number = 1): Promise<Marked> {
   await assertPage("/kitchen/menu/quiz")
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error("That quiz has run out. Start a new one.")
-  const marked = markQuiz(seed, answers)
+  const level = levelOf(levelNo)
+  if (!level) throw new Error("That quiz has run out. Start a new one.")
   const person = await getPerson()
+  if (person) {
+    // A level opens only once the one before is passed; the page never offers a locked one.
+    const past = await db.menuQuizAttempt.findMany({ where: { personId: person.id }, select: { level: true, score: true } })
+    if (!mayOpenLevel(levelReached(past), level.n)) throw new Error("That level is still locked.")
+  }
+  const marked = markQuiz(seed, answers, level.n)
   if (person) {
     await db.menuQuizAttempt.create({
       data: {
@@ -26,6 +33,7 @@ export async function submitMenuQuiz(seed: number, answers: number[]): Promise<M
         personName: person.name,
         score: marked.score,
         total: marked.total,
+        level: level.n,
         missed: marked.rows.filter((r) => !r.ok).map((r) => r.prompt.slice(0, 200)),
       },
     })

@@ -4604,6 +4604,8 @@ model MenuQuizAttempt {
   personName String
   score      Int
   total      Int
+  /// Quiz level, 1 to 4 (src/lib/menu-guide/quiz.ts LEVELS). Everything before levels was level 1.
+  level      Int      @default(1)
   /// The questions they got wrong, as asked.
   missed     String[] @default([])
   createdAt  DateTime @default(now())

@@ -1,4 +1,4 @@
-import { DIET_NAME, ITEMS, MENU_TAG_DISPUTED, V_AS_PRINTED, WINES, fromText, wineByName, type Allergen, type DietKey, type MenuItem } from "./data"
+import { DIET_NAME, ITEMS, MENU_TAG_DISPUTED, V_AS_PRINTED, WINES, fromText, wineByName, winePrice, type Allergen, type DietKey, type MenuItem } from "./data"
 
 /**
  * The menu quiz. Questions are built from the menu guide data, so the quiz
@@ -21,6 +21,56 @@ export type PublicQuestion = Omit<Question, "answer" | "why">
 export const QUIZ_LENGTH = 12
 /** 10 of 12. */
 export const PASS_SCORE = 10
+
+/**
+ * Quiz levels (Chloe, 30 Dec 2026: "pass the first and it's beginner, then
+ * come up with 3 more"). Level 1 is the quiz as it always was, so everyone
+ * who had passed is a Beginner. Each level opens when the one before is
+ * passed. `mix` is how many of each kind of question the level deals.
+ */
+export type LevelNo = 1 | 2 | 3 | 4
+export interface Mix { rule: number; house: number; from: number; add: number; wine: number; wineTaste: number; winePrice: number; gf: number; diet: number; allergen: number; photo: number }
+export interface Level {
+  n: LevelNo
+  name: string
+  /** One line for staff: what this level is about. */
+  about: string
+  pass: number
+  mix: Mix
+}
+export const LEVELS: Level[] = [
+  { n: 1, name: "Beginner", about: "A bit of everything.", pass: PASS_SCORE, mix: { rule: 2, house: 2, from: 1, add: 2, wine: 1, wineTaste: 0, winePrice: 0, gf: 1, diet: 1, allergen: 1, photo: 1 } },
+  { n: 2, name: "Allergy Pro", about: "Allergies, special diets and swaps.", pass: 10, mix: { rule: 3, house: 0, from: 0, add: 0, wine: 0, wineTaste: 0, winePrice: 0, gf: 2, diet: 4, allergen: 3, photo: 0 } },
+  { n: 3, name: "Top Seller", about: "Add-ons, wines and where it comes from.", pass: 10, mix: { rule: 0, house: 2, from: 1, add: 4, wine: 3, wineTaste: 1, winePrice: 1, gf: 0, diet: 0, allergen: 0, photo: 0 } },
+  { n: 4, name: "Menu Master", about: "Everything. 15 questions, one miss allowed.", pass: 14, mix: { rule: 3, house: 2, from: 1, add: 2, wine: 2, wineTaste: 1, winePrice: 0, gf: 1, diet: 1, allergen: 2, photo: 0 } },
+]
+export const TOP_LEVEL = LEVELS.length as LevelNo
+export const levelLength = (l: Level): number => Object.values(l.mix).reduce((a, b) => a + b, 0)
+
+/** The level for a number, or null when it is not one (a typed URL, a bad call). */
+export function levelOf(n: unknown): Level | null {
+  const v = typeof n === "string" && /^[1-9]$/.test(n) ? Number(n) : n
+  return LEVELS.find((l) => l.n === v) ?? null
+}
+
+/**
+ * The highest level passed, 0 for none. A level counts only when every
+ * level under it is passed too. Attempts kept before levels are level 1.
+ */
+export function levelReached(attempts: readonly { level?: number | null; score: number }[]): 0 | LevelNo {
+  let reached: 0 | LevelNo = 0
+  for (const l of LEVELS) {
+    if (!attempts.some((a) => (a.level ?? 1) === l.n && a.score >= l.pass)) break
+    reached = l.n
+  }
+  return reached
+}
+
+/** The level to do next: one past the highest passed, the top one once all are done. */
+export const nextLevel = (reached: number): LevelNo => Math.min(TOP_LEVEL, Math.max(0, reached) + 1) as LevelNo
+
+/** May open a level: it is the next one, or one already passed. */
+export const mayOpenLevel = (reached: number, level: number): boolean => level >= 1 && level <= nextLevel(reached)
 
 interface Fixed { id: string; prompt: string; right: string; wrong: [string, string, string]; why: string }
 
@@ -180,19 +230,23 @@ function mentions(item: MenuItem, a: Allergen): boolean {
   return item.contains.includes(a) || !!item.optional?.some((o) => o.allergen === a)
 }
 
-export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+export function buildQuiz(seed: number, items: MenuItem[] = ITEMS, level: number = 1): Question[] {
   const rand = rng(seed)
   const out: Question[] = []
+  // Level 1 deals in the order and numbers it always has, so an old seed is the same quiz.
+  const mix = (levelOf(level) ?? LEVELS[0]).mix
 
-  for (const f of shuffled(RULE_QUESTIONS, rand).slice(0, 2)) {
+  for (const f of shuffled(RULE_QUESTIONS, rand).slice(0, mix.rule)) {
     out.push(ask(`rule:${f.id}`, f.prompt, f.right, f.wrong, f.why, rand))
   }
-  for (const f of shuffled(HOUSE_QUESTIONS, rand).slice(0, 2)) {
+  for (const f of shuffled(HOUSE_QUESTIONS, rand).slice(0, mix.house)) {
     out.push(ask(`house:${f.id}`, f.prompt, f.right, f.wrong, f.why, rand))
   }
 
   const withOrigin = shuffled(items.filter((i) => i.origin), rand)
-  for (const i of withOrigin.slice(0, 1)) {
+  for (const i of withOrigin.slice(0, mix.from)) {
     const others = items.filter((o) => o.origin && o.slug !== i.slug).map((o) => o.origin!.where)
     const wrong = shuffled([...new Set([...others, ...PLACE_DECOYS])].filter((w) => w !== i.origin!.where), rand)
     out.push(ask(`from:${i.slug}`, `Where do we get ${i.origin!.what} from?`, i.origin!.where, wrong, fromText(i) || i.origin!.where, rand))
@@ -200,7 +254,7 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
 
   // The add-on to offer every time (Chloe, 26 Dec 2026: prioritise upsell). Two a quiz.
   const offers = [...new Set(items.flatMap((i) => (i.upsell ? [upsellText(i.upsell)] : [])))]
-  for (const i of shuffled(items.filter((x) => x.upsell), rand).slice(0, 2)) {
+  for (const i of shuffled(items.filter((x) => x.upsell), rand).slice(0, mix.add)) {
     const right = upsellText(i.upsell!)
     const mine = new Set([right, ...i.add].map(food))
     // A food already on the plate (the Benny's salmon or bacon) is not a wrong answer either.
@@ -212,49 +266,67 @@ export function buildQuiz(seed: number, items: MenuItem[] = ITEMS): Question[] {
   }
 
   // Which of our wines goes with it (Chloe, 26 Dec 2026). One a quiz.
-  for (const i of shuffled(items.filter((x) => wineByName(x.drink.wine)), rand).slice(0, 1)) {
+  for (const i of shuffled(items.filter((x) => wineByName(x.drink.wine)), rand).slice(0, mix.wine)) {
     const w = wineByName(i.drink.wine)!
     // Never mark wrong a wine the Wine tab calls great with this dish (its hand picks).
     const wrong = shuffled(WINES.filter((o) => o.name !== w.name && o.group !== w.group && !o.also?.includes(i.slug)), rand).map((o) => o.name)
     out.push(ask(`wine:${i.slug}`, `Which of our wines do you pair with the ${i.name}?`, w.name, wrong, `${w.name}: ${w.taste}. ${i.drink.bar ? `From the bar: ${i.drink.bar}. ` : ""}Without alcohol: ${i.drink.soft}.`, rand))
   }
 
-  for (const i of shuffled(items.filter((x) => gfAnswer(x) !== null), rand).slice(0, 1)) {
+  for (const i of shuffled(items.filter((x) => gfAnswer(x) !== null), rand).slice(0, mix.gf)) {
     const answer = gfAnswer(i)!
     const how = i.can.GF.how
     const why = answer === 0 ? (how ?? "Gluten free as it comes.") : answer === 1 ? how! : `No gluten free version. ${how ?? "It has gluten."}`
     out.push({ id: `gf:${i.slug}`, prompt: `Can the ${i.name} be made gluten free?`, options: GF_OPTIONS, answer, why })
   }
 
-  for (const { item, key } of shuffled(dietPairs(items), rand).slice(0, 1)) {
+  for (const { item, key } of shuffled(dietPairs(items), rand).slice(0, mix.diet)) {
     const c = item.can[key]
     const name = DIET_NAME[key].toLowerCase()
     const why = c.is === "yes" ? (c.how ?? `${DIET_NAME[key]} as it comes.`) : c.is === "can" ? c.how! : `No ${name} version. ${c.how ?? ""}`.trim()
     out.push({ id: `diet:${key}:${item.slug}`, prompt: `A ${name} guest wants the ${item.name}. Can they have it?`, options: dietOptions(key), answer: DIET_ANSWER[c.is], why })
   }
 
-  const allergens = shuffled(Object.keys(ALLERGY_WORD) as Allergen[], rand)
+  const allergens = mix.allergen > 0 ? shuffled(Object.keys(ALLERGY_WORD) as Allergen[], rand) : []
+  let asked = 0
   for (const a of allergens) {
     const has = shuffled(items.filter((i) => i.contains.includes(a)), rand)
     const clear = shuffled(items.filter((i) => !mentions(i, a)), rand)
     if (has.length === 0 || clear.length < 3) continue
     out.push(ask(`allergen:${a}:${has[0].slug}`, `A guest is allergic to ${ALLERGY_WORD[a]}. Which dish has it?`, has[0].name, clear.map((i) => i.name), `The ${has[0].name} has ${ALLERGY_WORD[a]}. ${allergyReason(has[0], a)} Put the allergy on the order so the kitchen sees it.`.replace(/\s+/g, " "), rand))
-    break
+    if (++asked >= mix.allergen) break
   }
 
-  for (const i of shuffled(items.filter((x) => x.photo), rand).slice(0, 1)) {
+  for (const i of shuffled(items.filter((x) => x.photo), rand).slice(0, mix.photo)) {
     const same = shuffled(items.filter((o) => o.slug !== i.slug && o.section === i.section), rand)
     const rest = shuffled(items.filter((o) => o.slug !== i.slug && o.section !== i.section), rand)
     out.push(ask(`photo:${i.slug}`, "Which dish is this?", i.name, [...same, ...rest].map((o) => o.name), i.say, rand, i.photo))
   }
 
+  // The wine list itself (levels 3 and 4): how it tastes, and what a glass costs.
+  // Dealt after everything level 1 deals, so level 1 is untouched.
+  if (mix.wineTaste > 0 || mix.winePrice > 0) {
+    const paired = new Set(out.filter((q) => q.id.startsWith("wine:")).map((q) => q.options[q.answer]))
+    const list = shuffled(WINES.filter((w) => !paired.has(w.name)), rand)
+    for (const w of list.slice(0, mix.wineTaste)) {
+      // Wrong answers come from the other kinds of wine, so two near-alike whites are never both on the card.
+      const others = shuffled(WINES.filter((o) => o.group !== w.group && o.taste !== w.taste), rand).map((o) => sentence(o.taste))
+      out.push(ask(`winetaste:${w.name}`, `A guest asks what the ${w.name} tastes like. What do you say?`, sentence(w.taste), others, `${sentence(w.taste)}. ${w.group}: ${w.grape}, from ${w.region}.`, rand))
+    }
+    const byGlass = list.slice(mix.wineTaste).filter((w) => w.glass)
+    for (const w of byGlass.slice(0, mix.winePrice)) {
+      const others = shuffled([...new Set(WINES.flatMap((o) => (o.glass && o.glass !== w.glass ? [o.glass] : [])))], rand)
+      out.push(ask(`wineprice:${w.name}`, `How much is a glass of the ${w.name}?`, `$${w.glass}`, others.map((g) => `$${g}`), `${winePrice(w)}.`, rand))
+    }
+  }
+
   return shuffled(out, rand)
 }
 
-export function publicQuiz(seed: number): PublicQuestion[] {
+export function publicQuiz(seed: number, level: number = 1): PublicQuestion[] {
   // The built id can name the right dish (allergen:FISH:<slug>), so the
   // browser gets a plain position instead.
-  return buildQuiz(seed).map(({ prompt, photo, options }, n) => ({ id: `q${n + 1}`, prompt, photo, options }))
+  return buildQuiz(seed, ITEMS, level).map(({ prompt, photo, options }, n) => ({ id: `q${n + 1}`, prompt, photo, options }))
 }
 
 export interface Marked {
@@ -265,8 +337,8 @@ export interface Marked {
 }
 
 /** Marks a finished quiz. Anything not answered, or out of range, is wrong. */
-export function markQuiz(seed: number, answers: unknown): Marked {
-  const quiz = buildQuiz(seed)
+export function markQuiz(seed: number, answers: unknown, level: number = 1): Marked {
+  const quiz = buildQuiz(seed, ITEMS, level)
   const given = Array.isArray(answers) ? answers : []
   const rows = quiz.map((q, n) => {
     const pick = given[n]
@@ -274,5 +346,5 @@ export function markQuiz(seed: number, answers: unknown): Marked {
     return { prompt: q.prompt, chosen: valid ? q.options[pick as number] : null, right: q.options[q.answer], ok: valid && pick === q.answer, why: q.why }
   })
   const score = rows.filter((r) => r.ok).length
-  return { score, total: rows.length, passed: score >= PASS_SCORE, rows }
+  return { score, total: rows.length, passed: score >= (levelOf(level) ?? LEVELS[0]).pass, rows }
 }
