@@ -425,6 +425,48 @@ describe("money: a line is paid only up to what came in, and the lines together 
     }
   })
 
+  // Third look, 30 Dec 2026: what is owing now that a balance can go to $0.
+  const twice = (amount: number, ed: Record<string, unknown>, balance = amount) => [inv({ number: "TARTE-2026-00901", threadId: "t1", amount }, ed), inv({ number: "TARTE-2026-00902", threadId: "t1", kind: "balance", amount: balance }, ed)]
+  const owing = (w: World) => (w.invoices ?? []).filter((l) => l.status !== "paid").reduce((s, l) => s + l.amount - l.paidAmount, 0)
+  const unpaid = (amount: number) => line({ id: "i2", kind: "balance", number: "TARTE-2026-00902", amount, paidAmount: 0, status: "outstanding" })
+
+  test("guests drop below the deposit paid, then go up again: the balance goes to nothing and comes back", () => {
+    let w: World = { functions: [pf({ id: "f1", threads: ["t1"] })], invoices: [line({ id: "i1" }), unpaid(890)] }
+    for (const [guests, owed] of [[8, 0], [20, 890], [8, 0], [30, 1780]]) {
+      w = { ...w, inbox: twice(guests * 89, { guests, customer_confirmed: true, amount_paid: 890 }) }
+      w = applied(w, scan(w))
+      const row = w.invoices!.find((l) => l.id === "i2")!
+      assert.deepEqual([row.amount, row.status, invoiceState({ ...row, due: "" }, TODAY)], [owed, "outstanding", owed ? "outstanding" : "nothing"], `${guests} guests`)
+      assert.deepEqual(scan(w).invoicePatches, [], `${guests} guests: a second scan changes nothing`)
+    }
+  })
+
+  test("a deposit typed by a person with no number yet: the scans settle, they do not go back and forth", () => {
+    let w: World = { inbox: twice(1157, { amount_paid: 578.5 }), functions: [pf({ id: "f1", threads: ["t1"] })], invoices: [line({ id: "i1", source: "georgia", number: "", amount: 578, paidAmount: 0 }), unpaid(578.5)] }
+    for (let k = 0; k < 2; k++) w = applied(w, scan(w))
+    assert.deepEqual([scan(w).invoicePatches, owing(w)], [[], 578.5])
+  })
+
+  test("a deposit typed at the invoice's whole total and marked paid: the balance not paid yet is still owing", () => {
+    for (const source of ["manual", "georgia"])
+      for (const amount of [1780, 1000])
+        for (const was of [[], [unpaid(890)]]) {
+          const w: World = { inbox: twice(1780, { customer_confirmed: true, amount_paid: 890 }), functions: [pf({ id: "f1", threads: ["t1"] })], invoices: [line({ id: "i1", source, manual: ["amount", "status"], amount, paidAmount: 0 }), ...was] }
+          const left = owing(applied(w, scan(w)))
+          assert.ok(left >= 890, `${source} deposit of $${amount}, ${was.length ? "balance line there" : "no balance line yet"}: $${left} owing, $890 owed`)
+        }
+  })
+
+  test("the package is on the deposit invoice but the balance invoice was not made again: the package less the money in is owing", () => {
+    const [dep, bal] = twice(1780, { flat_deposit_amount: 500, customer_confirmed: true, amount_paid: 500 }, 500)
+    const w: World = { inbox: [dep, { ...bal, editable: { ...bal.editable, ...save } }], functions: [pf({ id: "f1", threads: ["t1"] })], invoices: [line({ id: "i1", amount: 500, paidAmount: 500 }), unpaid(500)] }
+    assert.equal(owing(applied(w, scan(w))), 1280)
+    // The package on an invoice of its own, the save-the-date and its old balance left as they were.
+    const own: World = { ...w, inbox: [{ ...dep, amount: 500, editable: { ...dep.editable, ...save } }, { ...bal, number: "TARTE-2026-00903", id: bal.id + 5, kind: "standard", amount: 1780, editable: { ...dep.editable, flat_deposit_amount: null } }, { ...bal, editable: { ...bal.editable, ...save } }] }
+    const settled = applied(own, scan(own))
+    assert.deepEqual([owing(settled), scan(settled).invoicePatches], [1280, []])
+  })
+
   test("a line a person set stands, and its money is not given to another line", () => {
     const inbox = [inv({ number: "TARTE-2026-00901", threadId: "t1" }, { customer_confirmed: true, amount_paid: 890 }), inv({ number: "TARTE-2026-00902", threadId: "t1", kind: "balance" }, { customer_confirmed: true, amount_paid: 890 })]
     const go = (p: Partial<PlanInvoice>) => scan({ inbox, functions: [pf({ id: "f1", threads: ["t1"] })], invoices: [line({ id: "i1", ...p }), line({ id: "i2", kind: "balance", number: "TARTE-2026-00902", paidAmount: 0, status: "outstanding" })] }).invoicePatches

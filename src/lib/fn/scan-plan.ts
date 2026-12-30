@@ -161,8 +161,10 @@ export function rowFromInbox(b: InboxBooking, inv: InboxInvoiceRow, deposits?: n
     // (or less the deposit asked for, before any money is seen). A balance invoice for a save-the-date
     // totals only the save-the-date itself, so nothing is owing until the package is invoiced.
     const less = deposits ?? b.deposit
-    const amount = Math.max(0, Math.round((inv.amount - less) * 100) / 100)
-    const byMoney = b.paid > 0 && inv.amount > 0 && b.paid >= inv.amount - 0.005
+    // One made for the save-the-date and not made again since the package went on the deposit invoice: that total counts.
+    const total = depositAsk(inv).saveTheDate && b.total > inv.amount ? b.total : inv.amount
+    const amount = Math.max(0, Math.round((total - less) * 100) / 100)
+    const byMoney = b.paid > 0 && total > 0 && b.paid >= total - 0.005
     const paid = amount > 0 && (byMoney || state === "paid")
     return {
       kind,
@@ -171,7 +173,7 @@ export function rowFromInbox(b: InboxBooking, inv: InboxInvoiceRow, deposits?: n
       paidAmount: Math.max(0, Math.round((b.paid - less) * 100) / 100),
       status: paid ? "paid" : "outstanding",
       paidHow: paid ? (byMoney ? "Xero bank feed or verified payment (inbox)" : `the inbox marked ${b.mainRef} paid`) : "",
-      label: inv.amount > 0 && amount <= 0 ? (b.saveTheDate ? "No balance until the package is invoiced" : "Covered by the deposit") : `Balance (${money(inv.amount)} less deposit)${inv.sentSeen ? "" : ", not seen sent yet"}`,
+      label: inv.amount > 0 && amount <= 0 ? (b.saveTheDate ? "No balance until the package is invoiced" : "Covered by the deposit") : `Balance (${money(total)} less deposit)${inv.sentSeen ? "" : ", not seen sent yet"}`,
     }
   }
   const amount = own.saveTheDate ? inv.amount : own.amount
@@ -263,8 +265,9 @@ export function moneyLines(b: InboxBooking, rows: readonly PlanInvoice[], addNew
     if (row && (row.source !== "scan" || manual.includes("status"))) {
       pool = Math.max(0, cents(pool - (row.status === "paid" ? (row.paidAmount > 0 ? row.paidAmount : row.amount) : Math.min(pool, row.amount))))
       if (kind !== "balance" && row.status !== "paid" && marks > 0) marks--
-      // The balance is the total less this line, so the two always add up to the total.
-      if (kind === "deposit" && inv?.number === b.mainRef && row.amount > 0) main = row.amount
+      // The balance is the total less this line, so the two add up to the total. Never less than the deposit
+      // asked for or the money in: a line typed at the whole total must not hide a balance still owing.
+      if (kind === "deposit" && inv?.number === b.mainRef && row.amount > 0) main = Math.min(row.amount, Math.max(b.deposit, b.paid))
       continue
     }
     // A line the scan made whose invoice is no longer there keeps its amount, but is held to the money like the rest.

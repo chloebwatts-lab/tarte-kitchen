@@ -568,7 +568,7 @@ export async function getInvoicesPage() {
   return {
     me,
     today,
-    invoices: invoices.map((i) => (i.status !== "paid" && says.has(i.functionId) ? { ...i, state: "says_paid" as const } : i)),
+    invoices: invoices.map((i) => (i.status !== "paid" && i.state !== "nothing" && says.has(i.functionId) ? { ...i, state: "says_paid" as const } : i)),
     noInvoice,
   }
 }
