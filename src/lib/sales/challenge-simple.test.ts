@@ -195,4 +195,37 @@ test("sellerOrders: a person's orders read like the bill, with what counted and 
   assert.equal(sam[0].time, "10:05 am")
   // Nobody's id: nothing.
   assert.deepEqual(sellerOrders(trace, "nobody"), [])
+  // The bill total passes through, and whole quantities carry no part.
+  assert.deepEqual(sam.map((o) => o.total), [60, 36, 40])
+  assert.ok(sam.every((o) => o.lines.every((l) => l.part === null)))
+})
+
+test("sellerOrders: a split dish shows the part the till sent, and the count does not move", async () => {
+  const { computeUpsell, DEFAULT_GROUPS } = await import("./upsell")
+  const { sellerOrders } = await import("./challenge-simple")
+  const money = (d: number) => ({ amount: Math.round(d * 100), currency: "AUD" })
+  const CAT: Record<string, string> = { eggs: "Restaurant Food", fries: "Restaurant Food" }
+  const orders = [
+    // A table split two ways: half a dish and half its add-on on this bill, plus a line with no quantity.
+    { id: "s1", state: "COMPLETED", created_at: "2027-01-01T00:05:00Z", ticket_name: "Table 7", created_by_team_member_id: "sam", source: { name: "Point of Sale" }, total_money: money(26.45), line_items: [
+      { name: "Eggs Your Way", quantity: "0.5", catalog_object_id: "eggs", total_money: money(16.45), modifiers: [{ name: "Avo", quantity: "1", base_price_money: money(6), total_price_money: money(3) }] },
+      { name: "Fries.", quantity: "2", catalog_object_id: "fries", total_money: money(20) },
+      { name: "Fries.", catalog_object_id: "fries", total_money: money(10) },
+    ] },
+  ]
+  const run = (trace?: import("./upsell").OrderTrace[]) =>
+    computeUpsell(orders as never, [] as never, (id) => (id ? CAT[id] : undefined), () => "Sam Example", DEFAULT_GROUPS, trace)
+  const trace: import("./upsell").OrderTrace[] = []
+  assert.deepEqual(run(trace), run())
+  assert.equal(trace[0].total, 26.45)
+  assert.deepEqual(trace[0].lines.map((l) => ["part" in l, l.part]), [[true, 0.5], [false, undefined], [false, undefined]])
+  const [bill] = sellerOrders(trace, "sam")
+  assert.equal(bill.total, 26.45)
+  assert.deepEqual(bill.lines.map((l) => [l.name, l.part, l.addOn]), [
+    ["Eggs Your Way", 0.5, false],
+    ["Avo", null, true],
+    ["Fries", null, false],
+    ["Fries", null, false],
+  ])
+  assert.equal(bill.lines.reduce((n, l) => n + l.counted, 0), bill.units)
 })

@@ -152,7 +152,7 @@ export interface UnassignedModifier { name: string; units: number; sales: number
  * the board (1 Jan 2027: a seller's bills showed sides her row did not).
  * `why` is set on anything that looks like a side but was not counted.
  */
-export interface TraceLine { name: string; qty: number; counted: number; why?: string }
+export interface TraceLine { name: string; qty: number; counted: number; why?: string; /** The quantity as the till sent it, when it is not a whole number. */ part?: number }
 export interface OrderTrace {
   orderId: string
   ticket: string | null
@@ -170,6 +170,8 @@ export interface OrderTrace {
   /** False when nothing on the order is in a food category: none of it counts. */
   eligible: boolean
   units: number
+  /** The bill total inc GST, to match a printed bill. */
+  total: number
   /** Dishes with their paid add-ons indented under them, in till order. */
   lines: Array<TraceLine & { addOns: TraceLine[] }>
 }
@@ -251,7 +253,7 @@ export function computeUpsell(
         channel, staffId, staffName,
         payerId: pay?.teamMemberId && pay.teamMemberId !== staffId ? pay.teamMemberId : null,
         payerName: pay?.teamMemberId && pay.teamMemberId !== staffId ? (nameOf(pay.teamMemberId) ?? "Team member") : null,
-        device: pay?.device ?? null, eligible, units: 0, lines: [],
+        device: pay?.device ?? null, eligible, units: 0, total: cents(o.total_money).toNumber(), lines: [],
       } : null
       if (tr) {
         trace!.push(tr)
@@ -280,7 +282,8 @@ export function computeUpsell(
           sales += cents(li.total_money).toNumber()
           if (qty > 0) note(li.name, qty)
         }
-        const tl = tr ? { name: mergeItemName(li.name) || "Item", qty, counted: isItem ? qty : 0, addOns: [] as TraceLine[] } : null
+        const rawQty = parseFloat(li.quantity ?? "1")
+        const tl = tr ? { name: mergeItemName(li.name) || "Item", qty, counted: isItem ? qty : 0, addOns: [] as TraceLine[], ...(Number.isFinite(rawQty) && !Number.isInteger(rawQty) ? { part: rawQty } : {}) } : null
         if (tr && tl) tr.lines.push(tl)
         // A paid topping on a side ("Fries" + truffle salt) is still one side.
         const onDish = s.sides && isFoodCategory(lineCats[i]) && !isSidesCategory(lineCats[i])

@@ -126,11 +126,13 @@ export interface SellerOrder {
   time: string
   open: boolean
   units: number
+  /** Bill total inc GST. */
+  total: number
   /** Set when this person rang or took payment for it but the sides count for someone else. */
   countedFor: string | null
   /** Set when none of the order counts. */
   note: string | null
-  lines: Array<{ name: string; qty: number; counted: number; why: string | null; addOn: boolean }>
+  lines: Array<{ name: string; qty: number; counted: number; why: string | null; addOn: boolean; part: number | null }>
 }
 
 const clock = (iso: string | null) =>
@@ -149,8 +151,8 @@ export function sellerOrders(trace: OrderTrace[], teamMemberId: string): SellerO
     .map((t) => {
       const mine = t.staffId === teamMemberId
       const lines = t.lines.flatMap((l) => [
-        { name: l.name, qty: l.qty, counted: l.counted, why: l.why ?? null, addOn: false },
-        ...l.addOns.map((a) => ({ name: a.name, qty: a.qty, counted: a.counted, why: a.why ?? null, addOn: true })),
+        { name: l.name, qty: l.qty, counted: l.counted, why: l.why ?? null, addOn: false, part: l.part ?? null },
+        ...l.addOns.map((a) => ({ name: a.name, qty: a.qty, counted: a.counted, why: a.why ?? null, addOn: true, part: null })),
       ])
       return {
         id: t.orderId,
@@ -158,6 +160,7 @@ export function sellerOrders(trace: OrderTrace[], teamMemberId: string): SellerO
         time: clock(t.createdAt),
         open: t.open,
         units: mine ? t.units : 0,
+        total: t.total,
         countedFor: mine ? null : t.staffId === ONLINE_ID ? "the team (online order)" : t.staffName,
         note: t.eligible ? null : "No food dish on this order, so nothing on it counts",
         lines,

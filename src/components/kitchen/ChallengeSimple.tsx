@@ -130,14 +130,14 @@ export function ChallengeSimple({ initial }: { initial: SimpleChallengeData }) {
                             orders.rows.map((o) => (
                               <div key={o.id}>
                                 <div className="flex justify-between gap-3 font-semibold text-[var(--tk-charcoal)]">
-                                  <span className="min-w-0 truncate">{o.time} · {o.label}{o.open ? " · open" : ""}</span>
+                                  <span className="min-w-0 truncate">{o.time} · {o.label} · ${o.total.toFixed(2)}{o.open ? " · open" : ""}</span>
                                   <span className="shrink-0 tabular-nums">{o.countedFor ? "0" : o.units}</span>
                                 </div>
                                 {o.countedFor && <div className="text-[13px] font-semibold text-[#9a5b13]">Counted for {o.countedFor}, who opened it</div>}
                                 {o.note && <div className="text-[13px] font-semibold text-[#9a5b13]">{o.note}</div>}
                                 {o.lines.map((l, i) => (
                                   <div key={i} className={`flex justify-between gap-3 text-[14px] ${l.counted > 0 ? "text-[var(--tk-charcoal)]" : "text-[var(--tk-ink-mute)]"}`}>
-                                    <span className={`min-w-0 ${l.addOn ? "pl-4" : ""}`}>{l.qty > 1 ? `${l.qty} x ` : ""}{l.name}{l.counted === 0 && l.why && !o.note ? ` · not counted: ${l.why}` : ""}</span>
+                                    <span className={`min-w-0 ${l.addOn ? "pl-4" : ""}`}>{l.part !== null ? `${l.part} x ` : l.qty > 1 ? `${l.qty} x ` : ""}{l.name}{l.counted === 0 && l.why && !o.note ? ` · not counted: ${l.why}` : ""}</span>
                                     <span className="shrink-0 tabular-nums">{l.counted > 0 ? l.counted : ""}</span>
                                   </div>
                                 ))}
