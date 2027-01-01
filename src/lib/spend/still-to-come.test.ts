@@ -164,3 +164,24 @@ test("Christmas week 2026: Monday's usual is still to come on Tuesday, once, and
   const pixelMon = usualStillToCome({ history: BURLEIGH, weeks: ALL_WEEKS, scale: 1, todayIdx: TUE, invoiced: new Map([["Pixel Bread", new Set([MON])]]), holidays })!
   assert.equal(row(pixelMon, "Pixel Bread")!.amount, 290)
 })
+
+test("New Year's week 2027: Friday's usual comes with Thursday's, and is not still to come again on the Saturday", () => {
+  const THU = 1, SAT = 3
+  const holidays = weekHolidays("2026-12-30")
+  const history = [...BURLEIGH, ...weekly("Bidfood", THU, 1100), ...weekly("Bidfood", SAT, 900)]
+  const at = (todayIdx: number, invoiced: Map<string, Set<number>> = none) =>
+    usualStillToCome({ history, weeks: ALL_WEEKS, scale: 1, todayIdx, invoiced, holidays })!
+  const bidfood = (r: ReturnType<typeof at>) => r.rows.find((x) => x.supplier === "Bidfood")!
+  // Thursday morning, nothing in: Thursday 1,100 + Friday 2,200 on the Thursday, nothing on the holiday
+  assert.deepEqual(bidfood(at(THU)).byDay, [0, 3300, 0, 900, 0, 1800, 350])
+  // Thursday's invoice is in (it carried Friday's): only Saturday, Monday and Tuesday are left.
+  // Before 1 Jan 2027 Friday's 2,200 was added to the Saturday as well.
+  const thuIn = at(THU, new Map([["Bidfood", new Set([THU])]]))
+  assert.deepEqual(bidfood(thuIn).byDay, [0, 0, 0, 900, 0, 1800, 350])
+  assert.equal(bidfood(thuIn).amount, 3050)
+  // the holiday itself and the Saturday: the same as a week with no holiday, Friday is never added back
+  const plain = (todayIdx: number) => usualStillToCome({ history, weeks: ALL_WEEKS, scale: 1, todayIdx, invoiced: none })!
+  assert.equal(at(FRI).total, plain(SAT).total)
+  assert.equal(at(SAT).total, plain(SAT).total)
+  assert.deepEqual(bidfood(at(SAT)).byDay, [0, 0, 0, 900, 0, 1800, 350])
+})

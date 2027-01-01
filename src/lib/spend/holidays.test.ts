@@ -173,3 +173,57 @@ test("Christmas week with no roster from Shifts: the weekday share still counts 
   // flat history: Sun to Tue are 3/7 of the $42,000 forecast, Friday is not forecast again
   assert.equal(b.projectedRevenueExGst, 38000)
 })
+
+// ---------------------------------------------------------------------------
+// The rule since 1 Jan 2027 (test guard): every holiday, single or a run, is
+// stocked on the open day before; only when that day is a Sunday does it come
+// the next open day. Made-up holidays in the week of Wed 9 Jun 2027.
+
+test("a single holiday on each weekday: the day before, except Monday (Sunday before, so Tuesday) and the week's first day", () => {
+  const one = (ymd: string) => landing("2027-06-09", [ymd])
+  assert.deepEqual(one("2027-06-10"), { [THU]: WED })
+  assert.deepEqual(one("2027-06-11"), { [FRI]: THU })
+  // not the Sunday after
+  assert.deepEqual(one("2027-06-12"), { [SAT]: FRI })
+  assert.deepEqual(one("2027-06-13"), { [SUN]: SAT })
+  // the Sunday before is not a delivery day
+  assert.deepEqual(one("2027-06-14"), { [MON]: TUE })
+  assert.deepEqual(one("2027-06-15"), { [TUE]: MON })
+  // Wednesday: the Tuesday before is last week, so Thursday
+  assert.deepEqual(one("2027-06-09"), { [WED]: THU })
+})
+
+test("runs: Sunday and Monday are stocked on the Saturday; Monday and Tuesday have only the Sunday left in the week", () => {
+  assert.deepEqual(landing("2027-06-09", ["2027-06-13", "2027-06-14"]), { [SUN]: SAT, [MON]: SAT })
+  // the Sunday before is skipped for the day after, but that is next week's Wednesday
+  assert.deepEqual(landing("2027-06-09", ["2027-06-14", "2027-06-15"]), { [MON]: SUN, [TUE]: SUN })
+})
+
+test("a holiday listed twice, or one in another week, changes nothing", () => {
+  const h = weekHolidays("2027-06-09", ["2027-06-11", "2027-06-11", "2027-06-02", "2027-06-16"])
+  assert.deepEqual([...h.days], [FRI])
+  assert.deepEqual(Object.fromEntries(h.landing), { [FRI]: THU })
+})
+
+test("every week of the real list to the end of 2027: a holiday lands in the week, never on a holiday, and the usual week still adds up", () => {
+  const usual = [1000, 500, 2000, 800, 356, 1800, 350]
+  const total = usual.reduce((a, b) => a + b, 0)
+  for (let t = Date.UTC(2026, 11, 23); t <= Date.UTC(2027, 11, 29); t += 7 * 24 * 60 * 60 * 1000) {
+    const week = new Date(t).toISOString().slice(0, 10)
+    const h = weekHolidays(week)
+    for (const d of h.days) {
+      const land = h.landing.get(d)
+      assert.ok(land != null && land >= 0 && land <= 6, `${week} day ${d} has nowhere to land`)
+      assert.ok(!h.days.has(land), `${week} day ${d} lands on a holiday`)
+    }
+    const out = onHolidays(usual, h)
+    assert.equal(out.reduce((a, b) => a + b, 0), total, week)
+    for (const d of h.days) assert.equal(out[d], 0, week)
+  }
+})
+
+test("New Year's week 2027: Friday's usual is on the Thursday, once, and nothing is added to the Saturday", () => {
+  const h = weekHolidays("2026-12-30")
+  // Bidfood-shaped: Thu 1,118, Fri 1,942, Sat 900
+  assert.deepEqual(onHolidays([0, 1118, 1942, 900, 0, 1800, 350], h), [0, 3060, 0, 900, 0, 1800, 350])
+})
