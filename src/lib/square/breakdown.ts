@@ -5,7 +5,7 @@
  * No I/O here; fetch + caching live in live.ts and the sync.
  */
 import Decimal from "decimal.js"
-import { cents, mergeItemName, isPaidOrder, returnOnlyAmount, type SquareOrder, type SquarePayment } from "./client"
+import { cents, mergeItemName, isPaidOrder, returnOnlyAmount, lineQuantity, modifierUnits, wholeUnits, type SquareOrder, type SquarePayment } from "./client"
 
 export type Channel = "CAFE" | "RESTAURANT" | "ONLINE" | "OTHER"
 
@@ -273,7 +273,7 @@ export function computeDayBreakdown(
       const info = catalog(li.catalog_object_id)
       const groupName = reportingGroup(info?.reportingCategory)
       const itemName = mergeItemName(li.name) || info?.itemName || "Item"
-      const qty = Math.round(parseFloat(li.quantity ?? "1")) || 0
+      const qty = lineQuantity(li.quantity)
       let lineSales = cents(li.total_money)
       // Paid sides (modifiers on the "Food Sides" list with a price) are
       // their own group, taken off the dish so they are not counted twice.
@@ -284,7 +284,7 @@ export function computeDayBreakdown(
         if (!SIDES_MODIFIER_LIST.test(modifierListOf(m.catalog_object_id) ?? "")) continue
         const unit = cents(m.base_price_money)
         if (unit.lte(0)) continue
-        const units = (Math.round(parseFloat(m.quantity ?? "1")) || 1) * qty
+        const units = modifierUnits(m, qty)
         const value = Decimal.min(unit.times(units), lineSales.minus(movedToSides))
         if (value.lte(0)) continue
         const sideName = mergeItemName(m.name) || "Side"
@@ -325,8 +325,8 @@ export function computeDayBreakdown(
   const staffRows = [...staff.values()].map((s) => ({ ...s, sales: r2(s.sales), avgSale: s.orders ? r2(s.sales / s.orders) : 0 })).sort((a, b) => b.sales - a.sales)
   const groupRows: GroupRow[] = [...groups.entries()]
     .map(([name, g]) => ({
-      name, sales: r2(g.sales.toNumber()), qty: g.qty,
-      topItems: [...g.items.entries()].map(([n, v]) => ({ name: n, qty: v.qty, sales: r2(v.sales.toNumber()) })).sort((a, b) => b.sales - a.sales).slice(0, 10),
+      name, sales: r2(g.sales.toNumber()), qty: wholeUnits(g.qty),
+      topItems: [...g.items.entries()].map(([n, v]) => ({ name: n, qty: wholeUnits(v.qty), sales: r2(v.sales.toNumber()) })).sort((a, b) => b.sales - a.sales).slice(0, 10),
       ...(g.fromDishes.gt(0) ? { countedUnderSides: r2(g.fromDishes.toNumber()) } : {}),
     }))
     .sort((a, b) => b.sales - a.sales)

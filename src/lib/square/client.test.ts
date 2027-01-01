@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import Decimal from "decimal.js"
-import { aestDateOf, aestDayRange, aggregateOrders, aggregatePayments, cleanItemName, feeRatePct, isBoppleOrder, isPaidOrder, mergeDayOrders, returnOnlyAmount, type SquareOrder, type SquarePayment } from "./client"
+import { aestDateOf, aestDayRange, aggregateOrders, aggregatePayments, cleanItemName, feeRatePct, isBoppleOrder, isPaidOrder, lineQuantity, mergeDayOrders, modifierUnits, returnOnlyAmount, wholeUnits, type SquareOrder, type SquarePayment } from "./client"
 import { aestDates } from "./sync"
 
 test("aestDayRange: Brisbane midnight to midnight in UTC, no daylight saving", () => {
@@ -198,4 +198,76 @@ test("mergeDayOrders: a Bopple order counts on the day it was placed, whenever i
 
   // Without the extra search (old callers) nothing is counted twice.
   assert.deepEqual(mergeDayOrders("2026-11-04", [same, same], [], []).sales.map((o) => o.id), ["same"])
+})
+
+// ─── Split bills: part quantities ───────────────────────────────────────────
+
+const aud = (d: number) => ({ amount: Math.round(d * 100), currency: "AUD" })
+
+test("lineQuantity: whole and part quantities as sent; missing is 1; zero, negative, blank and junk are 0", () => {
+  assert.equal(lineQuantity("1"), 1)
+  assert.equal(lineQuantity("3"), 3)
+  assert.equal(lineQuantity("0.5"), 0.5)
+  assert.equal(lineQuantity("0.333"), 0.333)
+  assert.equal(lineQuantity(undefined), 1)
+  assert.equal(lineQuantity("0"), 0)
+  assert.equal(lineQuantity("-1"), 0)
+  assert.equal(lineQuantity(""), 0)
+  assert.equal(lineQuantity("abc"), 0)
+  assert.equal(lineQuantity("Infinity"), 0)
+})
+
+test("modifierUnits, whole bills: the money and quantity x line quantity agree, so nothing changes", () => {
+  // Three hotcakes, two bacon each at $6: Square's total is $36
+  assert.equal(modifierUnits({ quantity: "2", base_price_money: aud(6), total_price_money: aud(36) }, 3), 6)
+  // No total on the add-on: its own quantity times the line's
+  assert.equal(modifierUnits({ quantity: "2", base_price_money: aud(6) }, 3), 6)
+  // Total of zero (comped) or a free add-on: same fallback
+  assert.equal(modifierUnits({ quantity: "1", base_price_money: aud(6), total_price_money: aud(0) }, 2), 2)
+  assert.equal(modifierUnits({ quantity: "1", base_price_money: aud(0), total_price_money: aud(0) }, 2), 2)
+  assert.equal(modifierUnits({ quantity: "1", total_price_money: aud(6) }, 2), 2)
+  // Missing, zero or junk add-on quantity counts as one per dish, as it always did
+  assert.equal(modifierUnits({}, 2), 2)
+  assert.equal(modifierUnits({ quantity: "0" }, 2), 2)
+  assert.equal(modifierUnits({ quantity: "abc" }, 1), 1)
+  // A line of nothing has no add-ons
+  assert.equal(modifierUnits({ quantity: "1", base_price_money: aud(6) }, 0), 0)
+})
+
+test("modifierUnits, split bills: each payer's copy carries its share, from the money or from the part quantity", () => {
+  // Two payers: $6.50 bacon shows as $3.25 on each copy
+  assert.equal(modifierUnits({ quantity: "1", base_price_money: aud(6.5), total_price_money: aud(3.25) }, 0.5), 0.5)
+  // Three payers: $6 avo shows as $2 on each copy; three copies make one
+  const third = modifierUnits({ quantity: "1", base_price_money: aud(6), total_price_money: aud(2) }, 0.333)
+  assert.equal(wholeUnits(third * 3), 1)
+  // Free add-on on a half: half
+  assert.equal(modifierUnits({ quantity: "1", base_price_money: aud(0) }, 0.5), 0.5)
+  // Add-on quantity already in parts on a part line: not halved twice
+  assert.equal(modifierUnits({ quantity: "0.5" }, 0.5), 0.5)
+  // Two of an add-on on a dish split three ways
+  assert.equal(wholeUnits(modifierUnits({ quantity: "2" }, 0.333) * 3), 2)
+})
+
+test("wholeUnits: parts add up to the whole; halves go up; float dust does not tip a count", () => {
+  assert.equal(wholeUnits(0.5 + 0.5), 1)
+  assert.equal(wholeUnits(0.333 + 0.333 + 0.333), 1)
+  assert.equal(wholeUnits(0.25 * 4), 1)
+  assert.equal(wholeUnits(0.143 * 7), 1)
+  assert.equal(wholeUnits(0.1 + 0.2 + 0.2), 1) // 0.5000000000000001 and 0.49999999999999994 both land on 1
+  assert.equal(wholeUnits(0.2 + 0.2 + 0.1), 1)
+  assert.equal(wholeUnits(0.333), 0)
+  assert.equal(wholeUnits(0), 0)
+  assert.equal(wholeUnits(4), 4)
+  assert.equal(wholeUnits(2.5), 3)
+})
+
+test("aggregateOrders: a bill split two or three ways counts each item once", async () => {
+  const { aggregateOrders } = await import("./client")
+  const m = (d: number) => ({ amount: Math.round(d * 100), currency: "AUD" })
+  const part = (id: string, q: string, total: number) => ({ id, state: "COMPLETED", total_money: m(total), line_items: [{ name: "Eggs Your Way.", quantity: q, total_money: m(total) }] })
+  const whole = { id: "w", state: "COMPLETED", total_money: m(52), line_items: [{ name: "Eggs Your Way.", quantity: "2", total_money: m(52) }] }
+  const agg = aggregateOrders([part("a", "0.5", 13), part("b", "0.5", 13), part("c", "0.333", 8.67), part("d", "0.333", 8.67), part("e", "0.333", 8.66), whole] as never)
+  const eggs = agg.items.find((i) => i.name === "Eggs Your Way")!
+  assert.equal(eggs.qty, 4)
+  assert.equal(eggs.revenue.toNumber(), 104)
 })

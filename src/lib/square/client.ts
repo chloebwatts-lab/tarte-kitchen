@@ -435,6 +435,38 @@ export async function listPayments(
 
 // ─── Pure aggregation ───────────────────────────────────────────────────────
 
+/**
+ * How many of a line were sold, as the till sent it. A bill split evenly
+ * between payers comes through as one order per payer, each holding every
+ * item at a part quantity ("0.5" for two payers, "0.333" for three), so a
+ * quantity is never rounded line by line: two halves rounded up counted
+ * everything twice and three thirds rounded down counted nothing (Beach
+ * House, 31 Dec 2026). Add the parts up and round the total.
+ */
+export function lineQuantity(quantity: string | undefined): number {
+  const n = parseFloat(quantity ?? "1")
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+
+/**
+ * How many of an add-on were sold on a line of `lineQty`. Square's total for
+ * the add-on already carries the line's quantity (and so a split bill's
+ * share), so it is read from the money when there is a price; a free add-on
+ * falls back to its own quantity times the line's.
+ */
+export function modifierUnits(m: { quantity?: string; base_price_money?: Money; total_price_money?: Money }, lineQty: number): number {
+  const base = m.base_price_money?.amount ?? 0
+  const total = m.total_price_money?.amount ?? 0
+  if (base > 0 && total > 0) return total / base
+  const q = parseFloat(m.quantity ?? "1")
+  const own = Number.isFinite(q) && q > 0 ? q : 1
+  // Both in parts: the add-on's quantity is already its share of the split.
+  return Number.isInteger(lineQty) || Number.isInteger(own) ? own * lineQty : own
+}
+
+/** A count built from part quantities, as a whole number. */
+export const wholeUnits = (n: number) => Math.round(n + 1e-6)
+
 export function cents(m: Money | undefined): Decimal {
   return new Decimal(m?.amount ?? 0).div(100)
 }
@@ -518,7 +550,7 @@ export function aggregateOrders(orders: SquareOrder[]): OrderAggregate {
       if (li.item_type && li.item_type !== "ITEM") continue // custom amounts, gift cards
       const name = cleanItemName(li.name)
       if (!name) continue
-      const qty = Math.round(parseFloat(li.quantity ?? "1")) || 0
+      const qty = lineQuantity(li.quantity)
       const row = byName.get(name) ?? {
         name,
         catalogObjectId: li.catalog_object_id ?? null,
@@ -532,7 +564,8 @@ export function aggregateOrders(orders: SquareOrder[]): OrderAggregate {
     }
   }
 
-  const items = Array.from(byName.values()).sort((a, b) => b.revenue.comparedTo(a.revenue))
+  // Split bills come as part quantities: added up above, made whole here.
+  const items = Array.from(byName.values()).map((r) => ({ ...r, qty: wholeUnits(r.qty) })).sort((a, b) => b.revenue.comparedTo(a.revenue))
   return { items, orderCount, totalIncGst, totalTax, totalDiscount, returnsIncGst, tipsIncGst }
 }
 

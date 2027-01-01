@@ -608,3 +608,78 @@ test("computeDayBreakdown: a refund bigger than the day's sales goes negative ra
   assert.equal(b.registers.find((r) => r.name === "Register 1 - Cafe")?.sales, 26.9)
   assert.equal(b.unmatchedPayments, 0)
 })
+
+// ─── Split bills ────────────────────────────────────────────────────────────
+
+test("computeDayBreakdown: a bill split two ways moves the side's dollars once in total, counts each item once, and groups still add up to the lines", () => {
+  // One table: Eggs Your Way $26.90 + bacon $6.50 (Food Sides), and a $5.50 flat white. Two payers, $19.45 each.
+  const half = (id: string): SquareOrder & Record<string, unknown> => ({
+    id, state: "COMPLETED", closed_at: "2026-12-31T00:05:00Z", total_money: money(19.45), total_tip_money: money(0),
+    line_items: [
+      { name: "Eggs Your Way", quantity: "0.5", total_money: money(16.7), catalog_object_id: "v-eggs",
+        modifiers: [
+          { catalog_object_id: "m-bacon", name: "Bacon", quantity: "1", base_price_money: money(6.5), total_price_money: money(3.25) },
+          { catalog_object_id: "m-gf", name: "Gluten free", quantity: "1", base_price_money: money(0) },
+        ] },
+      { name: "Flat White - R", quantity: "0.5", total_money: money(2.75), catalog_object_id: "v-fw" },
+    ],
+  })
+  const catalog = (id?: string) => ({ "v-eggs": { reportingCategory: "Restaurant Food" }, "v-fw": { reportingCategory: "Restaurant Coffee & Tea" } } as Record<string, { reportingCategory: string }>)[id ?? ""]
+  const modList = () => "Food Sides"
+  const split = computeDayBreakdown("2026-12-31", [half("h1"), half("h2")], [], catalog, () => undefined, null, modList)
+  const g = (b: typeof split, name: string) => b.groups.find((x) => x.name === name)
+  assert.equal(g(split, "Sides")?.sales, 6.5); assert.equal(g(split, "Sides")?.qty, 1)
+  assert.deepEqual(g(split, "Sides")?.topItems, [{ name: "Bacon", qty: 1, sales: 6.5 }])
+  assert.equal(g(split, "Restaurant Food")?.sales, 26.9); assert.equal(g(split, "Restaurant Food")?.qty, 1)
+  assert.equal(g(split, "Restaurant Food")?.countedUnderSides, 6.5)
+  assert.deepEqual(g(split, "Restaurant Food")?.topItems, [{ name: "Eggs Your Way", qty: 1, sales: 26.9 }])
+  assert.deepEqual(g(split, "Coffee & Tea")?.topItems, [{ name: "Flat White", qty: 1, sales: 5.5 }])
+  assert.equal(Math.round(split.groups.reduce((n, x) => n + x.sales, 0) * 100) / 100, 38.9)
+  assert.equal(split.paidIncGst, 38.9); assert.equal(split.paidOrders, 2)
+
+  // The same table paid on one bill gives the same groups.
+  const whole: SquareOrder & Record<string, unknown> = {
+    id: "w1", state: "COMPLETED", closed_at: "2026-12-31T00:05:00Z", total_money: money(38.9), total_tip_money: money(0),
+    line_items: [
+      { name: "Eggs Your Way", quantity: "1", total_money: money(33.4), catalog_object_id: "v-eggs",
+        modifiers: [
+          { catalog_object_id: "m-bacon", name: "Bacon", quantity: "1", base_price_money: money(6.5), total_price_money: money(6.5) },
+          { catalog_object_id: "m-gf", name: "Gluten free", quantity: "1", base_price_money: money(0) },
+        ] },
+      { name: "Flat White - R", quantity: "1", total_money: money(5.5), catalog_object_id: "v-fw" },
+    ],
+  }
+  const one = computeDayBreakdown("2026-12-31", [whole], [], catalog, () => undefined, null, modList)
+  assert.deepEqual(split.groups, one.groups)
+})
+
+test("computeDayBreakdown: a three-way split with no modifier total, and a comped split dish, still move no more than is on the lines", () => {
+  // Ricotta Hotcakes $26.90 + avo $6 (no total on the add-on), three payers: 11.00 / 10.95 / 10.95
+  const third = (id: string, lineTotal: number): SquareOrder & Record<string, unknown> => ({
+    id, state: "COMPLETED", closed_at: "2026-12-31T01:05:00Z", total_money: money(lineTotal), total_tip_money: money(0),
+    line_items: [{ name: "Ricotta Hotcakes", quantity: "0.333", total_money: money(lineTotal), catalog_object_id: "v-hot",
+      modifiers: [{ catalog_object_id: "m-avo", name: "Avo", quantity: "1", base_price_money: money(6) }] }],
+  })
+  const cat = () => ({ reportingCategory: "Restaurant Food" })
+  const b = computeDayBreakdown("2026-12-31", [third("t1", 11), third("t2", 10.95), third("t3", 10.95)], [], cat, () => undefined, null, () => "Food Sides")
+  const sides = b.groups.find((x) => x.name === "Sides")!
+  const food = b.groups.find((x) => x.name === "Restaurant Food")!
+  assert.equal(sides.qty, 1); assert.equal(food.qty, 1)
+  // 0.333 x $6 three times is $5.99, a cent short of $6: the cent stays on the dish, nothing is lost
+  assert.ok(Math.abs(sides.sales - 6) <= 0.01)
+  assert.equal(Math.round((sides.sales + food.sales) * 100) / 100, 32.9)
+  assert.equal(b.paidIncGst, 32.9)
+
+  // Comped dish split two ways: $0 on each line, so nothing moves
+  const comped = (id: string): SquareOrder & Record<string, unknown> => ({
+    id, state: "COMPLETED", closed_at: "2026-12-31T01:05:00Z", total_money: money(2.75), total_tip_money: money(0),
+    line_items: [
+      { name: "Ricotta Hotcakes", quantity: "0.5", total_money: money(0), catalog_object_id: "v-hot",
+        modifiers: [{ catalog_object_id: "m-avo", name: "Avo", quantity: "1", base_price_money: money(6), total_price_money: money(3) }] },
+      { name: "Flat White - R", quantity: "0.5", total_money: money(2.75), catalog_object_id: "v-hot" },
+    ],
+  })
+  const c = computeDayBreakdown("2026-12-31", [comped("c1"), comped("c2")], [], cat, () => undefined, null, () => "Food Sides")
+  assert.equal(c.groups.find((x) => x.name === "Sides")?.sales ?? 0, 0)
+  assert.equal(c.groups.reduce((n, x) => n + x.sales, 0), 5.5)
+})

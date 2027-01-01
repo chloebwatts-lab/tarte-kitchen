@@ -361,3 +361,50 @@ test("trace: asking for the order list never changes the count, and the list add
   assert.deepEqual([trace[3].eligible, trace[3].units, trace[3].lines[0].addOns[0].why], [false, 0, "no food dish on this order"])
   assert.equal(trace[5].staffId, ONLINE_ID)
 })
+
+// ─── Split bills ────────────────────────────────────────────────────────────
+
+test("a bill split evenly comes as part-quantity copies: its sides count once, not once per payer", () => {
+  const half = (id: string) => order(id, "pauline", [
+    { name: "Eggs Your Way", quantity: "0.5", catalog_object_id: "eggs", total_money: money(15), modifiers: [
+      { name: "Bacon", quantity: "1", base_price_money: money(6.5), total_price_money: money(3.25) },
+    ] },
+    { name: "Fries.", quantity: "0.5", catalog_object_id: "fries", total_money: money(5) },
+  ])
+  const third = (id: string) => order(id, "baily", [
+    { name: "Eggs Your Way", quantity: "0.333", catalog_object_id: "eggs", total_money: money(10), modifiers: [
+      { name: "Avo", quantity: "1", base_price_money: money(6), total_price_money: money(2) },
+      // Free and on the list: no money to read, so its own quantity times the line's.
+      { name: "Potato Hash", quantity: "1", base_price_money: money(0) },
+    ] },
+  ])
+  const orders = [half("h1"), half("h2"), third("t1"), third("t2"), third("t3")]
+  const trace: import("./upsell").OrderTrace[] = []
+  const { rows } = computeUpsell(orders, [], cat, who, DEFAULT_GROUPS, trace)
+  const sides = (staff: string) => rows.find((r) => r.teamMemberId === staff && r.groupKey === "sides")!
+  // Two payers: one bacon and one fries, not two of each.
+  assert.equal(sides("pauline").units, 2)
+  assert.deepEqual(sides("pauline").breakdown, { Bacon: 1, Fries: 1 })
+  assert.equal(sides("pauline").sales, 16.5)
+  // Three payers: the thirds used to round down to nothing.
+  assert.equal(sides("baily").units, 2)
+  assert.deepEqual(sides("baily").breakdown, { Avo: 1, "Potato Hash": 1 })
+  // The order list shows each copy's share.
+  assert.deepEqual(trace.filter((t) => t.staffId === "pauline").map((t) => t.units), [1, 1])
+  assert.deepEqual(trace.find((t) => t.orderId === "h1")!.lines.map((l) => [l.name, l.part, l.counted, l.addOns.map((a) => a.counted)]), [
+    ["Eggs Your Way", 0.5, 0, [0.5]],
+    ["Fries", 0.5, 0.5, []],
+  ])
+})
+
+test("whole bills count exactly as before: add-on quantity times the dish quantity", () => {
+  const orders = [order("w1", "pauline", [
+    { name: "Eggs Your Way", quantity: "2", catalog_object_id: "eggs", total_money: money(60), modifiers: [
+      { name: "Bacon", quantity: "2", base_price_money: money(6.5), total_price_money: money(26) },
+      { name: "Avo", quantity: "1", base_price_money: money(6) },
+    ] },
+    { name: "Fries.", quantity: "3", catalog_object_id: "fries", total_money: money(30) },
+  ])]
+  const { rows } = computeUpsell(orders, [], cat, who, DEFAULT_GROUPS)
+  assert.deepEqual(rows.find((r) => r.groupKey === "sides")!.breakdown, { Bacon: 4, Avo: 2, Fries: 3 })
+})

@@ -22,7 +22,7 @@
  * swaps aside) or anything in a sides category, so a till with different
  * names still counts without anyone typing a list.
  */
-import { cents, cleanItemName, mergeItemName, isPaidOrder, type SquareOrder, type SquarePayment } from "@/lib/square/client"
+import { cents, cleanItemName, mergeItemName, isPaidOrder, lineQuantity, modifierUnits, wholeUnits, type SquareOrder, type SquarePayment } from "@/lib/square/client"
 import { channelForDevice, type Channel } from "@/lib/square/breakdown"
 
 export interface GroupDef {
@@ -190,6 +190,8 @@ export const matchKey = (s: string | undefined | null) =>
     .replace(/s$/, "")
     .trim()
 
+const r2 = (n: number) => Math.round(n * 100) / 100
+
 interface ModifierLike { name?: string; quantity?: string; base_price_money?: { amount?: number }; total_price_money?: { amount?: number } }
 interface LineLike { name?: string; quantity?: string; catalog_object_id?: string; item_type?: string; total_money?: { amount?: number }; modifiers?: ModifierLike[] }
 interface OrderLike extends SquareOrder { source?: { name?: string }; created_by_team_member_id?: string }
@@ -261,10 +263,10 @@ export function computeUpsell(
         if (!eligible) {
           lines.forEach((li) => {
             if (li.item_type && li.item_type !== "ITEM") return
-            const qty = Math.round(parseFloat(li.quantity ?? "1")) || 0
+            const qty = lineQuantity(li.quantity)
             tr.lines.push({
-              name: mergeItemName(li.name) || "Item", qty, counted: 0, why: s.items.has(matchKey(li.name)) ? "no food dish on this order" : undefined,
-              addOns: (li.modifiers ?? []).filter((m) => priceOf(m) > 0 || s.mods.has(matchKey(m.name))).map((m) => ({ name: mergeItemName(m.name) || "Add-on", qty: (Math.round(parseFloat(m.quantity ?? "1")) || 1) * qty, counted: 0, why: "no food dish on this order" })),
+              name: mergeItemName(li.name) || "Item", qty: r2(qty), counted: 0, why: s.items.has(matchKey(li.name)) ? "no food dish on this order" : undefined,
+              addOns: (li.modifiers ?? []).filter((m) => priceOf(m) > 0 || s.mods.has(matchKey(m.name))).map((m) => ({ name: mergeItemName(m.name) || "Add-on", qty: r2(modifierUnits(m, qty)), counted: 0, why: "no food dish on this order" })),
             })
           })
         }
@@ -275,15 +277,14 @@ export function computeUpsell(
       const note = (name: string | undefined, n: number) => { const k = mergeItemName(name) || "Other"; sold.set(k, (sold.get(k) ?? 0) + n) }
       lines.forEach((li, i) => {
         if (li.item_type && li.item_type !== "ITEM") return
-        const qty = Math.round(parseFloat(li.quantity ?? "1")) || 0
+        const qty = lineQuantity(li.quantity)
         const isItem = s.items.has(matchKey(li.name)) || (lineCats[i] && s.cats.has(lineCats[i])) || (s.sides && isSidesCategory(lineCats[i]))
         if (isItem) {
           units += qty
           sales += cents(li.total_money).toNumber()
           if (qty > 0) note(li.name, qty)
         }
-        const rawQty = parseFloat(li.quantity ?? "1")
-        const tl = tr ? { name: mergeItemName(li.name) || "Item", qty, counted: isItem ? qty : 0, addOns: [] as TraceLine[], ...(Number.isFinite(rawQty) && !Number.isInteger(rawQty) ? { part: rawQty } : {}) } : null
+        const tl = tr ? { name: mergeItemName(li.name) || "Item", qty: r2(qty), counted: isItem ? r2(qty) : 0, addOns: [] as TraceLine[], ...(Number.isInteger(qty) ? {} : { part: qty }) } : null
         if (tr && tl) tr.lines.push(tl)
         // A paid topping on a side ("Fries" + truffle salt) is still one side.
         const onDish = s.sides && isFoodCategory(lineCats[i]) && !isSidesCategory(lineCats[i])
@@ -291,19 +292,19 @@ export function computeUpsell(
           if (!s.mods.has(matchKey(m.name)) && !(onDish && paidSide(m))) {
             // A paid add-on that did not count: say why (free choices are not listed).
             if (tl && priceOf(m) > 0) tl.addOns.push({
-              name: mergeItemName(m.name) || "Add-on", qty: (Math.round(parseFloat(m.quantity ?? "1")) || 1) * qty, counted: 0,
+              name: mergeItemName(m.name) || "Add-on", qty: r2(modifierUnits(m, qty)), counted: 0,
               why: isNotASide(m.name) ? "a sauce, swap or size, not a side" : "on an item that is not a food dish",
             })
             continue
           }
-          const mq = (Math.round(parseFloat(m.quantity ?? "1")) || 1) * qty
-          if (tl) tl.addOns.push({ name: mergeItemName(m.name) || "Add-on", qty: mq, counted: mq })
+          const mq = modifierUnits(m, qty)
+          if (tl) tl.addOns.push({ name: mergeItemName(m.name) || "Add-on", qty: r2(mq), counted: r2(mq) })
           units += mq
           note(m.name, mq)
           sales += m.total_price_money ? cents(m.total_price_money).toNumber() : cents(m.base_price_money).toNumber() * mq
         }
       })
-      if (tr) tr.units = units
+      if (tr) tr.units = r2(units)
       const k = `${staffId}|${s.g.key}`
       const row = acc.get(k) ?? { teamMemberId: staffId, staffName, groupKey: s.g.key, eligibleOrders: 0, ordersWith: 0, units: 0, sales: 0, breakdown: {} }
       row.eligibleOrders++
@@ -318,22 +319,27 @@ export function computeUpsell(
     // Paid add-ons on food that no group counts: suggestions for the Sides list.
     lines.forEach((li, i) => {
       if (!isFoodCategory(lineCats[i])) return
-      const qty = Math.round(parseFloat(li.quantity ?? "1")) || 0
+      const qty = lineQuantity(li.quantity)
       for (const m of li.modifiers ?? []) {
         const price = m.total_price_money ? cents(m.total_price_money).toNumber() : cents(m.base_price_money).toNumber()
         if (price < 2 || allMods.has(matchKey(m.name)) || (sidesOn && paidSide(m))) continue
         const name = cleanItemName(m.name)
         const u = unassigned.get(name) ?? { name, units: 0, sales: 0 }
-        u.units += (Math.round(parseFloat(m.quantity ?? "1")) || 1) * qty
+        u.units += modifierUnits(m, qty)
         u.sales += price
         unassigned.set(name, u)
       }
     })
   }
 
+  // Part quantities (split bills) are added up first and only then made whole.
+  const whole = (r: UpsellRow): UpsellRow => {
+    const breakdown = Object.fromEntries(Object.entries(r.breakdown ?? {}).map(([k, v]) => [k, wholeUnits(v)] as const).filter(([, v]) => v > 0))
+    return { ...r, units: wholeUnits(r.units), sales: r2(r.sales), breakdown }
+  }
   return {
-    rows: [...acc.values()].map((r) => ({ ...r, sales: Math.round(r.sales * 100) / 100 })),
-    unassigned: [...unassigned.values()].map((u) => ({ ...u, sales: Math.round(u.sales * 100) / 100 })).sort((a, b) => b.units - a.units),
+    rows: [...acc.values()].map(whole),
+    unassigned: [...unassigned.values()].map((u) => ({ ...u, units: wholeUnits(u.units), sales: r2(u.sales) })).filter((u) => u.units > 0).sort((a, b) => b.units - a.units),
   }
 }
 
