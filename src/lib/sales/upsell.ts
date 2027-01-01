@@ -147,6 +147,33 @@ export interface UpsellRow {
 }
 export interface UnassignedModifier { name: string; units: number; sales: number }
 
+/**
+ * One order as the sides count saw it, so a manager can hold a bill against
+ * the board (1 Jan 2027: a seller's bills showed sides her row did not).
+ * `why` is set on anything that looks like a side but was not counted.
+ */
+export interface TraceLine { name: string; qty: number; counted: number; why?: string }
+export interface OrderTrace {
+  orderId: string
+  ticket: string | null
+  createdAt: string | null
+  closedAt: string | null
+  open: boolean
+  channel: Channel
+  /** Who the sides on this order are counted for. */
+  staffId: string
+  staffName: string
+  /** Who took the payment, when that is someone else. */
+  payerId: string | null
+  payerName: string | null
+  device: string | null
+  /** False when nothing on the order is in a food category: none of it counts. */
+  eligible: boolean
+  units: number
+  /** Dishes with their paid add-ons indented under them, in till order. */
+  lines: Array<TraceLine & { addOns: TraceLine[] }>
+}
+
 export const normName = (s: string | undefined | null) => cleanItemName(s ?? undefined).toLowerCase()
 /**
  * How a list name and a till name are compared: the restaurant copy
@@ -170,7 +197,9 @@ export function computeUpsell(
   payments: SquarePayment[],
   categoryOf: (variationId: string | undefined) => string | undefined,
   nameOf: (teamMemberId: string | undefined) => string | undefined,
-  groups: GroupDef[]
+  groups: GroupDef[],
+  /** Filled with one entry per order for the sides list when given. */
+  trace?: OrderTrace[]
 ): { rows: UpsellRow[]; unassigned: UnassignedModifier[] } {
   const payByOrder = new Map<string, { device?: string; teamMemberId?: string }>()
   for (const p of payments as Array<SquarePayment & { order_id?: string; device_details?: { device_name?: string }; team_member_id?: string }>) {
@@ -217,6 +246,27 @@ export function computeUpsell(
       if (s.g.channel && s.g.channel !== channel && staffId !== ONLINE_ID) continue
       if (s.g.channel && staffId === ONLINE_ID) continue
       const eligible = s.base.size === 0 || lineCats.some((c) => inBase(s, c))
+      const tr: OrderTrace | null = trace && s.sides ? {
+        orderId: o.id, ticket: o.ticket_name ?? null, createdAt: o.created_at ?? null, closedAt: o.closed_at ?? null, open: o.state === "OPEN",
+        channel, staffId, staffName,
+        payerId: pay?.teamMemberId && pay.teamMemberId !== staffId ? pay.teamMemberId : null,
+        payerName: pay?.teamMemberId && pay.teamMemberId !== staffId ? (nameOf(pay.teamMemberId) ?? "Team member") : null,
+        device: pay?.device ?? null, eligible, units: 0, lines: [],
+      } : null
+      if (tr) {
+        trace!.push(tr)
+        // Not eligible: still list what was rung, so the reason can be read off the bill.
+        if (!eligible) {
+          lines.forEach((li) => {
+            if (li.item_type && li.item_type !== "ITEM") return
+            const qty = Math.round(parseFloat(li.quantity ?? "1")) || 0
+            tr.lines.push({
+              name: mergeItemName(li.name) || "Item", qty, counted: 0, why: s.items.has(matchKey(li.name)) ? "no food dish on this order" : undefined,
+              addOns: (li.modifiers ?? []).filter((m) => priceOf(m) > 0 || s.mods.has(matchKey(m.name))).map((m) => ({ name: mergeItemName(m.name) || "Add-on", qty: (Math.round(parseFloat(m.quantity ?? "1")) || 1) * qty, counted: 0, why: "no food dish on this order" })),
+            })
+          })
+        }
+      }
       if (!eligible) continue
       let units = 0, sales = 0
       const sold = new Map<string, number>()
@@ -224,21 +274,33 @@ export function computeUpsell(
       lines.forEach((li, i) => {
         if (li.item_type && li.item_type !== "ITEM") return
         const qty = Math.round(parseFloat(li.quantity ?? "1")) || 0
-        if (s.items.has(matchKey(li.name)) || (lineCats[i] && s.cats.has(lineCats[i])) || (s.sides && isSidesCategory(lineCats[i]))) {
+        const isItem = s.items.has(matchKey(li.name)) || (lineCats[i] && s.cats.has(lineCats[i])) || (s.sides && isSidesCategory(lineCats[i]))
+        if (isItem) {
           units += qty
           sales += cents(li.total_money).toNumber()
           if (qty > 0) note(li.name, qty)
         }
+        const tl = tr ? { name: mergeItemName(li.name) || "Item", qty, counted: isItem ? qty : 0, addOns: [] as TraceLine[] } : null
+        if (tr && tl) tr.lines.push(tl)
         // A paid topping on a side ("Fries" + truffle salt) is still one side.
         const onDish = s.sides && isFoodCategory(lineCats[i]) && !isSidesCategory(lineCats[i])
         for (const m of li.modifiers ?? []) {
-          if (!s.mods.has(matchKey(m.name)) && !(onDish && paidSide(m))) continue
+          if (!s.mods.has(matchKey(m.name)) && !(onDish && paidSide(m))) {
+            // A paid add-on that did not count: say why (free choices are not listed).
+            if (tl && priceOf(m) > 0) tl.addOns.push({
+              name: mergeItemName(m.name) || "Add-on", qty: (Math.round(parseFloat(m.quantity ?? "1")) || 1) * qty, counted: 0,
+              why: isNotASide(m.name) ? "a sauce, swap or size, not a side" : "on an item that is not a food dish",
+            })
+            continue
+          }
           const mq = (Math.round(parseFloat(m.quantity ?? "1")) || 1) * qty
+          if (tl) tl.addOns.push({ name: mergeItemName(m.name) || "Add-on", qty: mq, counted: mq })
           units += mq
           note(m.name, mq)
           sales += m.total_price_money ? cents(m.total_price_money).toNumber() : cents(m.base_price_money).toNumber() * mq
         }
       })
+      if (tr) tr.units = units
       const k = `${staffId}|${s.g.key}`
       const row = acc.get(k) ?? { teamMemberId: staffId, staffName, groupKey: s.g.key, eligibleOrders: 0, ordersWith: 0, units: 0, sales: 0, breakdown: {} }
       row.eligibleOrders++

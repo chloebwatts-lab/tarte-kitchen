@@ -1,4 +1,4 @@
-import { ONLINE_ID, matchHours, matchNames } from "@/lib/sales/upsell"
+import { ONLINE_ID, matchHours, matchNames, type OrderTrace } from "@/lib/sales/upsell"
 
 /**
  * The simple challenge board (Chloe, 5 Oct 2026): one list of people, how
@@ -115,4 +115,52 @@ export function buildSimpleBoard(
     r.rank = rank
   })
   return { rows: out, teamUnits: out.reduce((n, r) => n + r.units, 0) + onlineUnits, onlineUnits }
+}
+
+/** One order on the "see the orders" list under a name. */
+export interface SellerOrder {
+  id: string
+  /** Table or ticket name, else the register it was paid on. */
+  label: string
+  /** Brisbane time it was opened, "9:42 am". */
+  time: string
+  open: boolean
+  units: number
+  /** Set when this person rang or took payment for it but the sides count for someone else. */
+  countedFor: string | null
+  /** Set when none of the order counts. */
+  note: string | null
+  lines: Array<{ name: string; qty: number; counted: number; why: string | null; addOn: boolean }>
+}
+
+const clock = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit", timeZone: "Australia/Brisbane" }) : ""
+
+/**
+ * A person's orders for a day, as the sides count saw them: the ones counted
+ * for them, then the ones they took payment for that count for whoever
+ * opened them. Every item is listed in till order with its paid add-ons
+ * after it, so it can be held against the bill line by line.
+ */
+export function sellerOrders(trace: OrderTrace[], teamMemberId: string): SellerOrder[] {
+  return trace
+    .filter((t) => t.staffId === teamMemberId || t.payerId === teamMemberId)
+    .sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""))
+    .map((t) => {
+      const mine = t.staffId === teamMemberId
+      const lines = t.lines.flatMap((l) => [
+        { name: l.name, qty: l.qty, counted: l.counted, why: l.why ?? null, addOn: false },
+        ...l.addOns.map((a) => ({ name: a.name, qty: a.qty, counted: a.counted, why: a.why ?? null, addOn: true })),
+      ])
+      return {
+        id: t.orderId,
+        label: t.ticket?.trim() || t.device || (t.channel === "ONLINE" ? "Online order" : "Order"),
+        time: clock(t.createdAt),
+        open: t.open,
+        units: mine ? t.units : 0,
+        countedFor: mine ? null : t.staffId === ONLINE_ID ? "the team (online order)" : t.staffName,
+        note: t.eligible ? null : "No food dish on this order, so nothing on it counts",
+        lines,
+      }
+    })
 }

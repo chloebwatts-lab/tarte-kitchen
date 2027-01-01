@@ -298,3 +298,66 @@ test("matchNames: the Shifts name behind each Square name, none when unsure", ()
   assert.equal(m.get("Hana Ito"), undefined)
   assert.equal(m.get("Hana Dell Ross"), undefined)
 })
+
+// ─── The order trace behind "See the orders" ────────────────────────────────
+
+test("trace: asking for the order list never changes the count, and the list adds up to each row", () => {
+  const TEAM: Record<string, string> = { sam: "Sam Example", kit: "Kit Sample" }
+  const nameOf = (id?: string) => (id ? TEAM[id] : undefined)
+  const orders = [
+    // Sam: dish x2 with a listed add-on, a paid swap, a paid add-on not on the list, plus fries x3.
+    order("a1", "sam", [
+      { name: "Eggs Your Way", quantity: "2", catalog_object_id: "eggs", total_money: money(60), modifiers: [
+        { name: "Avo", quantity: "1", base_price_money: money(6), total_price_money: money(12) },
+        { name: "Gluten Free", quantity: "1", base_price_money: money(3.5), total_price_money: money(7) },
+        { name: "Chorizo", quantity: "1", base_price_money: money(7), total_price_money: money(14) },
+        { name: "No Onion", quantity: "1", base_price_money: money(0) },
+      ] },
+      { name: "Fries.", quantity: "3", catalog_object_id: "fries", total_money: money(31.95) },
+    ], { ticket_name: "Table 7", created_at: "2027-01-01T00:05:00Z" }),
+    // Sam again, paid on Kit's login: still Sam's.
+    order("a2", "sam", [{ name: "Eggs Your Way", quantity: "1", catalog_object_id: "eggs", total_money: money(36), modifiers: [{ name: "Avo", quantity: "2", base_price_money: money(6), total_price_money: money(12) }] }]),
+    // Sam's open table, nothing paid yet.
+    order("a3", "sam", [{ name: "Fries.", quantity: "1", catalog_object_id: "fries", total_money: money(10.65) }], { state: "OPEN" }),
+    // Coffee only: no food dish, so the paid add-on does not count.
+    order("a4", "sam", [{ name: "Cappuccino.", quantity: "1", catalog_object_id: "capp", total_money: money(6.9), modifiers: [{ name: "Avo", quantity: "1", base_price_money: money(6), total_price_money: money(6) }] }]),
+    // Kit: a dish with nothing on it, and a zero quantity line.
+    order("b1", "kit", [{ name: "Eggs Your Way", quantity: "1", catalog_object_id: "eggs", total_money: money(24) }, { name: "Fries.", quantity: "0", catalog_object_id: "fries", total_money: money(0) }]),
+    // Online order: counted for the team, not a person.
+    order("c1", "kit", [{ name: "Eggs Your Way", quantity: "1", catalog_object_id: "eggs", total_money: money(30), modifiers: [{ name: "Bacon", quantity: "1", base_price_money: money(6.5), total_price_money: money(6.5) }] }], { source: { name: "Bopple" } }),
+    // The same order sent twice by the till feed is counted once.
+    order("a2", "sam", [{ name: "Eggs Your Way", quantity: "1", catalog_object_id: "eggs", total_money: money(36), modifiers: [{ name: "Avo", quantity: "2", base_price_money: money(6), total_price_money: money(12) }] }]),
+    // Cancelled: not counted and not listed.
+    order("d1", "sam", [{ name: "Fries.", quantity: "4", catalog_object_id: "fries", total_money: money(42.6) }], { state: "CANCELED" }),
+  ]
+  const payments = [pay("q1", "a1", "HH 4 - RESTAURANT", "sam"), pay("q2", "a2", "Register 3 - Cafe", "kit"), pay("q4", "a4", "Register 3 - Cafe", "sam"), pay("q5", "b1", "HH 4 - RESTAURANT", "kit")]
+
+  const plain = computeUpsell(orders, payments, cat, nameOf, DEFAULT_GROUPS)
+  const trace: import("./upsell").OrderTrace[] = []
+  const traced = computeUpsell(orders, payments, cat, nameOf, DEFAULT_GROUPS, trace)
+  assert.deepEqual(traced, plain)
+
+  const sides = plain.rows.filter((r) => r.groupKey === "sides")
+  assert.deepEqual(Object.fromEntries(sides.map((r) => [r.teamMemberId, r.units])), { sam: 10, kit: 0, [ONLINE_ID]: 1 })
+  // One entry per live order, once each.
+  assert.deepEqual(trace.map((t) => t.orderId), ["a1", "a2", "a3", "a4", "b1", "c1"])
+  for (const r of sides) {
+    const mine = trace.filter((t) => t.staffId === r.teamMemberId)
+    assert.equal(mine.reduce((n, t) => n + t.units, 0), r.units, `orders add up for ${r.teamMemberId}`)
+    assert.equal(mine.filter((t) => t.eligible).length, r.eligibleOrders)
+  }
+  // Inside each order the lines add up to the order.
+  for (const t of trace) assert.equal(t.lines.reduce((n, l) => n + l.counted + l.addOns.reduce((m, a) => m + a.counted, 0), 0), t.units, t.orderId)
+
+  const a1 = trace[0]
+  assert.deepEqual([a1.ticket, a1.units, a1.payerId, a1.open], ["Table 7", 7, null, false])
+  assert.deepEqual(a1.lines[0].addOns.map((a) => [a.name, a.qty, a.counted, a.why]), [
+    ["Avo", 2, 2, undefined],
+    ["Gluten Free", 2, 0, "a sauce, swap or size, not a side"],
+    ["Chorizo", 2, 2, undefined],
+  ])
+  assert.deepEqual([trace[1].payerId, trace[1].payerName, trace[1].units], ["kit", "Kit Sample", 2])
+  assert.deepEqual([trace[2].open, trace[2].device, trace[2].units], [true, null, 1])
+  assert.deepEqual([trace[3].eligible, trace[3].units, trace[3].lines[0].addOns[0].why], [false, 0, "no food dish on this order"])
+  assert.equal(trace[5].staffId, ONLINE_ID)
+})

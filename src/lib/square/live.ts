@@ -10,7 +10,7 @@ import type { SquareOrder, SquarePayment } from "./client"
 import { fetchVenueTillDay } from "./uber-store"
 import { squareAccessFor } from "./token"
 import { computeDayBreakdown, type DayBreakdown } from "./breakdown"
-import { computeUpsell, type UpsellRow, type UnassignedModifier } from "@/lib/sales/upsell"
+import { computeUpsell, type UpsellRow, type UnassignedModifier, type OrderTrace } from "@/lib/sales/upsell"
 import { loadGroups } from "./upsell-store"
 
 const SQUARE_API = "https://connect.squareup.com/v2"
@@ -172,6 +172,8 @@ export async function resolveTeam(token: string, ids: string[]): Promise<Map<str
 export interface LiveDay {
   breakdown: DayBreakdown
   upsell: { rows: UpsellRow[]; unassigned: UnassignedModifier[] }
+  /** The sides count order by order (the challenge's "see the orders"). */
+  sidesTrace: OrderTrace[]
   fetchedAt: string
   orders: SquareOrder[]
   payments: SquarePayment[]
@@ -197,8 +199,9 @@ export async function fetchLiveDay(venue: Venue, dateStr: string, opts: { force?
   ].filter(Boolean)
   const [catalog, team, groups, modLists] = await Promise.all([resolveCatalog(token, variationIds), resolveTeam(token, teamIds), loadGroups(), resolveModifiers(token, modifierIdsOf(orders))])
   const breakdown = computeDayBreakdown(dateStr, orders, payments, (id) => (id ? catalog.get(id) : undefined), (id) => (id ? team.get(id) : undefined), null, (id) => (id ? modLists.get(id) : undefined))
-  const upsell = computeUpsell(orders, payments, (id) => (id ? catalog.get(id)?.reportingCategory : undefined), (id) => (id ? team.get(id) : undefined), groups)
-  const value: LiveDay = { breakdown, upsell, fetchedAt: new Date().toISOString(), orders, payments }
+  const sidesTrace: OrderTrace[] = []
+  const upsell = computeUpsell(orders, payments, (id) => (id ? catalog.get(id)?.reportingCategory : undefined), (id) => (id ? team.get(id) : undefined), groups, sidesTrace)
+  const value: LiveDay = { breakdown, upsell, sidesTrace, fetchedAt: new Date().toISOString(), orders, payments }
   cache.set(key, { at: Date.now(), value })
   return value
 }

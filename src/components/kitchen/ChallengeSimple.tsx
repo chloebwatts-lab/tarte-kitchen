@@ -2,7 +2,8 @@
 
 import { useEffect, useState, useTransition } from "react"
 import { ChevronDown, RefreshCw } from "lucide-react"
-import { getSimpleChallenge, type ChallengeTab, type SimpleChallengeData } from "@/lib/actions/upsell"
+import { getSimpleChallenge, getSellerOrders, type ChallengeTab, type SimpleChallengeData } from "@/lib/actions/upsell"
+import type { SellerOrder } from "@/lib/sales/challenge-simple"
 
 const TABS: Array<{ key: ChallengeTab; label: string }> = [
   { key: "today", label: "Today" },
@@ -21,6 +22,12 @@ export function ChallengeSimple({ initial }: { initial: SimpleChallengeData }) {
   const [tab, setTab] = useState<ChallengeTab>(initial.tab)
   const [open, setOpen] = useState<string | null>(null)
   const [pending, start] = useTransition()
+  const [orders, setOrders] = useState<{ id: string; rows: SellerOrder[] | null } | null>(null)
+  const seeOrders = (id: string) => {
+    if (tab === "week") return
+    setOrders({ id, rows: null })
+    getSellerOrders(initial.venue, tab, id).then((rows) => setOrders((o) => (o?.id === id ? { id, rows } : o)), () => setOrders(null))
+  }
 
   const load = (t: ChallengeTab) => start(async () => setData(await getSimpleChallenge(initial.venue, t)))
   useEffect(() => {
@@ -39,7 +46,7 @@ export function ChallengeSimple({ initial }: { initial: SimpleChallengeData }) {
         {TABS.map((t) => (
           <button
             key={t.key}
-            onClick={() => { setTab(t.key); setOpen(null); load(t.key) }}
+            onClick={() => { setTab(t.key); setOpen(null); setOrders(null); load(t.key) }}
             className={`min-h-[44px] rounded-full text-[15px] font-semibold transition ${tab === t.key ? "bg-white text-[var(--tk-charcoal)] shadow-sm" : "text-[var(--tk-ink-soft)]"}`}
           >
             {t.label}
@@ -107,6 +114,37 @@ export function ChallengeSimple({ initial }: { initial: SimpleChallengeData }) {
                         ))
                       ) : (
                         <span className="text-[var(--tk-ink-soft)]">The breakdown fills in from the next till sync.</span>
+                      )}
+                      {!week && orders?.id !== r.id && (
+                        <button onClick={() => seeOrders(r.id)} className="mt-2 min-h-[44px] text-[15px] font-semibold text-[var(--tk-charcoal)] underline underline-offset-2">
+                          See the orders
+                        </button>
+                      )}
+                      {!week && orders?.id === r.id && (
+                        <div className="mt-3 space-y-3 border-t border-[var(--tk-line)] pt-3">
+                          {orders.rows === null ? (
+                            <span className="text-[var(--tk-ink-soft)]">Loading the orders…</span>
+                          ) : orders.rows.length === 0 ? (
+                            <span className="text-[var(--tk-ink-soft)]">No orders found on this login.</span>
+                          ) : (
+                            orders.rows.map((o) => (
+                              <div key={o.id}>
+                                <div className="flex justify-between gap-3 font-semibold text-[var(--tk-charcoal)]">
+                                  <span className="min-w-0 truncate">{o.time} · {o.label}{o.open ? " · open" : ""}</span>
+                                  <span className="shrink-0 tabular-nums">{o.countedFor ? "0" : o.units}</span>
+                                </div>
+                                {o.countedFor && <div className="text-[13px] font-semibold text-[#9a5b13]">Counted for {o.countedFor}, who opened it</div>}
+                                {o.note && <div className="text-[13px] font-semibold text-[#9a5b13]">{o.note}</div>}
+                                {o.lines.map((l, i) => (
+                                  <div key={i} className={`flex justify-between gap-3 text-[14px] ${l.counted > 0 ? "text-[var(--tk-charcoal)]" : "text-[var(--tk-ink-mute)]"}`}>
+                                    <span className={`min-w-0 ${l.addOn ? "pl-4" : ""}`}>{l.qty > 1 ? `${l.qty} x ` : ""}{l.name}{l.counted === 0 && l.why && !o.note ? ` · not counted: ${l.why}` : ""}</span>
+                                    <span className="shrink-0 tabular-nums">{l.counted > 0 ? l.counted : ""}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            ))
+                          )}
+                        </div>
                       )}
                     </div>
                   )}

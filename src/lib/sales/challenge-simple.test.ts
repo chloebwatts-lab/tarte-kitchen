@@ -140,3 +140,59 @@ describe("someone else on a login", () => {
     assert.deepEqual([b.rows[0].offDays, b.rows[0].rank], [[], 1])
   })
 })
+
+// ─── See the orders ─────────────────────────────────────────────────────────
+
+test("sellerOrders: a person's orders read like the bill, with what counted and what did not", async () => {
+  const { computeUpsell, DEFAULT_GROUPS } = await import("./upsell")
+  const { sellerOrders } = await import("./challenge-simple")
+  const money = (d: number) => ({ amount: Math.round(d * 100), currency: "AUD" })
+  const CAT: Record<string, string> = { eggs: "Restaurant Food", fries: "Restaurant Food", capp: "Restaurant Coffee & Tea", special: "Specials" }
+  const NAMES: Record<string, string> = { sam: "Sam Example", kit: "Kit Sample" }
+  const orders = [
+    // Sam's table, paid at the counter by Kit: still Sam's.
+    { id: "t1", state: "COMPLETED", created_at: "2027-01-01T00:05:00Z", ticket_name: "Table 12", created_by_team_member_id: "sam", source: { name: "Point of Sale" }, total_money: money(60), line_items: [
+      { name: "Eggs Your Way", quantity: "1", catalog_object_id: "eggs", total_money: money(30), modifiers: [
+        { name: "Avo", quantity: "1", base_price_money: money(6), total_price_money: money(6) },
+        { name: "Gluten Free", quantity: "1", base_price_money: money(3), total_price_money: money(3) },
+        { name: "No Onion", quantity: "1", base_price_money: money(0) },
+      ] },
+      { name: "Fries.", quantity: "2", catalog_object_id: "fries", total_money: money(20) },
+    ] },
+    // Kit opened this one; Sam only took the payment.
+    { id: "t2", state: "COMPLETED", created_at: "2027-01-01T00:30:00Z", ticket_name: "Table 4", created_by_team_member_id: "kit", source: { name: "Point of Sale" }, total_money: money(36), line_items: [
+      { name: "Eggs Your Way", quantity: "1", catalog_object_id: "eggs", total_money: money(36), modifiers: [{ name: "Bacon", quantity: "1", base_price_money: money(6), total_price_money: money(6) }] },
+    ] },
+    // Sam's open table with only coffee and a dish in a category that is not food: nothing counts.
+    { id: "t3", state: "OPEN", created_at: "2027-01-01T01:00:00Z", created_by_team_member_id: "sam", source: { name: "Point of Sale" }, total_money: money(40), line_items: [
+      { name: "Cappuccino", quantity: "1", catalog_object_id: "capp", total_money: money(6) },
+      { name: "Fish of the Day", quantity: "1", catalog_object_id: "special", total_money: money(34), modifiers: [{ name: "Avo", quantity: "1", base_price_money: money(6), total_price_money: money(6) }] },
+    ] },
+  ]
+  const payments = [
+    { id: "p1", status: "COMPLETED", order_id: "t1", amount_money: money(60), device_details: { device_name: "Register 2 - Cafe" }, team_member_id: "kit" },
+    { id: "p2", status: "COMPLETED", order_id: "t2", amount_money: money(36), device_details: { device_name: "HH 4 - RESTAURANT" }, team_member_id: "sam" },
+  ]
+  const trace: import("./upsell").OrderTrace[] = []
+  const { rows } = computeUpsell(orders as never, payments as never, (id) => (id ? CAT[id] : undefined), (id) => (id ? NAMES[id] : undefined), DEFAULT_GROUPS, trace)
+  const sam = sellerOrders(trace, "sam")
+  assert.deepEqual(sam.map((o) => [o.id, o.label, o.units, o.countedFor, o.open]), [
+    ["t1", "Table 12", 3, null, false],
+    ["t2", "Table 4", 0, "Kit Sample", false],
+    ["t3", "Order", 0, null, true],
+  ])
+  // The list adds up to the board's own number for Sam.
+  assert.equal(sam.reduce((n, o) => n + o.units, 0), rows.find((r) => r.teamMemberId === "sam" && r.groupKey === "sides")!.units)
+  // The bill, line by line: the free "No Onion" is left off, the swap says why.
+  assert.deepEqual(sam[0].lines.map((l) => [l.name, l.qty, l.counted, l.why, l.addOn]), [
+    ["Eggs Your Way", 1, 0, null, false],
+    ["Avo", 1, 1, null, true],
+    ["Gluten Free", 1, 0, "a sauce, swap or size, not a side", true],
+    ["Fries", 2, 2, null, false],
+  ])
+  assert.equal(sam[2].note, "No food dish on this order, so nothing on it counts")
+  assert.deepEqual(sam[2].lines.filter((l) => l.addOn).map((l) => [l.name, l.counted, l.why]), [["Avo", 0, "no food dish on this order"]])
+  assert.equal(sam[0].time, "10:05 am")
+  // Nobody's id: nothing.
+  assert.deepEqual(sellerOrders(trace, "nobody"), [])
+})

@@ -10,7 +10,7 @@ import { brisbaneNow } from "@/lib/sales/insights"
 import { shiftDate, tarteWeekStart } from "@/lib/sales/compare"
 import { leaderboard, matchHours, perHourBoard, MIN_HOURS_FOR_PER_HOUR, type BoardRow, type Metric, type GroupDef, type UnassignedModifier } from "@/lib/sales/upsell"
 import { aestDayRange } from "@/lib/square/client"
-import { buildSimpleBoard, weekMinHours, type SimpleBoard, type WorkDays } from "@/lib/sales/challenge-simple"
+import { buildSimpleBoard, sellerOrders, weekMinHours, type SellerOrder, type SimpleBoard, type WorkDays } from "@/lib/sales/challenge-simple"
 
 export interface ChallengeView {
   id: string
@@ -332,4 +332,18 @@ export async function getSimpleChallenge(venue: Venue, tab: ChallengeTab): Promi
     rangeLabel: from === to ? fmt(from) : `${fmt(from)} to ${fmt(to)}`,
     board, managers, minHours, live: tab !== "yesterday",
   }
+}
+
+/**
+ * The orders behind one name on the day board, straight from the till: what
+ * counted, what did not and why, and orders they took payment for that count
+ * for whoever opened them. Today or yesterday only (one Square day a call).
+ */
+export async function getSellerOrders(venue: Venue, tab: "today" | "yesterday", teamMemberId: string): Promise<SellerOrder[]> {
+  await assertFullManager()
+  const today = brisbaneNow().date
+  const date = tab === "today" ? today : shiftDate(today, -1)
+  if (!isSquareVenueOn(venue, date)) return []
+  const live = await fetchLiveDay(venue, date)
+  return live ? sellerOrders(live.sidesTrace, teamMemberId) : []
 }
