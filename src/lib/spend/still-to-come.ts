@@ -15,9 +15,10 @@
  * twice. Pure, so the backtest and the tests run the code that ships.
  *
  * Since 27 Dec 2026 a public holiday has no deliveries (holidays.ts): its
- * usual moves to the day it lands on, the next open day for a single holiday
- * (Mon 28 Dec 2026 to Tue 29), the open day before for two or more in a row
- * (Christmas Day and Boxing Day to Thu 24 Dec). It is still to come only
+ * usual moves to the day it lands on, the open day before (Christmas Day and
+ * Boxing Day to Thu 24 Dec, New Year's Day to Thu 31 Dec), or the next open
+ * day when the day before is a Sunday (Mon 28 Dec 2026 to Tue 29). It is
+ * still to come only
  * while that day is, and never on the holiday as well, so it counts once.
  * A supplier that did invoice for the holiday keeps it there, as done.
  */

@@ -15,9 +15,10 @@ test("Christmas week 2026: Christmas Day and Boxing Day are stocked on the Thurs
   assert.deepEqual(landing("2026-12-23"), { [FRI]: THU, [SAT]: THU, [MON]: TUE })
 })
 
-test("New Year's Day 2027, a single Friday, moves to the Saturday; the weeks after work the same way", () => {
-  assert.deepEqual(landing("2026-12-30"), { [FRI]: SAT })
-  // Australia Day, Tue 26 Jan 2027: the next open day is next week, so the Monday
+test("New Year's Day 2027, a single Friday, is stocked on the Thursday; the weeks after work the same way", () => {
+  // Thu 31 Dec 2026: every Friday supplier invoiced its Thursday and Friday together
+  assert.deepEqual(landing("2026-12-30"), { [FRI]: THU })
+  // Australia Day, Tue 26 Jan 2027: stocked on the Monday
   assert.deepEqual(landing("2027-01-20"), { [TUE]: MON })
   // Easter 2027, Good Friday to Easter Monday: four in a row, stocked on the Thursday
   assert.deepEqual(landing("2027-03-24"), { [FRI]: THU, [SAT]: THU, [SUN]: THU, [MON]: THU })
